@@ -13,7 +13,9 @@ import {
   DeleteRowButton,
   EditRowButton,
   usePasswordGate,
+  ViewPdfRowButton,
 } from '@/components/procedures/ArchiveRowActions';
+import { openReceiptPdf } from '@/lib/club/receiptPdfClient';
 import ArchiveScopeRadios, { useArchiveScope } from '@/components/procedures/ArchiveScopeRadios';
 import SendReceiptPdfModal from '@/components/procedures/SendReceiptPdfModal';
 import PublicLinkBanner from '@/components/club/sponsors/PublicLinkBanner';
@@ -44,6 +46,7 @@ const columns: Column[] = [
   },
   { key: 'casual', header: 'Annotations' },
   { key: 'operator', header: 'Operator' },
+  { key: 'view', header: 'View', sortable: false },
   { key: 'edit', header: 'Edit', sortable: false },
   { key: 'delete', header: 'Delete', sortable: false },
 ];
@@ -98,6 +101,15 @@ function ArchiveReceiptsPageInner() {
       setData(
         res.items.map((row) => ({
           ...row,
+          view: (
+            <ViewPdfRowButton
+              onClick={() =>
+                void openReceiptPdf(String(row.id)).catch((e: unknown) =>
+                  setError(e instanceof Error ? e.message : 'Could not open the PDF'),
+                )
+              }
+            />
+          ),
           edit: <EditRowButton onClick={() => requestPassword(() => setTaxTarget(row))} />,
           delete: <DeleteRowButton onClick={() => requestPassword(() => performDelete(row))} />,
         }))
@@ -302,6 +314,7 @@ function ArchiveReceiptsPageInner() {
           defaultTotal={Number(taxTarget.paid ?? 0)}
           defaultResidual={Number(taxTarget.residualDebt ?? 0)}
           saveLabel="Save document"
+          savedReceipt
           initial={{
             documentType: String(taxTarget.category ?? 'Tax receipt'),
             documentNumber: String(taxTarget.contract ?? ''),

@@ -34,6 +34,7 @@ import PaymentLinkChannelModal, {
 } from "@/components/club/PaymentLinkChannelModal";
 import {
   blockedPayModesFor,
+  PAY_BY_LINK_METHOD,
   PAY_LINK_METHODS,
   PAYMENT_TYPE_OPTIONS,
   SHARE_ONLINE_PAY_MODES,
@@ -135,6 +136,16 @@ function toYmd(iso: string | null | undefined): string {
     return `${y}-${m}-${day}`;
   }
   return "";
+}
+
+/** Accepts "12,5" or "12.50": comma becomes a dot, at most 2 decimals. */
+function normalizeDecimalInput(raw: string): string {
+  const cleaned = raw.replace(/,/g, ".").replace(/[^\d.]/g, "");
+  const dot = cleaned.indexOf(".");
+  if (dot < 0) return cleaned;
+  const whole = cleaned.slice(0, dot) || "0";
+  const decimals = cleaned.slice(dot + 1).replace(/\./g, "").slice(0, 2);
+  return `${whole}.${decimals}`;
 }
 
 function formatAmountPaidInput(
@@ -313,12 +324,13 @@ export default function ServicePaymentForm({
 
   useEffect(() => {
     if (!enabledMethods) return;
-    const choices = stripeEnabled
+    const choices: string[] = stripeEnabled
       ? [...enabledMethods, "stripe"]
       : [...enabledMethods];
-    if (choices.includes(payMode as (typeof choices)[number])) return;
+    if (!isExpensePayment) choices.push(PAY_BY_LINK_METHOD);
+    if (choices.includes(payMode)) return;
     setPayMode(choices[0] ?? "");
-  }, [enabledMethods, stripeEnabled, payMode]);
+  }, [enabledMethods, stripeEnabled, payMode, isExpensePayment]);
 
   useEffect(() => {
     if (prevPassStatus.current !== operatorPassStatus) {
@@ -616,11 +628,13 @@ export default function ServicePaymentForm({
   }
 
   function clampAmountPaid(raw: string): string {
-    const n = Number(raw);
+    const cleaned = normalizeDecimalInput(raw);
+    if (cleaned === "") return "";
+    const n = Number(cleaned);
     if (!Number.isFinite(n) || n < 0) return "0";
     const max = selectedTotalRest;
     if (n > max) return String(Number(max.toFixed(2)));
-    return String(n);
+    return cleaned;
   }
 
   function handleAmountPaidBlur(raw: string) {
@@ -638,7 +652,7 @@ export default function ServicePaymentForm({
   }
 
   function handlePayWithChange(raw: string) {
-    setPayWith(raw);
+    setPayWith(normalizeDecimalInput(raw));
   }
 
   async function reloadInstallments() {
@@ -1381,10 +1395,9 @@ export default function ServicePaymentForm({
             <div className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
               <input
                 id="servicePaymentAmountPaid"
-                type="number"
-                min="0"
-                step="0.01"
-                max={selectedTotalRest}
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
                 className={`h-10 min-w-0 ${procedureHighlightInputClass}`}
                 style={{ backgroundColor: "#fff984" }}
                 readOnly={isExpensePayment}
@@ -1404,6 +1417,7 @@ export default function ServicePaymentForm({
                   ...SHARE_PAY_EXTRA_OPTIONS,
                   ...(stripeEnabled ? [{ value: "stripe", label: "Stripe" }] : []),
                 ]}
+                payByLink={!isExpensePayment}
               />
               {isExpensePayment ? (
                 <div className="min-w-0 space-y-2 lg:col-span-2">
@@ -1635,9 +1649,9 @@ export default function ServicePaymentForm({
                   Pay with €
                 </span>
                 <input
-                  type="number"
-                  min="0"
-                  step="0.01"
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
                   className={`h-10 ${procedureHighlightInputClass}`}
                   value={payWith}
                   onChange={(e) => handlePayWithChange(e.target.value)}
@@ -1646,13 +1660,13 @@ export default function ServicePaymentForm({
             )}
             <label className="flex min-w-0 flex-col">
               <span className="mb-1 block min-h-[1.25rem] text-gray-600">
-                Rest after
+                {isExpensePayment ? "Rest after" : "Rest to give"}
               </span>
               <div
                 className={`flex h-10 items-center rounded-md border border-gray-300 px-3 ${procedureInputClass}`}
                 style={{ backgroundColor: "#d3f07b" }}
               >
-                {formatEuro(restAfterTotal)}
+                {formatEuro(isExpensePayment ? restAfterTotal : restGive)}
               </div>
             </label>
           </div>

@@ -19,7 +19,7 @@ import {
   reversePaymentOnInstallments,
 } from "./installmentService";
 import { PROCEDURE_TYPE_CODES } from "./types";
-import { updateTaxDocumentCounter } from "@/lib/club/otherSettingsReader";
+import { createNumberedReceipt } from "@/lib/procedures/receiptNumbering";
 import { mailReceiptPdfInBackground } from "./receiptPdfMail";
 import {
   forgetMemberSettingsDeadlines,
@@ -530,38 +530,28 @@ export class ProcedureService {
       let receiptId: string | null = null;
       if (input.createReceipt && initialPayment > 0) {
         const documentType = input.receiptDocumentType ?? "Invoice";
-        const documentNumber =
-          input.receiptNumber ??
-          `${recordDate.getUTCFullYear()}-${String(record.id).slice(-6)}`;
-        const receipt = await tx.procedureReceipt.create({
-          data: {
-            procedureRecordId: record.id,
-            procedurePaymentId: paymentId,
-            clubId: ctx.club.id,
-            memberId: input.memberId,
-            operatorId,
-            documentType,
-            documentNumber,
-            amount: totalAmount,
-            paymentAmount: initialPayment,
-            annotations: input.receiptAnnotations ?? input.notes ?? null,
-            serviceName: input.serviceName ?? null,
-            receiptDate: paymentDate,
-          },
-        });
+        const { result: receipt } = await createNumberedReceipt(
+          { userId: ctx.userId, clubId: ctx.club.id },
+          { documentType, requestedNumber: input.receiptNumber, receiptDate: paymentDate },
+          (documentNumber) =>
+            tx.procedureReceipt.create({
+              data: {
+                procedureRecordId: record.id,
+                procedurePaymentId: paymentId,
+                clubId: ctx.club.id,
+                memberId: input.memberId,
+                operatorId,
+                documentType,
+                documentNumber,
+                amount: totalAmount,
+                paymentAmount: initialPayment,
+                annotations: input.receiptAnnotations ?? input.notes ?? null,
+                serviceName: input.serviceName ?? null,
+                receiptDate: paymentDate,
+              },
+            }),
+        );
         receiptId = receipt.id;
-        try {
-          await updateTaxDocumentCounter(
-            { userId: ctx.userId, clubId: ctx.club.id },
-            documentType,
-            documentNumber,
-          );
-        } catch (counterError) {
-          console.error(
-            "createRecord: tax counter update failed:",
-            counterError,
-          );
-        }
       }
 
       if (!skipDeadlines) {
@@ -586,7 +576,7 @@ export class ProcedureService {
       }
 
       return { recordId: record.id, paymentId, receiptId };
-    });
+    }, { maxWait: 15000, timeout: 45000 });
     mailReceiptPdfInBackground(created.receiptId);
     return created;
   }
@@ -700,40 +690,28 @@ export class ProcedureService {
                   "Invoice",
               )
             : "Invoice");
-        const documentNumber =
-          input.receiptNumber ??
-          `${paymentDate.getUTCFullYear()}-${String(paymentResult.paymentId).slice(-6)}`;
-
-        const receipt = await prisma.procedureReceipt.create({
-          data: {
-            procedureRecordId: record.id,
-            procedurePaymentId: paymentResult.paymentId,
-            clubId: ctx.club.id,
-            memberId: record.memberId,
-            operatorId,
-            documentType,
-            documentNumber,
-            amount: decimalToNumber(record.totalAmount),
-            paymentAmount: amount,
-            annotations: input.receiptAnnotations ?? input.notes ?? null,
-            serviceName: input.serviceName ?? null,
-            receiptDate: paymentDate,
-          },
-        });
+        const { result: receipt } = await createNumberedReceipt(
+          { userId: ctx.userId, clubId: ctx.club.id },
+          { documentType, requestedNumber: input.receiptNumber, receiptDate: paymentDate },
+          (documentNumber) =>
+            prisma.procedureReceipt.create({
+              data: {
+                procedureRecordId: record.id,
+                procedurePaymentId: paymentResult.paymentId,
+                clubId: ctx.club.id,
+                memberId: record.memberId,
+                operatorId,
+                documentType,
+                documentNumber,
+                amount: decimalToNumber(record.totalAmount),
+                paymentAmount: amount,
+                annotations: input.receiptAnnotations ?? input.notes ?? null,
+                serviceName: input.serviceName ?? null,
+                receiptDate: paymentDate,
+              },
+            }),
+        );
         receiptId = receipt.id;
-
-        try {
-          await updateTaxDocumentCounter(
-            { userId: ctx.userId, clubId: ctx.club.id },
-            documentType,
-            documentNumber,
-          );
-        } catch (counterError) {
-          console.error(
-            "addPayment: tax counter update failed (receipt was saved):",
-            counterError,
-          );
-        }
       } catch (receiptError) {
         console.error(
           "addPayment: receipt create failed (payment was saved):",

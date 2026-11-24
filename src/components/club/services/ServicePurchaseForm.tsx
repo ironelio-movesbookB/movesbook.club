@@ -457,6 +457,7 @@ export default function ServicePurchaseForm({ initialMemberId }: Props) {
                 onChange={setPayMode}
                 defaultPaymentMethods={defaultPaymentMethods}
                 allowEmpty={false}
+                payByLink
               />
             </ProcedureFormCell>
             <ProcedureFormCell label="Tax document">

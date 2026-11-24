@@ -170,6 +170,7 @@ import {
 import { legacyUserBugProblemUrl } from '@/lib/messages/feedbackRoutes';
 import { getAuthToken } from '@/utils/auth.utils';
 import { withSelectedClubId } from '@/lib/club/servicePurchasesClient';
+import { MEMBER_ADMIN_MENU, memberAdminPath } from '@/lib/club/memberAdminMenu';
 import {
   CLUB_STAFF_CHANGED_EVENT,
   type ClubStaffListItem,
@@ -714,6 +715,7 @@ export default function DarkSidebar({
   const [friendsOnlineOpen, setFriendsOnlineOpen] = useState(true);
   const [friendsFindOpen, setFriendsFindOpen] = useState(true);
   const [clubManagementOpen, setClubManagementOpen] = useState(false);
+  const [memberAdminOpen, setMemberAdminOpen] = useState(false);
   const [clubCurrentOperatorsOpen, setClubCurrentOperatorsOpen] = useState(false);
   /** Live club-admin profile for Current Operators → Administrator (from /api/user/profile). */
   const [clubAdminOperatorProfile, setClubAdminOperatorProfile] = useState<{
@@ -5198,13 +5200,35 @@ export default function DarkSidebar({
 
                       <button
                         type="button"
+                        onClick={() => setMemberAdminOpen((open) => !open)}
+                        aria-expanded={memberAdminOpen}
                         className="w-full mt-2 bg-blue-400 hover:bg-blue-300 text-white border border-white/25 transition-colors mx-3"
                       >
                         <div className="flex items-center justify-between px-3 py-2">
                           <span className="text-[12px] font-semibold">My administrative data</span>
-                          <ChevronDown className="w-4 h-4 opacity-90" />
+                          <ChevronDown
+                            className={`w-4 h-4 opacity-90 transition-transform ${memberAdminOpen ? 'rotate-180' : ''}`}
+                          />
                         </div>
                       </button>
+                      {memberAdminOpen && (
+                        <div className="mx-3 border border-t-0 border-white/25 bg-blue-950/40">
+                          {MEMBER_ADMIN_MENU.map((item) => (
+                            <button
+                              key={item.section}
+                              type="button"
+                              onClick={() => {
+                                const clubId =
+                                  (displaySelectedClub as { id?: string } | null)?.id || selectedEntityId || '';
+                                if (clubId) router.push(memberAdminPath(item.section, String(clubId)));
+                              }}
+                              className="block w-full px-4 py-1.5 text-left text-[12px] text-white hover:bg-blue-800/60"
+                            >
+                              {item.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}

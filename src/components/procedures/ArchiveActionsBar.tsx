@@ -13,6 +13,8 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
+import { clubApiFetch } from '@/lib/club/servicePurchasesClient';
+import { takeArchiveSnapshot } from '@/lib/club/archives/archiveShareSelection';
 
 type Props = {
   /** Page selector row (prev / numbers / next + page-size). */
@@ -44,20 +46,8 @@ const inactiveBtn =
 const activeBtn =
   'inline-flex items-center gap-1.5 rounded px-2 py-1.5 text-[12px] font-medium text-gray-800 hover:bg-gray-100';
 
-function currentPageUrl(): string {
-  if (typeof window === 'undefined') return '';
-  return window.location.href;
-}
-
 function handlePrint() {
   window.print();
-}
-
-function handleSendDataByMail(shareTitle?: string) {
-  const url = currentPageUrl();
-  const subject = shareTitle ? `Archive data · ${shareTitle}` : 'Archive data';
-  const body = `Archive page data (current page only):\n\n${url}`;
-  window.location.href = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }
 
 /**
@@ -65,7 +55,7 @@ function handleSendDataByMail(shareTitle?: string) {
  * Send msg / Send data / Share · Totals / Statistics / Delete
  * + page selector · Print · with/without photo
  *
- * Only Print, Send data by mail, Share, and Delete selected are active.
+ * Send data and Share create a public read-only page of the checked rows.
  */
 export default function ArchiveActionsBar({
   pagination,
@@ -82,9 +72,36 @@ export default function ArchiveActionsBar({
   photoMode,
   onPhotoModeChange,
 }: Props) {
-  const [shareOpen, setShareOpen] = useState(false);
+  const [shareUrl, setShareUrl] = useState<string | null>(null);
+  const [sharing, setSharing] = useState(false);
+  const [shareError, setShareError] = useState('');
   const statisticsEnabled = Boolean(statisticsHref || onStatisticsClick);
   const canDelete = selectedCount > 0 && typeof onDeleteSelected === 'function';
+
+  const shareSelected = async () => {
+    setShareError('');
+    const snapshot = takeArchiveSnapshot();
+    if (!snapshot) {
+      setShareError('Check one or more records to share them.');
+      return;
+    }
+    setSharing(true);
+    try {
+      const title =
+        shareTitle?.trim() ||
+        document.querySelector('main h1, h1')?.textContent?.trim() ||
+        'Archive';
+      const data = await clubApiFetch<{ url: string }>('/api/club/archive-shares', {
+        method: 'POST',
+        body: JSON.stringify({ title, ...snapshot }),
+      });
+      setShareUrl(data.url);
+    } catch (error) {
+      setShareError(error instanceof Error ? error.message : 'Could not create the share link');
+    } finally {
+      setSharing(false);
+    }
+  };
 
   return (
     <div className="mb-3 no-print">
@@ -97,21 +114,23 @@ export default function ArchiveActionsBar({
           <button
             type="button"
             className={activeBtn}
-            onClick={() => (onSendData ? onSendData() : handleSendDataByMail(shareTitle))}
-            title={sendDataTitle ?? 'Send current page link by mail'}
+            onClick={() => (onSendData ? onSendData() : void shareSelected())}
+            title={sendDataTitle ?? 'Send the checked records by mail (read-only link)'}
           >
             <Send className="h-3.5 w-3.5" />
             Send data
           </button>
           <button
             type="button"
+            disabled={sharing}
             className={activeBtn}
-            onClick={() => (onShare ? onShare() : setShareOpen(true))}
-            title={shareButtonTitle ?? 'Share the current page'}
+            onClick={() => (onShare ? onShare() : void shareSelected())}
+            title={shareButtonTitle ?? 'Share the checked records with a read-only link'}
           >
             <Share2 className="h-3.5 w-3.5" />
-            Share
+            {sharing ? 'Sharing…' : 'Share'}
           </button>
+          {shareError ? <span className="text-[12px] text-red-600">{shareError}</span> : null}
         </div>
         <div className="flex flex-wrap items-center gap-1">
           <button type="button" disabled className={inactiveBtn} title="Not available yet">
@@ -214,8 +233,12 @@ export default function ArchiveActionsBar({
       </div>
 
       <ShareModal
-        open={shareOpen}
-        onClose={() => setShareOpen(false)}
+        open={Boolean(shareUrl)}
+        onClose={() => setShareUrl(null)}
+        url={shareUrl ?? undefined}
+        hidePost
+        hideFacebook
+        showEmail
         gridOnly
       />
     </div>

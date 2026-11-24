@@ -51,6 +51,8 @@ type Props = {
   hideMemberName?: boolean;
   /** Override primary save button label (default: SAVE RECEIPT AT THE END). */
   saveLabel?: string;
+  /** Editing a receipt already saved in an archive: its number is final, so no reservation warning. */
+  savedReceipt?: boolean;
   onClose: () => void;
   onSave: (values: TaxDocumentFormValues) => void | Promise<void>;
 };
@@ -124,6 +126,7 @@ export default function TaxDocumentModal({
   defaultResidual = 0,
   hideMemberName = false,
   saveLabel = 'SAVE RECEIPT AT THE END',
+  savedReceipt = false,
   onClose,
   onSave,
 }: Props) {
@@ -368,10 +371,10 @@ export default function TaxDocumentModal({
                   value={form.documentNumber}
                   onChange={(e) => updateForm({ ...form, documentNumber: e.target.value })}
                 />
-                {!fixedDocumentType && (
+                {!fixedDocumentType && !savedReceipt && (
                   <p className="text-xs text-amber-600 mt-1">
-                    WARNING: This number is only reserved when you Confirm the payment. Until then the
-                    receipt is not saved and the counter is not updated.
+                    WARNING: This number is only reserved when you Confirm the payment. If another receipt
+                    of this type is saved first, the next free number is used instead.
                   </p>
                 )}
               </label>

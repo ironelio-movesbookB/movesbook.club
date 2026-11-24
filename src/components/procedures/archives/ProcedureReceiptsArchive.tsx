@@ -9,7 +9,9 @@ import {
   EditRowButton,
   PrintRowButton,
   usePasswordGate,
+  ViewPdfRowButton,
 } from '@/components/procedures/ArchiveRowActions';
+import { openReceiptPdf } from '@/lib/club/receiptPdfClient';
 import { printAcceptanceReceipt } from '@/components/procedures/printAcceptanceReceipt';
 import ArchiveScopeRadios, { useArchiveScope } from '@/components/procedures/ArchiveScopeRadios';
 import ArchiveListToolbar from '@/components/procedures/ArchiveListToolbar';
@@ -35,6 +37,7 @@ function toReceiptRow(
   receipt: ProcedureReceiptView,
   onEdit: (receipt: ProcedureReceiptView) => void,
   onDelete: (id: string) => void,
+  onView: (id: string) => void,
   onPrint?: (receipt: ProcedureReceiptView) => void
 ): Member {
   return {
@@ -50,6 +53,7 @@ function toReceiptRow(
     casual: receipt.annotations,
     operator: receipt.operatorName,
     print: onPrint ? <PrintRowButton onClick={() => onPrint(receipt)} /> : undefined,
+    view: <ViewPdfRowButton onClick={() => onView(receipt.id)} />,
     edit: <EditRowButton onClick={() => onEdit(receipt)} />,
     delete: <DeleteRowButton onClick={() => onDelete(receipt.id)} />,
   };
@@ -118,6 +122,10 @@ function ProcedureReceiptsArchiveInner({ procedureCode, activeTab }: Props) {
                   setError(e instanceof Error ? e.message : 'Delete failed');
                 }
               }),
+            (id) =>
+              void openReceiptPdf(id).catch((e: unknown) =>
+                setError(e instanceof Error ? e.message : 'Could not open the PDF')
+              ),
             printReceipt
           )
         )

@@ -43,6 +43,49 @@ function euro(amount: number): string {
   return `€ ${amount.toFixed(2)}`;
 }
 
+/** Written in the club admin's language (Settings of the owner), English when not Italian. */
+const TEXT = {
+  en: {
+    title: 'Send the payment link',
+    question: (member: string, amount: string) => `How does ${member} want to receive the link for ${amount}?`,
+    theMember: 'the member',
+    email: 'Email (Mail)',
+    phone: 'Phone (WhatsApp, SMS)',
+    invalidEmail: 'Enter a valid email address for Mail.',
+    yourClub: 'Your club',
+    message: (entity: string, amount: string, url: string) =>
+      `${entity}: payment request of ${amount}. Open this link to pay: ${url}`,
+    mailFailed: 'The link was created but the mail could not be sent. Choose another channel.',
+    mailed: (to: string) => `Payment link mailed to ${to}. The payment is recorded when the member pays.`,
+    sentBy: (channel: string) => `Payment link sent by ${channel}. The payment is recorded when the member pays.`,
+    failed: 'Could not send the payment link',
+    creating: 'Creating the link…',
+    close: 'Close',
+    footer:
+      'After the link is sent this form closes. The purchase and its deadlines stay open until the member pays; then the payment, the deadlines and the receipt (when Tax doc is ticked) are updated automatically.',
+  },
+  it: {
+    title: 'Invia il link di pagamento',
+    question: (member: string, amount: string) => `Come vuole ricevere ${member} il link per ${amount}?`,
+    theMember: 'il membro',
+    email: 'Email (Mail)',
+    phone: 'Telefono (WhatsApp, SMS)',
+    invalidEmail: 'Inserisci un indirizzo email valido per Mail.',
+    yourClub: 'Il tuo club',
+    message: (entity: string, amount: string, url: string) =>
+      `${entity}: richiesta di pagamento di ${amount}. Apri questo link per pagare: ${url}`,
+    mailFailed: 'Il link è stato creato ma la mail non è stata inviata. Scegli un altro canale.',
+    mailed: (to: string) => `Link di pagamento inviato a ${to}. Il pagamento viene registrato quando il membro paga.`,
+    sentBy: (channel: string) =>
+      `Link di pagamento inviato tramite ${channel}. Il pagamento viene registrato quando il membro paga.`,
+    failed: 'Impossibile inviare il link di pagamento',
+    creating: 'Creazione del link…',
+    close: 'Chiudi',
+    footer:
+      "Dopo l'invio del link questo modulo si chiude. L'acquisto e le sue scadenze restano aperti finché il membro non paga; poi il pagamento, le scadenze e la ricevuta (se Doc. fiscale è spuntato) vengono aggiornati automaticamente.",
+  },
+} as const;
+
 /** "How should the member receive the payment link?" — same tiles as the Share dialogs. */
 export default function PaymentLinkChannelModal({
   open,
@@ -57,19 +100,22 @@ export default function PaymentLinkChannelModal({
   const [phone, setPhone] = useState('');
   const [busy, setBusy] = useState<PaymentLinkChannel | null>(null);
   const [error, setError] = useState('');
+  const [language, setLanguage] = useState<'en' | 'it'>('en');
+  const t = TEXT[language];
 
   useEffect(() => {
     if (!open || !memberUserId) return;
     setError('');
     setBusy(null);
     let active = true;
-    clubApiFetch<{ email?: string; phone?: string }>(
+    clubApiFetch<{ email?: string; phone?: string; language?: string }>(
       `/api/club/member-online-payments?memberUserId=${encodeURIComponent(memberUserId)}`,
     )
       .then((data) => {
         if (!active) return;
         setEmail(data.email ?? '');
         setPhone(data.phone ?? '');
+        setLanguage(data.language === 'it' ? 'it' : 'en');
       })
       .catch(() => undefined);
     return () => {
@@ -83,7 +129,7 @@ export default function PaymentLinkChannelModal({
     if (busy) return;
     setError('');
     if (channel === 'mail' && !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email.trim())) {
-      setError('Enter a valid email address for Mail.');
+      setError(t.invalidEmail);
       return;
     }
     // Open the share tab now: browsers block windows opened after an await.
@@ -94,15 +140,15 @@ export default function PaymentLinkChannelModal({
     setBusy(channel);
     try {
       const result = await sendLink(channel, email.trim());
-      const entity = result.entityName?.trim() || 'Your club';
-      const message = `${entity}: payment request of ${euro(amountEur)}. Open this link to pay: ${result.payUrl}`;
+      const entity = result.entityName?.trim() || t.yourClub;
+      const message = t.message(entity, euro(amountEur), result.payUrl);
       const goTo = (url: string) => {
         if (popup && !popup.closed) popup.location.href = url;
         else openExternalShareUrl(url);
       };
 
       if (channel === 'mail' && !result.emailed) {
-        throw new Error('The link was created but the mail could not be sent. Choose another channel.');
+        throw new Error(t.mailFailed);
       }
       if (channel === 'whatsapp') goTo(buildWhatsAppShareUrl(phone, message));
       if (channel === 'telegram') goTo(buildTelegramSharePickerUrl(result.payUrl, message));
@@ -114,14 +160,12 @@ export default function PaymentLinkChannelModal({
 
       const notice =
         channel === 'mail'
-          ? `Payment link mailed to ${email.trim()}. The payment is recorded when the member pays.`
-          : `Payment link sent by ${CHANNEL_LABEL[channel]}. The payment is recorded when the member pays.${
-              channel === 'facebook' ? ` ${FACEBOOK_SHARE_NOTICE}` : ''
-            }`;
+          ? t.mailed(email.trim())
+          : `${t.sentBy(CHANNEL_LABEL[channel])}${channel === 'facebook' ? ` ${FACEBOOK_SHARE_NOTICE}` : ''}`;
       onSent(notice);
     } catch (err) {
       if (popup && !popup.closed) popup.close();
-      setError(err instanceof Error ? err.message : 'Could not send the payment link');
+      setError(err instanceof Error ? err.message : t.failed);
     } finally {
       setBusy(null);
     }
@@ -138,18 +182,16 @@ export default function PaymentLinkChannelModal({
           onClick={onClose}
           disabled={Boolean(busy)}
           className="absolute right-3 top-3 rounded p-1 text-gray-500 hover:bg-gray-100 disabled:opacity-50"
-          aria-label="Close"
+          aria-label={t.close}
         >
           <X className="h-5 w-5" />
         </button>
-        <h3 className="pr-8 text-lg font-bold text-gray-900">Send the payment link</h3>
-        <p className="mt-1 text-sm text-gray-600">
-          How does {memberName?.trim() || 'the member'} want to receive the link for {euro(amountEur)}?
-        </p>
+        <h3 className="pr-8 text-lg font-bold text-gray-900">{t.title}</h3>
+        <p className="mt-1 text-sm text-gray-600">{t.question(memberName?.trim() || t.theMember, euro(amountEur))}</p>
 
         <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
           <label className="text-xs font-semibold text-gray-700">
-            Email (Mail)
+            {t.email}
             <input
               type="email"
               value={email}
@@ -159,7 +201,7 @@ export default function PaymentLinkChannelModal({
             />
           </label>
           <label className="text-xs font-semibold text-gray-700">
-            Phone (WhatsApp, SMS)
+            {t.phone}
             <input
               type="tel"
               value={phone}
@@ -218,12 +260,9 @@ export default function PaymentLinkChannelModal({
           </button>
         </div>
 
-        {busy ? <p className="mt-3 text-sm text-gray-600">Creating the link…</p> : null}
+        {busy ? <p className="mt-3 text-sm text-gray-600">{t.creating}</p> : null}
         {error ? <p className="mt-3 text-sm text-red-600">{error}</p> : null}
-        <p className="mt-4 text-xs text-gray-500">
-          After the link is sent this form closes. The purchase and its deadlines stay open until the member pays;
-          then the payment, the deadlines and the receipt (when Tax doc is ticked) are updated automatically.
-        </p>
+        <p className="mt-4 text-xs text-gray-500">{t.footer}</p>
       </div>
     </div>
   );

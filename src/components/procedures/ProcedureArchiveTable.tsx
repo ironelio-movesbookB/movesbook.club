@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { Column, Member } from './types';
+import { registerArchiveSnapshot } from '@/lib/club/archives/archiveShareSelection';
 import ArchiveSortHeader from '@/components/procedures/ArchiveSortHeader';
 import {
   isColumnSortable,
@@ -42,7 +43,9 @@ type Props = {
   bordered?: boolean;
 };
 
-const ACTION_KEYS = new Set(['edit', 'delete', 'options']);
+const ACTION_KEYS = new Set(['view', 'edit', 'delete', 'options']);
+/** Button columns left out of the shared snapshot. */
+const NON_SHARED_KEYS = new Set(['print']);
 
 export default function ProcedureArchiveTable({
   columns,
@@ -106,6 +109,31 @@ export default function ProcedureArchiveTable({
     (actionColumns.length > 0 ? 1 : 0) +
     (selectable ? 1 : 0);
   const pinActions = actionColumns.length > 0;
+
+  const tableRef = useRef<HTMLTableElement>(null);
+  const sharedColumns = dataColumns.filter((col) => !NON_SHARED_KEYS.has(String(col.key)));
+  const sharedKeys = JSON.stringify(sharedColumns.map((col) => String(col.key)));
+  const sharedHeaders = JSON.stringify(sharedColumns.map((col) => String(col.header)));
+  useEffect(() => {
+    const keys = JSON.parse(sharedKeys) as string[];
+    const headers = JSON.parse(sharedHeaders) as string[];
+    return registerArchiveSnapshot(() => {
+      const table = tableRef.current;
+      if (!table || !selectedIds || selectedIds.size === 0) return null;
+      const rows: string[][] = [];
+      table.querySelectorAll<HTMLTableRowElement>('tbody tr[data-row-id]').forEach((tr) => {
+        if (!selectedIds.has(tr.dataset.rowId ?? '')) return;
+        rows.push(
+          keys.map((key) => {
+            const cell = tr.querySelector<HTMLElement>(`td[data-col="${CSS.escape(key)}"]`);
+            return (cell?.textContent ?? '').replace(/\s+/g, ' ').trim();
+          }),
+        );
+      });
+      return rows.length > 0 ? { columns: headers, rows } : null;
+    });
+  }, [selectedIds, sharedKeys, sharedHeaders]);
+
   // border-collapse breaks position:sticky on th/td — always use separate borders when pinning.
   const tableLayout =
     bordered || pinActions ? 'border-separate border-spacing-0' : '';
@@ -122,6 +150,7 @@ export default function ProcedureArchiveTable({
       }`}
     >
       <table
+        ref={tableRef}
         className={`w-max min-w-full text-sm ${tableLayout}`}
         style={
           pinActions
@@ -253,6 +282,7 @@ export default function ProcedureArchiveTable({
               return (
                 <tr
                   key={row.id ?? `${row.name}-${row.insertDate}`}
+                  data-row-id={row.id ?? undefined}
                   className={`group ${bordered ? '' : 'border-t'} cursor-pointer ${rowBg} ${rowHover} ${
                     isIncomingExpense
                       ? 'text-[#0b5d3c] font-semibold'
@@ -286,6 +316,7 @@ export default function ProcedureArchiveTable({
                   {dataColumns.map((col) => (
                     <td
                       key={String(col.key)}
+                      data-col={String(col.key)}
                       className={`px-3 py-2 whitespace-nowrap ${cellBorder} ${cellTextClass}`}
                     >
                       {col.render

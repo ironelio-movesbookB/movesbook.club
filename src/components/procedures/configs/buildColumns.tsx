@@ -134,6 +134,7 @@ export function buildProcedureColumns(def: ProcedureDefinition) {
     { key: 'casual', header: 'Annotations' },
     { key: 'operator', header: 'Operator' },
     ...printCol,
+    { key: 'view', header: 'View', sortable: false },
     { key: 'edit', header: 'Edit', sortable: false },
     { key: 'delete', header: 'Delete', sortable: false },
   ];

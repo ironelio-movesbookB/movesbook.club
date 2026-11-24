@@ -433,6 +433,7 @@ function ProductPurchaseFormInner() {
                 onChange={setPayMode}
                 defaultPaymentMethods={defaultPaymentMethods}
                 allowEmpty={false}
+                payByLink
               />
             </ProcedureFormCell>
             <ProcedureFormCell label="Tax document">

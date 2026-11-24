@@ -3,6 +3,8 @@ import { sendIonosEmail } from '@/lib/ionosEmail';
 import { findPublicOrg } from '@/lib/club/publicOrg';
 import { payModeLabel } from '@/lib/procedures/payModes';
 import { procedureSubscriber } from '@/lib/procedures/subscriberOverride';
+import { clubAdminLanguage } from '@/lib/club/clubAdminLanguage';
+import type { PayLanguage } from '@/lib/payments/paymentErrorCodes';
 
 function recordCurrency(metadata: unknown): string {
   if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return 'EUR';
@@ -27,7 +29,66 @@ export type ReceiptPdfData = {
   residual: number;
   payMode: string;
   operatorName: string;
+  /** Club admin language: the PDF and the mail are written in it. */
+  language: PayLanguage;
 };
+
+const RECEIPT_TEXT = {
+  en: {
+    date: 'Date',
+    member: 'Member',
+    detail: 'Detail',
+    total: 'Total',
+    paid: 'Paid',
+    residual: 'Residual',
+    payMode: 'Pay mode',
+    operator: 'Operator',
+    annotations: 'Annotations',
+    sends: (club: string) => `${club} sends you the attached document.`,
+    many: (count: number) => `${count} receipts`,
+  },
+  it: {
+    date: 'Data',
+    member: 'Membro',
+    detail: 'Dettaglio',
+    total: 'Totale',
+    paid: 'Pagato',
+    residual: 'Residuo',
+    payMode: 'Modalità di pagamento',
+    operator: 'Operatore',
+    annotations: 'Annotazioni',
+    sends: (club: string) => `${club} ti invia il documento allegato.`,
+    many: (count: number) => `${count} ricevute`,
+  },
+} as const;
+
+const IT_DOCUMENT_TYPES: Record<string, string> = {
+  'simple receipt': 'Ricevuta semplice',
+  'tax receipt': 'Ricevuta fiscale',
+  invoice: 'Fattura',
+  'receipt document to be signed': 'Ricevuta da firmare',
+  receipt: 'Ricevuta',
+};
+
+const IT_PAY_MODES: Record<string, string> = {
+  Cash: 'Contanti',
+  'Credit card': 'Carta di credito',
+  'Debit card': 'Carta di debito',
+  'Prepaid card': 'Carta prepagata',
+  'Bank transfer': 'Bonifico bancario',
+  Cheque: 'Assegno',
+  'Payment slip': 'Bollettino',
+  'MAV payment slip **': 'Bollettino MAV **',
+};
+
+function documentTypeText(type: string, language: PayLanguage): string {
+  if (language !== 'it') return type;
+  return IT_DOCUMENT_TYPES[type.trim().toLowerCase()] ?? type;
+}
+
+function payModeText(label: string, language: PayLanguage): string {
+  return language === 'it' ? IT_PAY_MODES[label] ?? label : label;
+}
 
 function pdfSafeText(value: string): string {
   return value.replace(/[^\x09\x0A\x0D\x20-\x7E\xA0-\xFF]/g, '');
@@ -72,7 +133,10 @@ export async function loadReceiptPdfData(receiptId: string, clubId?: string): Pr
     },
   });
   if (!receipt) return null;
-  const org = await findPublicOrg(receipt.clubId).catch(() => null);
+  const [org, language] = await Promise.all([
+    findPublicOrg(receipt.clubId).catch(() => null),
+    clubAdminLanguage(receipt.clubId).catch((): PayLanguage => 'en'),
+  ]);
   const total = Number(receipt.amount) || Number(receipt.procedureRecord?.totalAmount ?? 0);
   const paid = Number(receipt.paymentAmount) || 0;
   const residual =
@@ -99,6 +163,7 @@ export async function loadReceiptPdfData(receiptId: string, clubId?: string): Pr
     residual,
     payMode: payMode ? payModeLabel(payMode) : '',
     operatorName: personName(receipt.operator),
+    language,
   };
 }
 
@@ -116,23 +181,25 @@ export async function buildReceiptPdf(data: ReceiptPdfData): Promise<Buffer> {
   doc.setFontSize(18);
   doc.text(pdfSafeText(data.clubName), left, y);
   y += 10;
+  const t = RECEIPT_TEXT[data.language];
+  const documentType = documentTypeText(data.documentType, data.language);
   doc.setFontSize(14);
-  const title = data.documentNumber ? `${data.documentType} n. ${data.documentNumber}` : data.documentType;
+  const title = data.documentNumber ? `${documentType} n. ${data.documentNumber}` : documentType;
   doc.text(pdfSafeText(title), left, y);
   y += 7;
   doc.setFontSize(10);
-  doc.text(pdfSafeText(`Date: ${data.receiptDate}`), left, y);
+  doc.text(pdfSafeText(`${t.date}: ${data.receiptDate}`), left, y);
   y += 12;
 
   const rows: Array<[string, string]> = [
-    ['Member', data.memberName],
-    ['Detail', data.detail],
-    ['Total', money(data.total, data.currency)],
-    ['Paid', money(data.paid, data.currency)],
-    ['Residual', money(data.residual, data.currency)],
+    [t.member, data.memberName],
+    [t.detail, data.detail],
+    [t.total, money(data.total, data.currency)],
+    [t.paid, money(data.paid, data.currency)],
+    [t.residual, money(data.residual, data.currency)],
   ];
-  if (data.payMode) rows.push(['Pay mode', data.payMode]);
-  if (data.operatorName) rows.push(['Operator', data.operatorName]);
+  if (data.payMode) rows.push([t.payMode, payModeText(data.payMode, data.language)]);
+  if (data.operatorName) rows.push([t.operator, data.operatorName]);
 
   doc.setFontSize(11);
   for (const [label, value] of rows) {
@@ -147,7 +214,7 @@ export async function buildReceiptPdf(data: ReceiptPdfData): Promise<Buffer> {
   if (data.annotations) {
     y += 4;
     doc.setFont('helvetica', 'bold');
-    doc.text('Annotations', left, y);
+    doc.text(pdfSafeText(t.annotations), left, y);
     y += 6;
     doc.setFont('helvetica', 'normal');
     const lines = doc.splitTextToSize(pdfSafeText(data.annotations), 170) as string[];
@@ -180,21 +247,23 @@ export async function emailReceiptPdfs(input: {
     })),
   );
   const first = receipts[0]!;
+  const t = RECEIPT_TEXT[first.language];
+  const typeOf = (r: ReceiptPdfData) => documentTypeText(r.documentType, r.language);
   const subject =
     receipts.length === 1
-      ? `${first.documentType}${first.documentNumber ? ` n. ${first.documentNumber}` : ''} - ${first.clubName}`
-      : `${receipts.length} receipts - ${first.clubName}`;
+      ? `${typeOf(first)}${first.documentNumber ? ` n. ${first.documentNumber}` : ''} - ${first.clubName}`
+      : `${t.many(receipts.length)} - ${first.clubName}`;
   const listText = receipts
-    .map((r) => `${r.documentType} ${r.documentNumber} (${r.receiptDate}): ${money(r.paid, r.currency)}`)
+    .map((r) => `${typeOf(r)} ${r.documentNumber} (${r.receiptDate}): ${money(r.paid, r.currency)}`)
     .join('\n');
   await sendIonosEmail({
     to,
     subject,
-    text: `${first.clubName} sends you the attached document.\n\n${listText}`,
-    html: `<p>${escapeHtml(first.clubName)} sends you the attached document.</p><ul>${receipts
+    text: `${t.sends(first.clubName)}\n\n${listText}`,
+    html: `<p>${escapeHtml(t.sends(first.clubName))}</p><ul>${receipts
       .map(
         (r) =>
-          `<li>${escapeHtml(r.documentType)} ${escapeHtml(r.documentNumber)} (${escapeHtml(r.receiptDate)}): ${escapeHtml(
+          `<li>${escapeHtml(typeOf(r))} ${escapeHtml(r.documentNumber)} (${escapeHtml(r.receiptDate)}): ${escapeHtml(
             money(r.paid, r.currency),
           )}</li>`,
       )
