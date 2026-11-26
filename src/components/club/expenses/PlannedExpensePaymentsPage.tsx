@@ -188,6 +188,10 @@ export default function PlannedExpensePaymentsPage() {
   );
   const [chartBranchId, setChartBranchId] = useState('all');
   const [chartSubBranchId, setChartSubBranchId] = useState('all');
+  const [showInMonths, setShowInMonths] = useState(false);
+  const [monthlyBranchId, setMonthlyBranchId] = useState<string | null>(null);
+  const [selectedMonthKey, setSelectedMonthKey] = useState<string | null>(null);
+  const [monthlyChartMode, setMonthlyChartMode] = useState<'bar' | 'pie'>('bar');
   const [editTarget, setEditTarget] = useState<CategorizedRecord | null>(null);
   const [amountToDo, setAmountToDo] = useState('');
   const [expenseExpirationDate, setExpenseExpirationDate] = useState('');
@@ -381,6 +385,53 @@ export default function PlannedExpensePaymentsPage() {
       }];
     });
   }, [categories, visibleRecords, chartBranch, chartSubBranches, chartSubBranchId]);
+  const monthlyChartData = useMemo(() => {
+    const category = categories.find((item) => item.id === monthlyBranchId);
+    if (!category || !appliedRange.fromDate || !appliedRange.toDate) return [];
+
+    const firstMonth = appliedRange.fromDate.slice(0, 7);
+    const lastMonth = appliedRange.toDate.slice(0, 7);
+    if (firstMonth > lastMonth) return [];
+
+    const months: { key: string; name: string; cost: number }[] = [];
+    let year = Number(firstMonth.slice(0, 4));
+    let month = Number(firstMonth.slice(5, 7));
+    const [lastYear, lastMonthNumber] = lastMonth.split('-').map(Number);
+
+    while (year < lastYear || (year === lastYear && month <= lastMonthNumber)) {
+      const key = `${year}-${String(month).padStart(2, '0')}`;
+      const name = new Intl.DateTimeFormat('en-US', {
+        month: 'long',
+        year: 'numeric',
+      }).format(new Date(year, month - 1, 1));
+      const cost = visibleRecords
+        .filter(
+          (record) =>
+            record.recordDate.slice(0, 7) === key &&
+            recordMatchesCategory(record, category),
+        )
+        .reduce((total, record) => total + Number(record.value || 0), 0);
+      months.push({ key, name, cost });
+
+      month += 1;
+      if (month > 12) {
+        month = 1;
+        year += 1;
+      }
+    }
+    return months;
+  }, [categories, monthlyBranchId, appliedRange, visibleRecords]);
+  const monthlyBranch = categories.find((item) => item.id === monthlyBranchId);
+  const monthlyExpenses = useMemo(() => {
+    if (!monthlyBranch || !selectedMonthKey) return [];
+    return visibleRecords
+      .filter(
+        (record) =>
+          record.recordDate.slice(0, 7) === selectedMonthKey &&
+          recordMatchesCategory(record, monthlyBranch),
+      )
+      .sort((left, right) => left.recordDate.localeCompare(right.recordDate));
+  }, [visibleRecords, monthlyBranch, selectedMonthKey]);
   const selectedTotals = useMemo(() => {
     const sumRows = (rows: CategorizedRecord[]) =>
       rows.reduce(
@@ -502,6 +553,7 @@ export default function PlannedExpensePaymentsPage() {
     setAppliedRange({ ...rangeDraft });
     setSelectedCategoryId(null);
     setPaymentTarget(null);
+    setSelectedMonthKey(null);
   }
 
   function resetFilters() {
@@ -512,6 +564,8 @@ export default function PlannedExpensePaymentsPage() {
     setShowExpiredPending(false);
     setSelectedCategoryId(null);
     setPaymentTarget(null);
+    setMonthlyBranchId(null);
+    setSelectedMonthKey(null);
     setError('');
   }
 
@@ -1545,6 +1599,8 @@ export default function PlannedExpensePaymentsPage() {
                   onChange={(event) => {
                     setChartBranchId(event.target.value);
                     setChartSubBranchId('all');
+                    setMonthlyBranchId(null);
+                    setSelectedMonthKey(null);
                   }}
                   className="h-9 min-w-44 rounded border border-gray-300 bg-white px-2 text-sm font-normal"
                 >
@@ -1560,7 +1616,16 @@ export default function PlannedExpensePaymentsPage() {
                 <span>Sub-branch</span>
                 <select
                   value={chartSubBranchId}
-                  onChange={(event) => setChartSubBranchId(event.target.value)}
+                  onChange={(event) => {
+                    const nextSubBranchId = event.target.value;
+                    setChartSubBranchId(nextSubBranchId);
+                    setSelectedMonthKey(null);
+                    setMonthlyBranchId(
+                      showInMonths && nextSubBranchId !== 'all'
+                        ? nextSubBranchId
+                        : null,
+                    );
+                  }}
                   disabled={!chartBranch || chartSubBranches.length === 0}
                   className="h-9 min-w-44 rounded border border-gray-300 bg-white px-2 text-sm font-normal disabled:bg-gray-100 disabled:text-gray-500"
                 >
@@ -1571,6 +1636,24 @@ export default function PlannedExpensePaymentsPage() {
                     </option>
                   ))}
                 </select>
+              </label>
+              <label className="flex h-9 items-center gap-2 text-sm font-medium text-gray-800">
+                <input
+                  type="checkbox"
+                  checked={showInMonths}
+                  onChange={(event) => {
+                    const checked = event.target.checked;
+                    setShowInMonths(checked);
+                    setSelectedMonthKey(null);
+                    setMonthlyBranchId(
+                      checked && chartBranchId !== 'all' && chartSubBranchId !== 'all'
+                        ? chartSubBranchId
+                        : null,
+                    );
+                  }}
+                  className="h-4 w-4 accent-teal-700"
+                />
+                Show in the months
               </label>
             </div>
           </div>
@@ -1597,7 +1680,22 @@ export default function PlannedExpensePaymentsPage() {
                         formatter={(value) => formatAmount(Number(value))}
                         labelFormatter={(label) => String(label)}
                       />
-                      <Bar dataKey="cost" name="Cost" radius={[3, 3, 0, 0]}>
+                      <Bar
+                        dataKey="cost"
+                        name="Cost"
+                        radius={[3, 3, 0, 0]}
+                        onClick={(entry: {
+                          id?: string;
+                          payload?: { id?: string };
+                        } | undefined) => {
+                          if (showInMonths) {
+                            setMonthlyBranchId(
+                              entry?.id ?? entry?.payload?.id ?? null,
+                            );
+                            setSelectedMonthKey(null);
+                          }
+                        }}
+                      >
                         {expenseChartData.map((item) => (
                           <Cell key={item.id} fill={item.color} />
                         ))}
@@ -1654,6 +1752,147 @@ export default function PlannedExpensePaymentsPage() {
                   </li>
                 ))}
               </ul>
+              {monthlyBranch && monthlyChartData.length > 0 && (
+                <div className="border-t border-gray-200 p-4">
+                  <div className="relative mb-2 flex flex-col items-center gap-2 sm:min-h-9 sm:flex-row sm:justify-center">
+                    <h3 className="text-center text-sm font-semibold text-gray-800">
+                      Monthly cost: {monthlyBranch.name}
+                    </h3>
+                    <div
+                      className="inline-flex rounded border border-gray-300 bg-white p-0.5 sm:absolute sm:right-0 sm:top-1/2 sm:-translate-y-1/2"
+                      role="group"
+                      aria-label="Monthly chart type"
+                    >
+                      <button
+                        type="button"
+                        aria-pressed={monthlyChartMode === 'bar'}
+                        onClick={() => setMonthlyChartMode('bar')}
+                        className={`px-3 py-1 text-xs font-bold ${monthlyChartMode === 'bar' ? 'bg-gray-900 text-white' : 'text-gray-700 hover:bg-gray-100'}`}
+                      >
+                        BAR
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={monthlyChartMode === 'pie'}
+                        onClick={() => setMonthlyChartMode('pie')}
+                        className={`px-3 py-1 text-xs font-bold ${monthlyChartMode === 'pie' ? 'bg-gray-900 text-white' : 'text-gray-700 hover:bg-gray-100'}`}
+                      >
+                        PIE
+                      </button>
+                    </div>
+                  </div>
+                  {monthlyChartMode === 'bar' ? (
+                    <ResponsiveContainer width="100%" height={300}>
+                      <BarChart
+                        data={monthlyChartData}
+                        margin={{ top: 8, right: 12, bottom: 36, left: 0 }}
+                      >
+                        <CartesianGrid strokeDasharray="3 3" />
+                        <XAxis
+                          dataKey="name"
+                          interval={0}
+                          angle={-30}
+                          textAnchor="end"
+                          height={64}
+                          tick={{ fontSize: 11 }}
+                        />
+                        <YAxis tick={{ fontSize: 11 }} />
+                        <Tooltip
+                          formatter={(value) => formatAmount(Number(value))}
+                          labelFormatter={(label) => String(label)}
+                        />
+                        <Bar
+                          dataKey="cost"
+                          name="Cost"
+                          fill={monthlyBranch.color || EXPENSE_CHART_COLORS[0]}
+                          radius={[3, 3, 0, 0]}
+                          onClick={(entry: {
+                            key?: string;
+                            payload?: { key?: string };
+                          } | undefined) => {
+                            const monthKey = entry?.key ?? entry?.payload?.key;
+                            if (monthKey) setSelectedMonthKey(monthKey);
+                          }}
+                        />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  ) : (
+                    <ResponsiveContainer width="100%" height={300}>
+                      <PieChart>
+                        <Pie
+                          data={monthlyChartData}
+                          dataKey="cost"
+                          nameKey="name"
+                          cx="50%"
+                          cy="50%"
+                          innerRadius="38%"
+                          outerRadius="78%"
+                          paddingAngle={1}
+                          onClick={(entry: {
+                            key?: string;
+                            payload?: { key?: string };
+                          } | undefined) => {
+                            const monthKey = entry?.key ?? entry?.payload?.key;
+                            if (monthKey) setSelectedMonthKey(monthKey);
+                          }}
+                        >
+                          {monthlyChartData.map((month, index) => (
+                            <Cell
+                              key={month.key}
+                              fill={EXPENSE_CHART_COLORS[index % EXPENSE_CHART_COLORS.length]}
+                            />
+                          ))}
+                        </Pie>
+                        <Tooltip
+                          formatter={(value) => formatAmount(Number(value))}
+                        />
+                      </PieChart>
+                    </ResponsiveContainer>
+                  )}
+                </div>
+              )}
+              {monthlyBranch && selectedMonthKey && (
+                <div className="border-t border-gray-200 p-4">
+                  <h3 className="mb-3 text-sm font-semibold text-gray-800">
+                    Expenses: {monthlyBranch.name} in{' '}
+                    {monthlyChartData.find((month) => month.key === selectedMonthKey)?.name ?? selectedMonthKey}
+                  </h3>
+                  {monthlyExpenses.length === 0 ? (
+                    <p className="text-sm text-gray-500">
+                      No expenses for this month in the current filters.
+                    </p>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full min-w-[32rem] text-left text-sm">
+                        <thead className="border-b border-gray-200 text-xs uppercase text-gray-500">
+                          <tr>
+                            <th className="px-3 py-2 font-semibold">Date</th>
+                            <th className="px-3 py-2 font-semibold">Expense</th>
+                            <th className="px-3 py-2 text-right font-semibold">Cost</th>
+                            <th className="px-3 py-2 font-semibold">Notes</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-gray-100">
+                          {monthlyExpenses.map((record) => (
+                            <tr key={record.id}>
+                              <td className="whitespace-nowrap px-3 py-2">
+                                {record.recordDate}
+                              </td>
+                              <td className="px-3 py-2">{record.primaryLabel}</td>
+                              <td className="whitespace-nowrap px-3 py-2 text-right">
+                                {formatAmount(record.value)}
+                              </td>
+                              <td className="max-w-xs truncate px-3 py-2" title={record.notes}>
+                                {record.notes || '—'}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
             </>
           )}
         </section>

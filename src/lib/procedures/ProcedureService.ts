@@ -586,7 +586,7 @@ export class ProcedureService {
       }
 
       return { recordId: record.id, paymentId, receiptId };
-    });
+    }, { timeout: 15_000 });
     mailReceiptPdfInBackground(created.receiptId);
     return created;
   }
