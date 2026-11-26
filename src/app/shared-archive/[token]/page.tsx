@@ -35,7 +35,13 @@ export default async function SharedArchivePage({ params }: Props) {
             read only
           </p>
         </div>
-        <SharedArchiveTable columns={share.columns} rows={share.rows} />
+        <SharedArchiveTable
+          columns={share.columns}
+          rows={share.rows}
+          rowLinks={share.rowLinks}
+          rowIds={share.rowIds}
+          shareToken={share.token}
+        />
       </div>
     </main>
   );

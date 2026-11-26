@@ -190,13 +190,23 @@ function ProductPurchaseFormInner() {
     if (!operatorPassword.trim()) return setError('Operator password is required.');
     if (paid > total) return setError('Payment cannot exceed total.');
 
-    if (paid > 0 && PAY_LINK_METHODS.includes(payMode)) {
-      setLinkOpen(true);
-      return;
-    }
-
     setSaving(true);
     try {
+      // Verify the operator password for every pay mode (including PayPal / Stripe / pay by link).
+      const check = await clubApiFetch<{ valid: boolean }>(
+        '/api/club/procedures/expense/verify-operator-password',
+        {
+          method: 'POST',
+          body: JSON.stringify({ operatorId, password: operatorPassword }),
+        },
+      );
+      if (!check.valid) throw new Error('Operator password is incorrect');
+
+      if (paid > 0 && PAY_LINK_METHODS.includes(payMode)) {
+        setLinkOpen(true);
+        return;
+      }
+
       await client.createRecord(recordPayload(paid));
       router.push(def.routes.records);
     } catch (err) {
@@ -233,7 +243,8 @@ function ProductPurchaseFormInner() {
       taxDocument: taxDocument ?? undefined,
       companyId,
       companyName: selectedCompany?.name,
-      createReceipt: Boolean(taxDoc && taxDocument && payNow > 0),
+      createReceipt: Boolean(taxDoc && payNow > 0),
+      receiptDocumentType: taxDocument?.documentType || undefined,
       receiptNumber: taxDocument?.documentNumber,
       receiptAnnotations: taxDocument?.causal || undefined,
     };
@@ -258,15 +269,14 @@ function ProductPurchaseFormInner() {
         lines: [{ recordId: linkRecordId.current, amount: paid }],
         channel,
         email,
-        receipt:
-          taxDoc && taxDocument
-            ? {
-                documentType: taxDocument.documentType,
-                documentNumber: taxDocument.documentNumber,
-                annotations: taxDocument.causal,
-                serviceName: productNames,
-              }
-            : null,
+        receipt: taxDoc
+          ? {
+              documentType: taxDocument?.documentType || undefined,
+              documentNumber: taxDocument?.documentNumber || undefined,
+              annotations: taxDocument?.causal || causal.trim() || undefined,
+              serviceName: productNames,
+            }
+          : null,
       }),
     });
   }
@@ -502,6 +512,7 @@ function ProductPurchaseFormInner() {
         memberName={selectedMember?.name ?? ''}
         defaultCausal={causal}
         defaultTotal={total}
+        defaultPaid={paid}
         defaultResidual={rest}
         initial={taxDocument ?? undefined}
         onClose={() => setTaxModalOpen(false)}

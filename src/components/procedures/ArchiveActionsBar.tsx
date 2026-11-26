@@ -73,6 +73,7 @@ export default function ArchiveActionsBar({
   onPhotoModeChange,
 }: Props) {
   const [shareUrl, setShareUrl] = useState<string | null>(null);
+  const [shareMailTo, setShareMailTo] = useState('');
   const [sharing, setSharing] = useState(false);
   const [shareError, setShareError] = useState('');
   const statisticsEnabled = Boolean(statisticsHref || onStatisticsClick);
@@ -95,6 +96,8 @@ export default function ArchiveActionsBar({
         method: 'POST',
         body: JSON.stringify({ title, ...snapshot }),
       });
+      // ShareModal validates a single address; use the first selected member email.
+      setShareMailTo(snapshot.emails?.[0]?.trim() || '');
       setShareUrl(data.url);
     } catch (error) {
       setShareError(error instanceof Error ? error.message : 'Could not create the share link');
@@ -234,11 +237,17 @@ export default function ArchiveActionsBar({
 
       <ShareModal
         open={Boolean(shareUrl)}
-        onClose={() => setShareUrl(null)}
+        onClose={() => {
+          setShareUrl(null);
+          setShareMailTo('');
+        }}
+        title="Share the checked records"
+        description="Anyone with this link can view these records (read only)."
         url={shareUrl ?? undefined}
         hidePost
         hideFacebook
         showEmail
+        defaultMailTo={shareMailTo}
         gridOnly
       />
     </div>

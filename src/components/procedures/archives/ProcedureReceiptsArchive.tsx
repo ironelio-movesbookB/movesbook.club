@@ -43,6 +43,7 @@ function toReceiptRow(
   return {
     id: receipt.id,
     name: receipt.memberName,
+    email: receipt.memberEmail ?? undefined,
     typology: receipt.typology,
     service: receipt.primaryLabel,
     insertDate: receipt.receiptDate ?? undefined,
@@ -50,6 +51,7 @@ function toReceiptRow(
     contract: receipt.documentNumber,
     value: receipt.cost,
     paid: receipt.paymentIn,
+    payMod: receipt.payMode ?? undefined,
     casual: receipt.annotations,
     operator: receipt.operatorName,
     print: onPrint ? <PrintRowButton onClick={() => onPrint(receipt)} /> : undefined,

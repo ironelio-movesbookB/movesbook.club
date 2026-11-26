@@ -26,6 +26,8 @@ export type TaxDocumentFormValues = {
   documentNumber: string;
   causal: string;
   total: number;
+  /** Amount paid now (from the purchase / payment form). */
+  paid: number;
   residualTotal: number;
   methodPayment: string;
   vatPercentage: number;
@@ -47,6 +49,8 @@ type Props = {
   defaultCausal?: string;
   initial?: Partial<TaxDocumentFormValues>;
   defaultTotal?: number;
+  /** Amount paid now; shown as Paid (€) and used for residual when defaultResidual is omitted. */
+  defaultPaid?: number;
   defaultResidual?: number;
   hideMemberName?: boolean;
   /** Override primary save button label (default: SAVE RECEIPT AT THE END). */
@@ -76,6 +80,7 @@ function buildFormState(
   memberName: string,
   defaultCausal: string,
   defaultTotal: number,
+  defaultPaid: number,
   defaultResidual: number,
   initial?: Partial<TaxDocumentFormValues>,
   hideMemberName?: boolean
@@ -85,6 +90,10 @@ function buildFormState(
   const documentNumber = initial?.documentNumber ?? nextDocumentNumber(counterValue);
   const vatPercentage = defaults.vatPercentage;
   const total = initial?.total ?? defaultTotal;
+  const paid = initial?.paid ?? defaultPaid;
+  const residualTotal =
+    initial?.residualTotal ??
+    (Number.isFinite(defaultResidual) ? defaultResidual : Math.max(0, Math.round((total - paid) * 100) / 100));
   const base: TaxDocumentFormValues = {
     documentType,
     heading: initial?.heading ?? defaults.heading,
@@ -92,8 +101,9 @@ function buildFormState(
     documentNumber,
     causal: initial?.causal ?? defaultCausal,
     total,
-    residualTotal: initial?.residualTotal ?? defaultResidual,
-    methodPayment: initial?.methodPayment ?? 'D',
+    paid,
+    residualTotal,
+    methodPayment: initial?.methodPayment ?? (Math.round((total - paid) * 100) / 100 === 0 ? 'B' : 'D'),
     vatPercentage,
     vatAmount: 0,
     net: total,
@@ -123,6 +133,7 @@ export default function TaxDocumentModal({
   defaultCausal = '',
   initial,
   defaultTotal = 0,
+  defaultPaid = 0,
   defaultResidual = 0,
   hideMemberName = false,
   saveLabel = 'SAVE RECEIPT AT THE END',
@@ -164,6 +175,7 @@ export default function TaxDocumentModal({
             memberName,
             defaultCausal,
             defaultTotal,
+            defaultPaid,
             defaultResidual,
             modalInitial,
             hideMemberName
@@ -193,6 +205,7 @@ export default function TaxDocumentModal({
             memberName,
             defaultCausal,
             defaultTotal,
+            defaultPaid,
             defaultResidual,
             modalInitial,
             hideMemberName
@@ -390,7 +403,7 @@ export default function TaxDocumentModal({
               />
             </label>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
               <label className="block">
                 <span className="text-sm text-gray-600">Total (€)</span>
                 <input
@@ -400,6 +413,25 @@ export default function TaxDocumentModal({
                   className={`mt-1 ${procedureHighlightInputClass}`}
                   value={form.total}
                   onChange={(e) => handleTotalChange(Number(e.target.value) || 0)}
+                />
+              </label>
+              <label className="block">
+                <span className="text-sm text-gray-600">Paid (€)</span>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  className={`mt-1 ${procedureHighlightInputClass}`}
+                  value={form.paid}
+                  onChange={(e) => {
+                    const paid = Number(e.target.value) || 0;
+                    updateForm({
+                      ...form,
+                      paid,
+                      residualTotal: Math.max(0, Math.round((form.total - paid) * 100) / 100),
+                      methodPayment: Math.round((form.total - paid) * 100) / 100 === 0 ? 'B' : 'D',
+                    });
+                  }}
                 />
               </label>
               <label className="block">

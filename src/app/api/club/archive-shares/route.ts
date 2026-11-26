@@ -14,6 +14,7 @@ export async function POST(request: NextRequest) {
       title?: unknown;
       columns?: unknown;
       rows?: unknown;
+      rowIds?: unknown;
     };
     const token = await createArchiveShare({
       clubId: auth.ctx.club.id,
@@ -21,6 +22,7 @@ export async function POST(request: NextRequest) {
       title: body.title,
       columns: body.columns,
       rows: body.rows,
+      rowIds: body.rowIds,
     });
     return NextResponse.json({ url: `${registrationOrigin(request)}/shared-archive/${token}` });
   } catch (error) {

@@ -1600,6 +1600,23 @@ export class ProcedureService {
         row.payments[0]?.paymentDate.toISOString().slice(0, 10) ?? null,
     }));
 
+    // Unpaid pay links overlay "Pending by …" on Last payment.
+    try {
+      const { pendingOnlineLabelsForRecords } = await import(
+        "@/lib/club/memberOnlinePayments"
+      );
+      const pending = await pendingOnlineLabelsForRecords(
+        ctx.club.id,
+        items.map((item) => item.id),
+      );
+      for (const item of items) {
+        const label = pending.get(item.id);
+        if (label) item.lastPaymentDate = label;
+      }
+    } catch {
+      /* Online-payment table may be missing. */
+    }
+
     return paginated(items, total, page, pageSize);
   }
 
@@ -1787,6 +1804,7 @@ export class ProcedureService {
         take: pageSize,
         include: {
           procedureRecord: { select: { metadata: true, balanceAmount: true } },
+          procedurePayment: { select: { payMode: true } },
         },
       }),
     ]);
@@ -1796,6 +1814,20 @@ export class ProcedureService {
         (r) => [r.memberId, r.operatorId].filter(Boolean) as string[],
       ),
     );
+    const receiptMemberIds = Array.from(
+      new Set(rows.map((r) => r.memberId).filter(Boolean)),
+    );
+    const emailById = new Map<string, string>();
+    if (receiptMemberIds.length > 0) {
+      const users = await prisma.user.findMany({
+        where: { id: { in: receiptMemberIds } },
+        select: { id: true, email: true },
+      });
+      for (const u of users) {
+        const email = u.email?.trim();
+        if (email) emailById.set(u.id, email);
+      }
+    }
 
     const def = getProcedureDefinition(procedureTypeCode);
     const primaryKey = def?.metadataKeys.primary ?? "serviceName";
@@ -1806,12 +1838,14 @@ export class ProcedureService {
         (row.procedureRecord.metadata as Record<string, unknown> | null) ??
         null;
       const documentNumber = (row.documentNumber ?? "").trim();
+      const subscriber = procedureSubscriber(metadata);
       return {
         id: row.id,
         procedureRecordId: row.procedureRecordId,
         procedurePaymentId: row.procedurePaymentId,
         memberId: row.memberId,
         memberName: receiptMemberName(row.memberId, metadata, nameById),
+        memberEmail: subscriber?.email?.trim() || emailById.get(row.memberId) || null,
         documentType: row.documentType,
         documentNumber: row.documentNumber,
         amount: decimalToNumber(row.amount),
@@ -1825,6 +1859,7 @@ export class ProcedureService {
         operatorName: row.operatorId
           ? (nameById.get(row.operatorId) ?? "-")
           : "-",
+        payMode: row.procedurePayment?.payMode ?? null,
         isDuplicate: documentNumber
           ? duplicateKeys.has(`${row.documentType ?? ""}::${documentNumber}`)
           : false,

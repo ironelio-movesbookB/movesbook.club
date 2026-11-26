@@ -175,7 +175,10 @@ export default function ClubMemberPayPage({ params, searchParams }: PageProps) {
         setBusy(false);
         return;
       }
-      window.location.href = data.url;
+      // Stripe / PayPal / Satispay open in a new tab; this page stays on the club pay screen.
+      const tab = window.open(data.url, '_blank', 'noopener,noreferrer');
+      if (!tab) window.location.href = data.url;
+      else setBusy(false);
     } catch {
       setError({ code: '99', message: t.generic });
       setBusy(false);

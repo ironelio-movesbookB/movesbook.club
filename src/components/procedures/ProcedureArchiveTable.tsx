@@ -121,8 +121,11 @@ export default function ProcedureArchiveTable({
       const table = tableRef.current;
       if (!table || !selectedIds || selectedIds.size === 0) return null;
       const rows: string[][] = [];
+      const rowIds: string[] = [];
       table.querySelectorAll<HTMLTableRowElement>('tbody tr[data-row-id]').forEach((tr) => {
-        if (!selectedIds.has(tr.dataset.rowId ?? '')) return;
+        const id = tr.dataset.rowId ?? '';
+        if (!selectedIds.has(id)) return;
+        rowIds.push(id);
         rows.push(
           keys.map((key) => {
             const cell = tr.querySelector<HTMLElement>(`td[data-col="${CSS.escape(key)}"]`);
@@ -130,9 +133,22 @@ export default function ProcedureArchiveTable({
           }),
         );
       });
-      return rows.length > 0 ? { columns: headers, rows } : null;
+      if (rows.length === 0) return null;
+      const emails = [
+        ...new Set(
+          displayRows
+            .filter((row) => row.id && selectedIds.has(row.id) && row.email?.trim())
+            .map((row) => String(row.email).trim()),
+        ),
+      ];
+      return {
+        columns: headers,
+        rows,
+        rowIds,
+        ...(emails.length > 0 ? { emails } : {}),
+      };
     });
-  }, [selectedIds, sharedKeys, sharedHeaders]);
+  }, [selectedIds, sharedKeys, sharedHeaders, displayRows]);
 
   // border-collapse breaks position:sticky on th/td — always use separate borders when pinning.
   const tableLayout =

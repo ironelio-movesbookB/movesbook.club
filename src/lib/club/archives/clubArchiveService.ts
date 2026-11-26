@@ -1663,6 +1663,7 @@ function deadlineRecordRow(
     memberId: r.memberId,
     name: r.memberName,
     image: subscriber ? null : r.memberImage,
+    email: subscriber?.email || undefined,
     subscriberEmail: subscriber?.email || undefined,
     typology: procedureTypologyFor(procedureType, meta),
     procedureType,
@@ -1821,6 +1822,28 @@ export async function listUnifiedDeadlines(
     /* sponsor tables may be unavailable */
   }
 
+  // Open pay links: show "Pending by PayPal" / "Pending by link sent" in Last payment.
+  try {
+    const { pendingOnlineLabelsForRecords } = await import('@/lib/club/memberOnlinePayments');
+    const idsForLookup = [
+      ...new Set(
+        items
+          .map((row) => String(row.procedureRecordId ?? row.id ?? ''))
+          .filter((id) => id && !String(id).includes('-inst-')),
+      ),
+    ];
+    const pending = await pendingOnlineLabelsForRecords(ctx.club.id, idsForLookup);
+    if (pending.size > 0) {
+      for (const row of items) {
+        const recordId = String(row.procedureRecordId ?? row.id ?? '');
+        const label = recordId ? pending.get(recordId) : undefined;
+        if (label) row.dateEnd = label;
+      }
+    }
+  } catch {
+    /* online payments table may be unavailable */
+  }
+
   // Stable sort keeps the deadlines of one record together, oldest expire date first.
   items.sort((a, b) =>
     String(b.insertDate).localeCompare(String(a.insertDate)),
@@ -1924,6 +1947,7 @@ export async function listUnifiedReceipts(
         procedureRecordId: r.procedureRecordId,
         procedureType,
         name: r.memberName,
+        email: r.memberEmail ?? undefined,
         typology: r.typology,
         service: r.serviceName ?? '-',
         insertDate: r.receiptDate,
@@ -1937,6 +1961,7 @@ export async function listUnifiedReceipts(
         residualDebt: r.residualDebt ?? Math.max(0, r.amount - r.paymentAmount),
         casual: r.annotations ?? '',
         operator: r.operatorName,
+        payMod: r.payMode ?? '',
         isDuplicate: r.isDuplicate ?? false,
       });
     }

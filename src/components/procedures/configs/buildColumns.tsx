@@ -1,6 +1,7 @@
 import React from 'react';
 import type { Column } from '@/types/clubTable';
 import { formatDate, formatEuro } from '@/lib/club/servicePurchasesClient';
+import { payModeLabel } from '@/lib/procedures/payModes';
 import type { ProcedureDefinition } from '@/lib/procedures/registry';
 import { resolvePublicImageUrl } from '@/lib/profileImageUrl';
 
@@ -130,6 +131,11 @@ export function buildProcedureColumns(def: ProcedureDefinition) {
       key: 'paid',
       header: def.metadataKeys.direction === 'OUT' ? 'Value OUT' : 'Payment IN',
       render: (v) => formatEuro(v),
+    },
+    {
+      key: 'payMod',
+      header: 'Pay mode',
+      render: (v) => (v ? payModeLabel(String(v)) : '-'),
     },
     { key: 'casual', header: 'Annotations' },
     { key: 'operator', header: 'Operator' },

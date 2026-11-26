@@ -25,6 +25,7 @@ import { fetchClubArchive } from '@/lib/club/archives/clubArchiveClient';
 import { createProcedureClient } from '@/lib/club/procedureClient';
 import type { ProcedureTypeCode } from '@/lib/procedures/types';
 import { clubApiFetch, formatDate, formatEuro } from '@/lib/club/servicePurchasesClient';
+import { payModeLabel } from '@/lib/procedures/payModes';
 import type { Column, Member } from '@/types/clubTable';
 
 const PAGE_SIZE = 25;
@@ -43,6 +44,11 @@ const columns: Column[] = [
     key: 'paymentOut',
     header: 'Payment OUT',
     render: (v) => (v == null ? '' : <span className="text-red-700">{formatEuro(v)}</span>),
+  },
+  {
+    key: 'payMod',
+    header: 'Pay mode',
+    render: (v) => (v ? payModeLabel(String(v)) : '-'),
   },
   { key: 'casual', header: 'Annotations' },
   { key: 'operator', header: 'Operator' },
@@ -226,6 +232,8 @@ function ArchiveReceiptsPageInner() {
             description="Public read-only page of the selected receipt: open it, copy the link, download the QR code or share it."
             path={share.path}
             qrFileName={`receipt-${String(selectedRow.contract || share.receiptId)}`}
+            mailShareOnly
+            defaultMailTo={selectedRow.email?.trim() || undefined}
           />
         ) : (
           <div className="rounded-xl bg-gradient-to-r from-blue-700 to-indigo-700 px-5 py-3 text-sm text-white shadow">

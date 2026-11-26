@@ -12,6 +12,14 @@ import { capturePaypalOrder, currencyValue } from '@/lib/payments/paypalRest';
 import { retrieveSatispayPayment, type ActiveSatispayCredentials } from '@/lib/payments/satispayRest';
 import { payErrorCode, type PayErrorCode } from '@/lib/payments/paymentErrorCodes';
 import type { ActivePaypalCredentials, ActiveStripeCredentials } from '@/lib/payments/paymentSettings';
+import { clubAdminLanguage } from '@/lib/club/clubAdminLanguage';
+
+const PAID_CHAT = {
+  en: (amount: string, provider: string, entity: string) =>
+    `Payment received: ${amount} by ${provider}. The money is in the ${entity} account.`,
+  it: (amount: string, provider: string, entity: string) =>
+    `Pagamento ricevuto: ${amount} con ${provider}. Il denaro è sul conto di ${entity}.`,
+} as const;
 
 export type ConfirmResult =
   | { paid: true }
@@ -103,9 +111,11 @@ export async function confirmMemberOnlinePayment(
     console.error('club member settle:', payment.id, error);
     void recordMemberPaymentError(payment.id, 'settle', error instanceof Error ? error.message : String(error));
   });
+  const amountLabel = `${payment.currency === 'EUR' ? '€' : `${payment.currency} `}${payment.amountEur.toFixed(2)}`;
+  const lang = await clubAdminLanguage(payment.entityId).catch(() => 'en' as const);
   await tellTheClub(
     payment.id,
-    `Payment received: ${payment.currency === 'EUR' ? '€' : payment.currency} ${payment.amountEur.toFixed(2)} by ${PROVIDER_NAME[provider]}. The money is in the ${payment.entityName} account.`,
+    PAID_CHAT[lang](amountLabel, PROVIDER_NAME[provider], payment.entityName),
   ).catch(() => undefined);
   return { paid: true };
 }

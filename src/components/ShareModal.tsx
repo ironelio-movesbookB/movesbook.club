@@ -28,6 +28,8 @@ type ShareModalProps = {
    * (To + message via Ionos), not a local mailto: draft.
    */
   showEmail?: boolean;
+  /** Prefill the Email "To" field (e.g. selected member addresses). */
+  defaultMailTo?: string;
   /** Open the shared page with its archive grid only, without workspace chrome. */
   gridOnly?: boolean;
   /** Called when the user chooses Post on Movesbook. */
@@ -43,6 +45,7 @@ export default function ShareModal({
   hidePost = false,
   hideFacebook = false,
   showEmail = false,
+  defaultMailTo = '',
   gridOnly = false,
   onPostToMovesbook,
 }: ShareModalProps) {
@@ -79,7 +82,7 @@ export default function ShareModal({
 
   const openSendMail = () => {
     setMailError('');
-    setMailTo('');
+    setMailTo(defaultMailTo.trim());
     setMailSubject(title);
     setMailMessage(
       description

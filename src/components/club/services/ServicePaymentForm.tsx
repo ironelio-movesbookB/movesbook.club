@@ -652,7 +652,14 @@ export default function ServicePaymentForm({
   }
 
   function handlePayWithChange(raw: string) {
-    setPayWith(normalizeDecimalInput(raw));
+    const next = normalizeDecimalInput(raw);
+    const n = Number(next);
+    // B (Pay with) cannot be less than A (Amount paid): C = B - A.
+    if (Number.isFinite(n) && n > 0 && n + 0.0001 < paidAmount) {
+      setPayWith(String(Number(paidAmount.toFixed(2))));
+      return;
+    }
+    setPayWith(next);
   }
 
   async function reloadInstallments() {
@@ -908,6 +915,10 @@ export default function ServicePaymentForm({
       );
       return;
     }
+    if (!isExpensePayment && payWithAmount > 0 && payWithAmount + 0.0001 < paidAmount) {
+      setInstallmentError("Pay with cannot be less than Amount paid.");
+      return;
+    }
     if (!payMode) {
       setInstallmentError("Please select pay mode.");
       return;
@@ -978,7 +989,7 @@ export default function ServicePaymentForm({
       restGive,
       taxDocument: showTaxDocument ? (taxDocument ?? undefined) : undefined,
       // Receipt is only tagged in the modal; real save happens on Confirm.
-      createReceipt: showTaxDocument && Boolean(taxDoc && taxDocument),
+      createReceipt: showTaxDocument && Boolean(taxDoc),
       receiptNumber: taxDocument?.documentNumber || undefined,
       receiptAnnotations: taxDocument?.causal || undefined,
       receiptDocumentType: taxDocument?.documentType || undefined,
@@ -1011,12 +1022,13 @@ export default function ServicePaymentForm({
         lines: linkRequest.lines,
         channel,
         email,
+        // Tax doc ticked → always ask for a receipt when the member pays (modal optional).
         receipt:
-          showTaxDocument && taxDoc && taxDocument
+          showTaxDocument && taxDoc
             ? {
-                documentType: taxDocument.documentType,
-                documentNumber: taxDocument.documentNumber,
-                annotations: taxDocument.causal,
+                documentType: taxDocument?.documentType || undefined,
+                documentNumber: taxDocument?.documentNumber || undefined,
+                annotations: taxDocument?.causal || description.trim() || undefined,
                 serviceName: purchase.serviceName,
               }
             : null,
@@ -1751,13 +1763,15 @@ export default function ServicePaymentForm({
           }
           defaultCausal={description}
           defaultTotal={paidAmount}
+          defaultPaid={paidAmount}
           defaultResidual={overallNewRest}
           initial={
             taxDocument
               ? {
                   ...taxDocument,
-                  // Always sync receipt Total to current Amount paid when opening.
+                  // Always sync receipt Total / Paid to current Amount paid when opening.
                   total: paidAmount,
+                  paid: paidAmount,
                   residualTotal: overallNewRest,
                 }
               : isMemberCreditPayment
