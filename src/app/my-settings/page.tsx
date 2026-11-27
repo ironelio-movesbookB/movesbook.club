@@ -168,7 +168,7 @@ export default function PersonalSettingsPage() {
     { id: 'grid' as SettingsSection, label: 'Grid Display Mode', icon: Grid },
     { id: 'backgrounds' as SettingsSection, label: 'Backgrounds & Colors', icon: Palette },
     { id: 'periodization' as SettingsSection, label: 'Periodization', icon: Layers },
-    { id: 'tools' as SettingsSection, label: 'Tools', icon: SettingsIcon },
+    { id: 'tools' as SettingsSection, label: 'Personal Tools', icon: SettingsIcon },
     { id: 'favourites' as SettingsSection, label: 'Favourites', icon: Star },
     { id: 'mybest' as SettingsSection, label: 'My Best', icon: Trophy },
   ];
