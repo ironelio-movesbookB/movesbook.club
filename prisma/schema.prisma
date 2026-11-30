@@ -263,6 +263,8 @@ model OgpNewsGroup {
   visibilitySports      String?   @db.Text
   /// Club OGP News audience: only-me | me-and-club-members | me-club-members-and-filters
   audienceMode          String    @default("me-and-club-members")
+  /// Super admin: group included in Global News merged feed (legacy column kept for existing DBs).
+  inGlobalNews          Boolean   @default(false)
   user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   items                 OgpNewsGroupItem[]
   likes                 OgpNewsGroupLike[]
@@ -325,6 +327,8 @@ model OgpNewsSponsorSettings {
 model OgpNewsSponsor {
   id          String                  @id @default(cuid())
   settingsId  String                  @default("default")
+  /// Legacy per-group sponsor link (kept so db push does not drop existing data).
+  groupId     String?
   image       String                  @db.Text
   /// "single" (1 grid cell) or "double" (2 grid cells).
   size        String                  @default("single")
@@ -4668,22 +4672,25 @@ model ShopSettings {
 }
 
 model ShopProduct {
-  id                 String   @id @default(cuid())
-  workspaceKind      String   @db.VarChar(16)
-  workspaceId        String   @db.VarChar(191)
-  name               String   @db.VarChar(160)
-  description        String   @db.Text
-  price              Decimal  @db.Decimal(10, 2)
-  vatRate            Decimal  @default(0) @db.Decimal(5, 2)
-  quantity           Int      @default(0)
-  imageUrl           String?  @db.VarChar(500)
-  isVisible          Boolean  @default(true)
-  hideFromShop       Boolean  @default(false)
-  allowMultipleUnits Boolean  @default(true)
-  allowNonMembers    Boolean  @default(false)
-  sector             String   @default("Shop") @db.VarChar(32)
-  createdAt          DateTime @default(now())
-  updatedAt          DateTime @updatedAt
+  id                   String   @id @default(cuid())
+  workspaceKind        String   @db.VarChar(16)
+  workspaceId          String   @db.VarChar(191)
+  name                 String   @db.VarChar(160)
+  description          String   @db.Text
+  price                Decimal  @db.Decimal(10, 2)
+  vatRate              Decimal  @default(0) @db.Decimal(5, 2)
+  quantity             Int      @default(0)
+  imageUrl             String?  @db.VarChar(500)
+  isVisible            Boolean  @default(true)
+  hideFromShop         Boolean  @default(false)
+  allowMultipleUnits   Boolean  @default(true)
+  allowNonMembers      Boolean  @default(false)
+  sector               String   @default("Shop") @db.VarChar(32)
+  /// Legacy shop flags kept for existing DBs.
+  movesbookCompatible  Boolean  @default(false)
+  uponRequest          Boolean  @default(false)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
 
   @@index([workspaceKind, workspaceId])
   @@map("shop_products")
