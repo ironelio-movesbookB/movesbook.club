@@ -5445,6 +5445,10 @@ export default function WorkoutSection({ onClose }: WorkoutSectionProps) {
           day={dayForWorkoutPrint}
           autoPrint={autoPrintWorkout}
           activeSection={activeSectionForModals}
+          branding={{
+            athleteImageUrl: selectedAthlete?.image || selectedAthlete?.imageUrl || null,
+            athleteName: selectedAthlete?.name || selectedAthlete?.username || null,
+          }}
         />
       )}
 

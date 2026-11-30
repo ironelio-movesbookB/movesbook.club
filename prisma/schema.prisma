@@ -1041,6 +1041,10 @@ model Moveframe {
   letter              String
   sport               SportType
   sectionId           String
+  /// Snapshot of section label at plan-creation time (survives Personal Tools edits/deletes).
+  sectionNameSnapshot String?
+  sectionCodeSnapshot String?
+  sectionColorSnapshot String?
   type                MoveframeType
   description         String         @db.Text
   createdAt           DateTime       @default(now())
@@ -1082,6 +1086,8 @@ model WorkoutSection {
   nameTranslations String? @db.Text
   color       String
   displayOrder Int        @default(0) // Order for display in lists
+  /// Soft-hidden from Personal Tools when removed but still referenced by moveframes.
+  archived    Boolean     @default(false)
   createdAt   DateTime    @default(now())
   moveframes  Moveframe[]
   user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)

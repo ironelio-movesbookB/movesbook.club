@@ -17,32 +17,55 @@ export async function GET(request: NextRequest) {
 
     const language = rawLang.toLowerCase().trim().split('-')[0] || 'en';
 
-    // Load from Prisma database
-    const defaults = await prisma.toolsDefaults.findUnique({
-      where: { language }
-    });
+    const loadRow = async (lang: string) => {
+      const defaults = await prisma.toolsDefaults.findUnique({
+        where: { language: lang },
+      });
+      if (!defaults) return null;
+      try {
+        return JSON.parse(defaults.data);
+      } catch {
+        return null;
+      }
+    };
 
-    if (defaults) {
-      console.log(`✅ Loaded tools defaults from database for language: ${language}`);
-      
-      // Parse the JSON string back to object
-      const parsedData = JSON.parse(defaults.data);
+    let toolsData = await loadRow(language);
+    let usedLanguage = language;
+    let usedEnglishFallback = false;
+
+    if (!toolsData && language !== 'en') {
+      toolsData = await loadRow('en');
+      if (toolsData) {
+        usedLanguage = 'en';
+        usedEnglishFallback = true;
+      }
+    }
+
+    if (toolsData) {
+      console.log(
+        `✅ Loaded tools defaults from database for language: ${usedLanguage}` +
+          (usedEnglishFallback ? ` (fallback from ${language})` : '')
+      );
 
       return NextResponse.json({
         success: true,
-        toolsData: parsedData,
-        language
+        toolsData,
+        language: usedLanguage,
+        requestedLanguage: language,
+        usedEnglishFallback,
       });
-    } else {
-      console.log(`ℹ️ No defaults found in database for language: ${language}`);
-      
-      return NextResponse.json({
-        success: false,
-        error: 'No defaults found for this language',
-        toolsData: null
-      }, { status: 404 });
     }
 
+    console.log(`ℹ️ No defaults found in database for language: ${language}`);
+
+    return NextResponse.json(
+      {
+        success: false,
+        error: 'No defaults found for this language',
+        toolsData: null,
+      },
+      { status: 404 }
+    );
   } catch (error) {
     console.error('Error loading tools defaults:', error);
     return NextResponse.json(

@@ -1847,7 +1847,7 @@ function PersonalSettingsContent({ t, user }: { t: (key: string) => string; user
 
   const settingsSections = [
     { id: 'backgrounds' as const, label: 'Backgrounds & Colors', icon: Palette },
-    { id: 'tools' as const, label: 'Tools', icon: Settings },
+    { id: 'tools' as const, label: 'Personal Tools', icon: Settings },
     { id: 'favourites' as const, label: 'Favourites', icon: Star },
     { id: 'mybest' as const, label: 'My Best', icon: Trophy },
     { id: 'grid' as const, label: 'Grid Display Mode', icon: Grid },

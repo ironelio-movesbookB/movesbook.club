@@ -12,6 +12,7 @@ import ShowPlannedDayPanel from './ShowPlannedDayPanel';
 import ShowWorkoutsDonePanel from './ShowWorkoutsDonePanel';
 import WeeklyInfoModal from '../WeeklyInfoModal';
 import WeekTotalsModal from '../modals/WeekTotalsModal';
+import WeekPrintModal from '../modals/WeekPrintModal';
 import CopyWeekModal from '../modals/CopyWeekModal';
 import CloneWeekModal from '../modals/CloneWeekModal';
 import ExportWeekToPlanModal, { type ExportWeekDestination } from '../modals/ExportWeekToPlanModal';
@@ -235,6 +236,8 @@ export default function DayTableView({
   // Expand state: 0 = Collapsed, 1 = Workouts only (no moveframes), 2 = Workouts + Moveframes
   const [expandState, setExpandState] = useState<number>(0);
   const [showWeekTotalsModal, setShowWeekTotalsModal] = useState(false);
+  const [showWeekPrintModal, setShowWeekPrintModal] = useState(false);
+  const [autoPrintGymWeek, setAutoPrintGymWeek] = useState(false);
   const [showCopyWeekModal, setShowCopyWeekModal] = useState(false);
   const [copyWeekModalMode, setCopyWeekModalMode] = useState<'assign' | 'copy'>('copy');
   const [showCloneWeekModal, setShowCloneWeekModal] = useState(false);
@@ -2079,18 +2082,16 @@ export default function DayTableView({
                    Overview of the weeks displayed
                  </button>
 
-                 {/* Print Button */}
+                 {/* Print Button — weekly gym sheet */}
                  <button
                    onClick={() => {
-                     console.log('ðŸ–¨ï¸ Print current view clicked');
-                     console.log('ðŸ–¨ï¸ Total weeks in sortedWeeks:', sortedWeeks.length);
-                     setAutoPrintWeek(true);
-                     setShowAllWeeksInModal(true);
-                     setCurrentWeekForModal(null);
-                     setShowWeekTotalsModal(true);
+                     setAutoPrintGymWeek(false);
+                     setShowAllWeeksInModal(false);
+                     setCurrentWeekForModal(sortedWeeks[0] || currentWeek);
+                     setShowWeekPrintModal(true);
                    }}
                    className="flex items-center gap-2 px-4 py-2 text-sm font-semibold bg-gray-600 text-white rounded-lg hover:bg-gray-700 transition-all shadow-md whitespace-nowrap shrink-0"
-                   title="Print current view"
+                   title="Print weekly gym workout sheet"
                  >
                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="shrink-0"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg>
                    Print
@@ -2367,15 +2368,16 @@ export default function DayTableView({
                       </button>
                     )}
 
-                    {/* Print Button - Single week only */}
+                    {/* Print Button — weekly gym sheet */}
                     <button
                       onClick={() => {
                         setCurrentWeekForModal(week);
-                        setAutoPrintWeek(true);
+                        setAutoPrintGymWeek(false);
                         setShowAllWeeksInModal(false);
-                        setShowWeekTotalsModal(true);
+                        setShowWeekPrintModal(true);
                       }}
                       className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-gray-700 text-white rounded-lg hover:bg-gray-800 transition-all shadow-md"
+                      title="Print weekly gym workout sheet"
                     >
                       <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
@@ -2801,6 +2803,19 @@ export default function DayTableView({
                         title="View week overview"
                       >
                         Overview
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCurrentWeekForModal(currentWeek);
+                          setAutoPrintGymWeek(false);
+                          setShowWeekPrintModal(true);
+                        }}
+                        className="flex items-center gap-2 px-4 py-2 text-sm font-semibold bg-gray-700 text-white rounded-lg hover:bg-gray-800 transition-all shadow-md"
+                        title="Print weekly gym workout sheet"
+                      >
+                        Print
                       </button>
 
                       <button
@@ -3250,6 +3265,39 @@ export default function DayTableView({
           setShowAllWeeksInModal(false);
           setCurrentWeekForModal(null);
           console.log('✅ Modal closed and autoPrint reset');
+        }}
+      />
+
+      <WeekPrintModal
+        isOpen={showWeekPrintModal}
+        week={currentWeekForModal || currentWeek}
+        autoPrint={autoPrintGymWeek}
+        activeSection={activeSection}
+        meta={{
+          createdAt: (currentWeekForModal || currentWeek)?.createdAt,
+          weeksDuration: sortedWeeks?.length
+            ? `${sortedWeeks.length} week${sortedWeeks.length === 1 ? '' : 's'}`
+            : (currentWeekForModal || currentWeek)?.weekNumber
+              ? `Week ${(currentWeekForModal || currentWeek).weekNumber}`
+              : null,
+          period:
+            periods?.find(
+              (p: any) =>
+                p.id ===
+                (weeklyNotes[(currentWeekForModal || currentWeek)?.id]?.periodId ||
+                  (currentWeekForModal || currentWeek)?.periodId)
+            )?.name ||
+            (currentWeekForModal || currentWeek)?.periodName ||
+            null,
+          weekNoteHtml:
+            weeklyNotes[(currentWeekForModal || currentWeek)?.id]?.notes ||
+            (currentWeekForModal || currentWeek)?.notes ||
+            '',
+        }}
+        onClose={() => {
+          setShowWeekPrintModal(false);
+          setAutoPrintGymWeek(false);
+          setCurrentWeekForModal(null);
         }}
       />
 
