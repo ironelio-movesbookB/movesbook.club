@@ -21,11 +21,15 @@ type ShareModalProps = {
   description?: string;
   /** Hide the "Post on Movesbook" action. */
   hidePost?: boolean;
+  /** Hide the Facebook tile. */
+  hideFacebook?: boolean;
   /**
    * Show an Email option. Uses the same `/api/send-email` Send mail flow
    * (To + message via Ionos), not a local mailto: draft.
    */
   showEmail?: boolean;
+  /** Prefill the Email "To" field (e.g. selected member addresses). */
+  defaultMailTo?: string;
   /** Open the shared page with its archive grid only, without workspace chrome. */
   gridOnly?: boolean;
   /** Called when the user chooses Post on Movesbook. */
@@ -39,7 +43,9 @@ export default function ShareModal({
   url,
   description,
   hidePost = false,
+  hideFacebook = false,
   showEmail = false,
+  defaultMailTo = '',
   gridOnly = false,
   onPostToMovesbook,
 }: ShareModalProps) {
@@ -76,7 +82,7 @@ export default function ShareModal({
 
   const openSendMail = () => {
     setMailError('');
-    setMailTo('');
+    setMailTo(defaultMailTo.trim());
     setMailSubject(title);
     setMailMessage(
       description
@@ -148,7 +154,11 @@ export default function ShareModal({
         <h2 className={`text-lg font-semibold ${description ? 'mb-2' : 'mb-5'}`}>{title}</h2>
         {description ? <p className="mb-5 text-sm text-gray-600">{description}</p> : null}
 
-        <div className={`mb-5 grid gap-3 ${showEmail ? 'grid-cols-4' : 'grid-cols-3'}`}>
+        <div
+          className={`mb-5 grid gap-3 ${
+            ['', '', 'grid-cols-2', 'grid-cols-3', 'grid-cols-4'][2 + (hideFacebook ? 0 : 1) + (showEmail ? 1 : 0)]
+          }`}
+        >
           <a
             href={`https://wa.me/?text=${encodeURIComponent(gridShareUrl)}`}
             target="_blank"
@@ -169,15 +179,17 @@ export default function ShareModal({
             <span className="mt-1 text-sm">Telegram</span>
           </a>
 
-          <a
-            href={`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(gridShareUrl)}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex flex-col items-center justify-center rounded-lg border py-3 text-gray-700 transition hover:bg-gray-100"
-          >
-            <Facebook size={22} className="text-blue-600" />
-            <span className="mt-1 text-sm">Facebook</span>
-          </a>
+          {hideFacebook ? null : (
+            <a
+              href={`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(gridShareUrl)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex flex-col items-center justify-center rounded-lg border py-3 text-gray-700 transition hover:bg-gray-100"
+            >
+              <Facebook size={22} className="text-blue-600" />
+              <span className="mt-1 text-sm">Facebook</span>
+            </a>
+          )}
 
           {showEmail ? (
             <button

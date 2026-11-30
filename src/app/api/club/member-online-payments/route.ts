@@ -7,15 +7,51 @@ import {
   emailMemberPayLink,
   memberPayLinkContact,
   onlineProviderForMethod,
+  readyMemberProviders,
+  type MemberOnlineProvider,
   type OnlineReceiptIntent,
 } from '@/lib/club/memberOnlinePayments';
 import { memberGatewayReady } from '@/lib/club/memberPaymentMethods';
 import { loadStoredMemberPaymentMethods } from '@/lib/club/memberPaymentMethodsStore';
+import { clubAdminLanguage } from '@/lib/club/clubAdminLanguage';
 import { getMemberPaymentMode } from '@/lib/payments/paymentSettings';
-import { PAY_LINK_METHODS, payModeLabel } from '@/lib/procedures/payModes';
+import { PAY_BY_LINK_METHOD, PAY_LINK_METHODS, payModeLabel } from '@/lib/procedures/payModes';
 import { registrationOrigin } from '@/lib/registration/registrationFlow';
 
 export const dynamic = 'force-dynamic';
+
+const STAFF_TEXT = {
+  en: {
+    noProvider:
+      'Pay by link needs at least one connected method: Stripe, PayPal or Satispay. Connect it under Payment methods for members.',
+    notConnected: (method: string) =>
+      `${method} links are not connected yet. Use Credit card, Debit card, Prepaid card, Apple Pay, Google Pay, Stripe, PayPal, Satispay or Pay by link.`,
+    chooseRed: 'Choose a payment method marked in red.',
+    amount: 'Enter an amount greater than 0.',
+    selectDeadline: 'Select at least one deadline to pay.',
+    mismatch: 'The amount does not match the selected deadlines.',
+    notFound: 'That deadline was not found for this member.',
+    exceeds: 'Payment exceeds remaining balance.',
+    notReady:
+      'Online payment is not connected for the current mode. Save the matching keys under Payment methods for members.',
+    failed: 'Could not create the payment link',
+  },
+  it: {
+    noProvider:
+      'Pay by link richiede almeno un metodo collegato: Stripe, PayPal o Satispay. Collegalo in Metodi di pagamento per i membri.',
+    notConnected: (method: string) =>
+      `I link ${method} non sono ancora collegati. Usa Carta di credito, Carta di debito, Carta prepagata, Apple Pay, Google Pay, Stripe, PayPal, Satispay o Pay by link.`,
+    chooseRed: 'Scegli un metodo di pagamento segnato in rosso.',
+    amount: "Inserisci un importo maggiore di 0.",
+    selectDeadline: 'Seleziona almeno una scadenza da pagare.',
+    mismatch: "L'importo non corrisponde alle scadenze selezionate.",
+    notFound: 'Scadenza non trovata per questo membro.',
+    exceeds: 'Il pagamento supera il saldo residuo.',
+    notReady:
+      'Il pagamento online non è collegato per la modalità attuale. Salva le chiavi in Metodi di pagamento per i membri.',
+    failed: 'Impossibile creare il link di pagamento',
+  },
+} as const;
 
 type LineInput = { recordId?: unknown; amount?: unknown };
 
@@ -55,10 +91,14 @@ export async function GET(request: NextRequest) {
     if ('error' in auth) return auth.error;
     const memberUserId = String(request.nextUrl.searchParams.get('memberUserId') ?? '').trim();
     if (!memberUserId) return NextResponse.json({ error: 'Member is required' }, { status: 400 });
-    return NextResponse.json(await memberPayLinkContact(memberUserId));
+    const [contact, language] = await Promise.all([
+      memberPayLinkContact(memberUserId),
+      clubAdminLanguage(auth.ctx.club.id),
+    ]);
+    return NextResponse.json({ ...contact, language });
   } catch (error) {
     console.error('GET member online payment contact:', error);
-    return NextResponse.json({ email: '', phone: '' });
+    return NextResponse.json({ email: '', phone: '', language: 'en' });
   }
 }
 
@@ -82,28 +122,30 @@ export async function POST(request: NextRequest) {
       receipt?: unknown;
     };
 
+    const t = STAFF_TEXT[await clubAdminLanguage(auth.ctx.club.id)];
     const memberUserId = String(body.memberUserId ?? '').trim();
     const payMode = String(body.payMode ?? '').trim();
     const procedureType = String(body.procedureType ?? '').trim();
-    const provider = onlineProviderForMethod(payMode);
+    const allowChoice = payMode === PAY_BY_LINK_METHOD;
+    let provider: MemberOnlineProvider | null = allowChoice ? null : onlineProviderForMethod(payMode);
     const amountEur = Math.round(Number(body.amountEur) * 100) / 100;
     const channelRaw = String(body.channel ?? 'mail').trim().toLowerCase();
     const channel: PayLinkChannel = (CHANNELS as readonly string[]).includes(channelRaw)
       ? (channelRaw as PayLinkChannel)
       : 'mail';
+    if (allowChoice) {
+      const ready = await readyMemberProviders(auth.ctx.club.id);
+      if (ready.length === 0) return NextResponse.json({ error: t.noProvider }, { status: 400 });
+      provider = ready[0];
+    }
     if (!provider && PAY_LINK_METHODS.includes(payMode)) {
-      return NextResponse.json(
-        {
-          error: `${payModeLabel(payMode)} links are not connected yet. Use Credit card, Debit card, Prepaid card, Apple Pay, Google Pay, Stripe or PayPal.`,
-        },
-        { status: 400 },
-      );
+      return NextResponse.json({ error: t.notConnected(payModeLabel(payMode)) }, { status: 400 });
     }
     if (!memberUserId || !provider || !procedureType || procedureType === 'expense') {
-      return NextResponse.json({ error: 'Choose a payment method marked in red.' }, { status: 400 });
+      return NextResponse.json({ error: t.chooseRed }, { status: 400 });
     }
     if (!Number.isFinite(amountEur) || amountEur <= 0) {
-      return NextResponse.json({ error: 'Enter an amount greater than 0.' }, { status: 400 });
+      return NextResponse.json({ error: t.amount }, { status: 400 });
     }
 
     const rawLines = Array.isArray(body.lines) ? body.lines : [];
@@ -115,11 +157,11 @@ export async function POST(request: NextRequest) {
       grouped.set(recordId, Math.round(((grouped.get(recordId) ?? 0) + amount) * 100) / 100);
     }
     if (grouped.size === 0) {
-      return NextResponse.json({ error: 'Select at least one deadline to pay.' }, { status: 400 });
+      return NextResponse.json({ error: t.selectDeadline }, { status: 400 });
     }
     const allocated = Math.round([...grouped.values()].reduce((sum, value) => sum + value, 0) * 100) / 100;
     if (Math.abs(allocated - amountEur) > 0.02) {
-      return NextResponse.json({ error: 'The amount does not match the selected deadlines.' }, { status: 400 });
+      return NextResponse.json({ error: t.mismatch }, { status: 400 });
     }
 
     const procedureTypeRow = await prisma.procedureType.findFirst({
@@ -142,20 +184,17 @@ export async function POST(request: NextRequest) {
         select: { id: true, balanceAmount: true },
       });
       if (!record) {
-        return NextResponse.json({ error: 'That deadline was not found for this member.' }, { status: 404 });
+        return NextResponse.json({ error: t.notFound }, { status: 404 });
       }
       if (Number(record.balanceAmount) + 0.001 < (grouped.get(recordId) ?? 0)) {
-        return NextResponse.json({ error: 'Payment exceeds remaining balance.' }, { status: 400 });
+        return NextResponse.json({ error: t.exceeds }, { status: 400 });
       }
     }
 
     const stored = await loadStoredMemberPaymentMethods(auth.ctx.club.id);
     const siteMode = await getMemberPaymentMode();
     if (!memberGatewayReady(stored, provider, siteMode)) {
-      return NextResponse.json(
-        { error: 'Online payment is not connected for the current mode. Save the matching keys under Payment methods for members.' },
-        { status: 400 },
-      );
+      return NextResponse.json({ error: t.notReady }, { status: 400 });
     }
 
     const member = await prisma.user.findUnique({
@@ -176,6 +215,7 @@ export async function POST(request: NextRequest) {
       memberName: member?.name?.trim() || member?.username || 'Member',
       createdByUserId: auth.ctx.userId,
       provider,
+      allowChoice,
       amountEur,
       description,
       settlement: [...grouped.entries()].map(([recordId, amount]) => ({
@@ -195,6 +235,7 @@ export async function POST(request: NextRequest) {
     if (channel === 'mail') {
       emailed = await emailMemberPayLink({
         memberUserId,
+        entityId: auth.ctx.club.id,
         entityName: auth.ctx.club.name,
         amountEur,
         payUrl,
