@@ -539,6 +539,25 @@ export async function saveFaqPages(id: string, body: unknown): Promise<boolean> 
   return true;
 }
 
+/** FAQs linked to a page (Pages Linked → 📖): titles + subtitles, in the operator's order. */
+export async function listFaqsLinkedToPage(
+  pageUrl: string,
+): Promise<{ path: string; faqs: { id: string; code: string; title: string; subtitle: string }[] }> {
+  await ensureFaqTables();
+  const path = normalizeFaqPagePath(pageUrl);
+  if (!path) return { path, faqs: [] };
+  const rows = await prisma.$queryRaw<{ id: string; code: string; title: string; subtitle: string }[]>`
+    SELECT DISTINCT e.id, e.code, e.title, e.subtitle
+    FROM faq_entry_pages p
+    JOIN faq_entries e ON e.id = p.faq_id
+    WHERE p.page_path = ${path}`;
+  const order = await prisma.$queryRaw<{ faq_id: string; position: number }[]>`
+    SELECT faq_id, position FROM faq_list_items WHERE kind = 'faq'`;
+  const pos = new Map(order.map((o) => [o.faq_id, Number(o.position)]));
+  rows.sort((a, b) => (pos.get(a.id) ?? 0) - (pos.get(b.id) ?? 0));
+  return { path, faqs: rows };
+}
+
 export async function deleteFaqs(ids: string[]): Promise<number> {
   await ensureFaqTables();
   const clean = [...new Set(ids.filter((i) => typeof i === 'string' && /^[\w-]{1,36}$/.test(i)))];

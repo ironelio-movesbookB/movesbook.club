@@ -1,39 +1,67 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { ChevronDown, ExternalLink, Eye, RefreshCw } from 'lucide-react';
 import FaqHtml from '@/components/faqs/FaqHtml';
 import { faqIconSrc } from '@/lib/faqs/faqClient';
-import type { FaqPublicItemDto, FaqViewMode } from '@/lib/faqs/faqConstants';
+import { FAQ_VIEW_MODES, type FaqPublicItemDto, type FaqViewMode } from '@/lib/faqs/faqConstants';
 
 type Props = {
   items: FaqPublicItemDto[];
   mode: FaqViewMode;
   emptyText?: string;
+  /** Extra buttons shown next to "Reverse Button" (e.g. "Page linked" on FAQ Details). */
+  toolbarExtra?: ReactNode;
 };
 
 /**
  * Public FAQ display in the modality chosen in Settings ("Modality Of View"):
  * 3 for row, 4 for row, or Cascade. "Reverse Button" switches light/dark cards.
  */
-export default function FaqDisplay({ items, mode, emptyText = 'No FAQs available.' }: Props) {
+export default function FaqDisplay({ items, mode: defaultMode, emptyText = 'No FAQs available.', toolbarExtra }: Props) {
   const [reversed, setReversed] = useState(false);
+  /**
+   * "Change modality of view": the viewer's own choice for this page only. The default
+   * modality (Settings → Modality Of View) is never changed; a new default resets it.
+   */
+  const [viewMode, setViewMode] = useState<FaqViewMode | null>(null);
+  useEffect(() => setViewMode(null), [defaultMode]);
+  const mode = viewMode ?? defaultMode;
+  const modeIndex = FAQ_VIEW_MODES.findIndex((m) => m.key === mode);
+  const nextMode = FAQ_VIEW_MODES[(modeIndex + 1) % FAQ_VIEW_MODES.length];
 
   if (!items.length) {
-    return <p className="py-10 text-center text-sm text-gray-500">{emptyText}</p>;
+    return (
+      <div>
+        {toolbarExtra ? <div className="mb-4 flex flex-wrap items-center gap-4">{toolbarExtra}</div> : null}
+        <p className="py-10 text-center text-sm text-gray-500">{emptyText}</p>
+      </div>
+    );
   }
 
   return (
     <div>
-      <button
-        type="button"
-        onClick={() => setReversed((r) => !r)}
-        className="mb-4 inline-flex items-center gap-1.5 text-sm text-red-700 hover:underline"
-      >
-        <RefreshCw className="h-4 w-4" aria-hidden />
-        Reverse Button
-      </button>
+      <div className="mb-4 flex flex-wrap items-center gap-4">
+        <button
+          type="button"
+          onClick={() => setReversed((r) => !r)}
+          className="inline-flex items-center gap-1.5 text-sm text-red-700 hover:underline"
+        >
+          <RefreshCw className="h-4 w-4" aria-hidden />
+          Reverse Button
+        </button>
+        <button
+          type="button"
+          onClick={() => setViewMode(nextMode.key)}
+          title={`Now: ${FAQ_VIEW_MODES[modeIndex]?.label ?? mode} — click for ${nextMode.label}`}
+          className="text-sm text-red-700 hover:underline"
+        >
+          Change modality of view
+          <span className="ml-1 text-xs text-gray-500">({FAQ_VIEW_MODES[modeIndex]?.label ?? mode})</span>
+        </button>
+        {toolbarExtra}
+      </div>
       {mode === 'cascade' ? (
         <FaqCascade items={items} reversed={reversed} />
       ) : (
@@ -51,11 +79,18 @@ export default function FaqDisplay({ items, mode, emptyText = 'No FAQs available
   );
 }
 
-function FaqIcon({ path }: { path: string | null }) {
+/** FAQ picture: `lg` on cards, `md` on the Cascade bars (bigger than before, per client). */
+function FaqIcon({ path, size = 'md' }: { path: string | null; size?: 'md' | 'lg' }) {
   const src = faqIconSrc(path);
   if (!src) return null;
-  // eslint-disable-next-line @next/next/no-img-element
-  return <img src={src} alt="" className="h-6 w-6 rounded-sm bg-white object-cover" />;
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={src}
+      alt=""
+      className={`${size === 'lg' ? 'h-16 w-16' : 'h-11 w-11'} shrink-0 rounded bg-white object-cover`}
+    />
+  );
 }
 
 function FaqLink({ item, reversed }: { item: FaqPublicItemDto; reversed: boolean }) {
@@ -99,7 +134,7 @@ function FaqCard({ item, reversed }: { item: FaqPublicItemDto; reversed: boolean
       }`}
     >
       <div className="flex items-start justify-between gap-2">
-        <FaqIcon path={item.iconPath} />
+        <FaqIcon path={item.iconPath} size="lg" />
         <FaqOpenFull id={item.id} className="ml-auto" />
       </div>
       <h3 className="mt-3 text-xl leading-snug">{item.title}</h3>
