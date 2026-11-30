@@ -50,6 +50,7 @@ export type ServiceSalePayment = {
   originalDebt: number;
   residualDebt: number;
   description: string;
+  payMode?: string;
   operatorId: string | null;
   operatorName: string;
 };
@@ -158,6 +159,7 @@ export function mapPayment(payment: ProcedurePaymentDto): ServiceSalePayment {
     originalDebt: payment.originalDebt,
     residualDebt: payment.residualDebt,
     description: payment.notes ?? '',
+    payMode: payment.payMode ?? '',
     operatorId: payment.operatorId,
     operatorName: payment.operatorName,
   };

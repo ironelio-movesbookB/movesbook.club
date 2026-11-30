@@ -4613,12 +4613,29 @@ model ClubMemberOnlinePaymentRow {
   providerRef     String?   @map("provider_ref") @db.VarChar(255)
   settlementJson  String?   @map("settlement_json") @db.LongText
   currency        String    @default("EUR") @db.VarChar(10)
+  providerChoice  Int?      @default(0) @map("provider_choice") @db.TinyInt
+  lastError       String?   @map("last_error") @db.VarChar(500)
   createdAt       DateTime? @default(now()) @map("created_at")
   paidAt          DateTime? @map("paid_at")
 
   @@index([entityId], map: "idx_club_member_online_entity")
   @@index([memberUserId], map: "idx_club_member_online_member")
   @@map("club_member_online_payments")
+  @@ignore
+}
+
+/// src/lib/club/archives/archiveShares.ts — public read-only copy of checked archive rows
+model ClubArchiveShareRow {
+  token       String    @id @db.VarChar(64)
+  clubId      String    @map("club_id") @db.VarChar(191)
+  title       String    @db.VarChar(255)
+  columnsJson String    @map("columns_json") @db.Text
+  rowsJson    String    @map("rows_json") @db.LongText
+  createdBy   String    @map("created_by") @db.VarChar(191)
+  createdAt   DateTime? @default(now()) @map("created_at") @db.DateTime(0)
+
+  @@index([clubId], map: "idx_club_archive_shares_club")
+  @@map("club_archive_shares")
   @@ignore
 }
 

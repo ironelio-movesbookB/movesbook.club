@@ -1,6 +1,7 @@
 import type { Column } from '@/types/clubTable';
 import { archiveScopeQuery } from '@/lib/club/archives/archiveScope';
 import { formatDate, formatEuro } from '@/lib/club/servicePurchasesClient';
+import { payModeLabel } from '@/lib/procedures/payModes';
 import type { ProcedureTab } from '../types';
 
 export type ServiceSaleTabId = 'historical' | 'deadline' | 'payments' | 'receipts';
@@ -83,6 +84,7 @@ export const serviceSalePaymentColumns: Column[] = [
   { key: 'paid', header: 'Payment IN', render: (v) => formatEuro(v) },
   { key: 'originalDebt', header: 'OF..', render: (_, row) => `${row.paid?.toFixed(2) ?? '0.00'} / ${row.originalDebt?.toFixed(2) ?? '0.00'}` },
   { key: 'rest', header: 'Rest', render: (v) => formatEuro(v) },
+  { key: 'payMod', header: 'Pay mode', render: (v) => (v ? payModeLabel(String(v)) : '-') },
   { key: 'casual', header: 'Notes' },
   { key: 'operator', header: 'Operator' },
   { key: 'edit', header: 'Edit' },
@@ -111,8 +113,10 @@ export const serviceSaleReceiptColumns: Column[] = [
   { key: 'contract', header: 'No. of document' },
   { key: 'value', header: 'Cost', render: (v) => formatEuro(v) },
   { key: 'paid', header: 'Payment IN', render: (v) => formatEuro(v) },
+  { key: 'payMod', header: 'Pay mode', render: (v) => (v ? payModeLabel(String(v)) : '-') },
   { key: 'casual', header: 'Annotations' },
   { key: 'operator', header: 'Operator' },
+  { key: 'view', header: 'View', sortable: false },
   { key: 'edit', header: 'Edit' },
   { key: 'delete', header: 'Delete' },
 ];

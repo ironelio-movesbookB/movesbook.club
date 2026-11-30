@@ -481,11 +481,14 @@ function ClubWorkspaceShellInner({ children }: { children: React.ReactNode }) {
   );
   /** Staff↔member inbox — any logged-in user (incl. ATHLETE/ADMIN) may open this route. */
   const onClubStaffMessagesPath = Boolean(pathname?.startsWith('/clubs/messages'));
+  /** My administrative data — the member's own records; the API checks the membership. */
+  const onMemberAdminPath = Boolean(pathname?.startsWith('/clubs/my_admin'));
   const canUseMembersArchive = Boolean(
     user &&
       (canUseClubShell ||
         onManagedArchiveShell ||
         onClubStaffMessagesPath ||
+        onMemberAdminPath ||
         (onMembersArchivePath && canAccessClubMembersArchive(user.userType))),
   );
   /**

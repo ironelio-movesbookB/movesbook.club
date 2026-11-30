@@ -121,6 +121,8 @@ export type Member = {
   /** Member account is a Coach (ID6) — status circle is half filled. */
   isCoach?: boolean;
   options?: React.ReactNode;
+  /** Receipts: opens the PDF. */
+  view?: React.ReactNode;
   edit?: React.ReactNode;
   cancel?: React.ReactNode;
   delete?: React.ReactNode;
@@ -132,8 +134,6 @@ export type Member = {
   hour?: string;
   direction?: string;
   source?: string;
-  /** Product lines behind a selling row. Clicking the count opens this list. */
-  purchaseLines?: { name: string; quantity: number; productId?: string }[];
 };
 
 export type Column = {

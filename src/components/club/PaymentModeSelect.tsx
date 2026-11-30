@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   normalizePaymentTypeValue,
   OTHERS_PAYMENT_OPTION,
+  PAY_BY_LINK_METHOD,
+  PAY_BY_LINK_OPTION,
   PAY_MODE_TONE_COLOR,
   PAYMENT_TYPE_OPTIONS,
   payModeTone,
@@ -31,6 +33,8 @@ type Props = {
   extraOptions?: { value: string; label: string }[];
   /** Shown greyed out and not selectable. */
   disabledMethods?: string[];
+  /** Adds "Pay by link" (the payer picks Stripe, PayPal or Satispay on the pay page). */
+  payByLink?: boolean;
 };
 
 /**
@@ -47,6 +51,7 @@ export default function PaymentModeSelect({
   allowedMethods,
   extraOptions = [],
   disabledMethods = [],
+  payByLink = false,
 }: Props) {
   const optionProps = (method: string) =>
     disabledMethods.includes(method)
@@ -133,6 +138,11 @@ export default function PaymentModeSelect({
             </option>
           ))
         : null}
+      {payByLink || normalizedValue === PAY_BY_LINK_METHOD ? (
+        <option value={PAY_BY_LINK_METHOD} {...optionProps(PAY_BY_LINK_METHOD)}>
+          {PAY_BY_LINK_OPTION.label}
+        </option>
+      ) : null}
     </select>
   );
 }

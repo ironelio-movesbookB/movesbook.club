@@ -3,18 +3,33 @@ import { findPublicOrg, publicOrgCard } from '@/lib/club/publicOrg';
 import { sendIonosEmail } from '@/lib/ionosEmail';
 import { toMediaApiPath } from '@/lib/uploadMediaUrl';
 import type { ActivePaypalCredentials, ActiveStripeCredentials } from '@/lib/payments/paymentSettings';
+import type { ActiveSatispayCredentials } from '@/lib/payments/satispayRest';
+import { satispaySupportsCurrency } from '@/lib/payments/satispayRest';
 import { loadStoredMemberPaymentMethods } from '@/lib/club/memberPaymentMethodsStore';
 import {
   memberGatewayReady,
   paypalKeysForMode,
+  satispayKeysForMode,
   stripeKeysForMode,
 } from '@/lib/club/memberPaymentMethods';
 import { getMemberPaymentMode } from '@/lib/payments/paymentSettings';
 import { procedureService } from '@/lib/procedures';
-import { payLinkProviderForMethod, payModeLabel } from '@/lib/procedures/payModes';
+import { PAY_BY_LINK_METHOD, payLinkProviderForMethod, payModeLabel } from '@/lib/procedures/payModes';
 import { formatClubMoney } from '@/lib/club/clubCurrency';
+import { clubAdminLanguage } from '@/lib/club/clubAdminLanguage';
 
-export type MemberOnlineProvider = 'stripe' | 'paypal';
+export type MemberOnlineProvider = 'stripe' | 'paypal' | 'satispay';
+
+export const MEMBER_ONLINE_PROVIDERS: MemberOnlineProvider[] = ['stripe', 'paypal', 'satispay'];
+
+export function isMemberOnlineProvider(value: unknown): value is MemberOnlineProvider {
+  return value === 'stripe' || value === 'paypal' || value === 'satispay';
+}
+
+export type MemberPaymentCredentials =
+  | ActiveStripeCredentials
+  | ActivePaypalCredentials
+  | ActiveSatispayCredentials;
 
 export type MemberOnlinePayment = {
   id: string;
@@ -24,6 +39,8 @@ export type MemberOnlinePayment = {
   memberName: string;
   createdByUserId: string;
   provider: MemberOnlineProvider;
+  /** "Pay by link": the payer picks PayPal, Stripe or Satispay on the pay page. */
+  allowChoice: boolean;
   amountEur: number;
   /** ISO currency of amountEur (EUR unless the club uses another currency). */
   currency: string;
@@ -42,6 +59,7 @@ type Row = {
   member_name: string;
   created_by_user_id: string;
   provider: string;
+  provider_choice?: number | boolean | null;
   amount_eur: number | string;
   currency?: string | null;
   description: string;
@@ -77,6 +95,8 @@ export type OnlineSettlementLine = {
   operatorId: string;
   paymentDate: string;
   description: string;
+  /** "D" (down payment) / "B" (balance) when the member pays from his own area. */
+  paymentType?: string;
 };
 
 /** Tax document chosen at Confirm; the receipt is written when the member pays. */
@@ -102,7 +122,24 @@ function escapeHtml(value: string): string {
     .replace(/"/g, '&quot;');
 }
 
+async function ensureColumn(column: string, ddl: string) {
+  const rows = await prisma.$queryRawUnsafe<Array<{ c: number | bigint }>>(
+    `SELECT COUNT(*) AS c FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?`,
+    TABLE,
+    column,
+  );
+  if (Number(rows[0]?.c ?? 0) > 0) return;
+  try {
+    await prisma.$executeRawUnsafe(`ALTER TABLE \`${TABLE}\` ADD COLUMN ${ddl}`);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '';
+    if (!/duplicate|exists/i.test(message)) throw error;
+  }
+}
+
 async function ensureTable() {
+  if (settlementReady) return;
   await prisma.$executeRawUnsafe(`
     CREATE TABLE IF NOT EXISTS \`${TABLE}\` (
       id VARCHAR(191) NOT NULL PRIMARY KEY,
@@ -112,41 +149,35 @@ async function ensureTable() {
       member_name VARCHAR(255) NOT NULL,
       created_by_user_id VARCHAR(191) NOT NULL,
       provider VARCHAR(16) NOT NULL,
+      provider_choice TINYINT(1) NOT NULL DEFAULT 0,
       amount_eur DECIMAL(10,2) NOT NULL,
       description VARCHAR(255) NOT NULL,
       status VARCHAR(16) NOT NULL,
       provider_mode VARCHAR(16) NULL,
       provider_ref VARCHAR(255) NULL,
+      settlement_json LONGTEXT NULL,
+      currency VARCHAR(10) NOT NULL DEFAULT 'EUR',
+      last_error VARCHAR(500) NULL,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       paid_at DATETIME NULL,
       INDEX idx_club_member_online_entity (entity_id),
       INDEX idx_club_member_online_member (member_user_id)
     )
   `);
-  if (settlementReady) return;
+  // Existing tables created before these columns still need ALTER (CREATE IF NOT EXISTS is a no-op).
   for (const [column, ddl] of [
     ['settlement_json', 'settlement_json LONGTEXT NULL'],
     ['currency', "currency VARCHAR(10) NOT NULL DEFAULT 'EUR'"],
+    ['provider_choice', 'provider_choice TINYINT(1) NOT NULL DEFAULT 0'],
+    ['last_error', 'last_error VARCHAR(500) NULL'],
   ] as const) {
-    const rows = await prisma.$queryRawUnsafe<Array<{ c: number | bigint }>>(
-      `SELECT COUNT(*) AS c FROM information_schema.COLUMNS
-       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?`,
-      TABLE,
-      column,
-    );
-    if (Number(rows[0]?.c ?? 0) > 0) continue;
-    try {
-      await prisma.$executeRawUnsafe(`ALTER TABLE \`${TABLE}\` ADD COLUMN ${ddl}`);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : '';
-      if (!/duplicate|exists/i.test(message)) throw error;
-    }
+    await ensureColumn(column, ddl);
   }
   settlementReady = true;
 }
 
 function mapRow(row: Row): MemberOnlinePayment {
-  const provider: MemberOnlineProvider = row.provider === 'paypal' ? 'paypal' : 'stripe';
+  const provider: MemberOnlineProvider = isMemberOnlineProvider(row.provider) ? row.provider : 'stripe';
   return {
     id: row.id,
     entityId: row.entity_id,
@@ -155,6 +186,7 @@ function mapRow(row: Row): MemberOnlinePayment {
     memberName: row.member_name,
     createdByUserId: row.created_by_user_id,
     provider,
+    allowChoice: Boolean(Number(row.provider_choice ?? 0)),
     amountEur: Number(row.amount_eur) || 0,
     currency: (row.currency || 'EUR').toUpperCase(),
     description: row.description,
@@ -168,7 +200,7 @@ export async function getMemberOnlinePayment(id: string): Promise<MemberOnlinePa
   await ensureTable();
   const rows = await prisma.$queryRaw<Row[]>`
     SELECT id, entity_id, entity_name, member_user_id, member_name, created_by_user_id,
-           provider, amount_eur, currency, description, status, provider_mode, provider_ref
+           provider, provider_choice, amount_eur, currency, description, status, provider_mode, provider_ref
     FROM club_member_online_payments
     WHERE id = ${id}
     LIMIT 1
@@ -188,6 +220,8 @@ export async function createMemberOnlinePayment(input: {
   settlement?: OnlineSettlementLine[];
   receipt?: OnlineReceiptIntent | null;
   currency?: string;
+  /** Pay by link: the payer chooses the provider; `provider` is only the default shown first. */
+  allowChoice?: boolean;
 }): Promise<MemberOnlinePayment> {
   await ensureTable();
   const id = crypto.randomUUID();
@@ -200,11 +234,11 @@ export async function createMemberOnlinePayment(input: {
   await prisma.$executeRaw`
     INSERT INTO club_member_online_payments (
       id, entity_id, entity_name, member_user_id, member_name, created_by_user_id,
-      provider, amount_eur, description, status, settlement_json, currency
+      provider, provider_choice, amount_eur, description, status, settlement_json, currency
     ) VALUES (
       ${id}, ${input.entityId}, ${input.entityName.slice(0, 255)}, ${input.memberUserId},
       ${input.memberName.slice(0, 255)}, ${input.createdByUserId}, ${input.provider},
-      ${input.amountEur}, ${description}, 'pending', ${settlement}, ${currency}
+      ${input.allowChoice ? 1 : 0}, ${input.amountEur}, ${description}, 'pending', ${settlement}, ${currency}
     )
   `;
   const created = await getMemberOnlinePayment(id);
@@ -221,6 +255,29 @@ export async function setMemberOnlineCheckout(
     SET provider_mode = ${checkout.mode.slice(0, 16)}, provider_ref = ${checkout.ref.slice(0, 255)}
     WHERE id = ${id} AND status = 'pending'
   `;
+}
+
+/** Pay by link: remembers the provider the payer picked (only while the link is unpaid). */
+export async function setMemberOnlineProvider(id: string, provider: MemberOnlineProvider): Promise<void> {
+  await prisma.$executeRaw`
+    UPDATE club_member_online_payments
+    SET provider = ${provider}
+    WHERE id = ${id} AND status = 'pending' AND provider_choice = 1
+  `;
+}
+
+/** Keeps the provider's technical message for the club / support (the payer only sees a code). */
+export async function recordMemberPaymentError(id: string, code: string, message: string): Promise<void> {
+  try {
+    await ensureTable();
+    await prisma.$executeRaw`
+      UPDATE club_member_online_payments
+      SET last_error = ${`[${code}] ${message}`.slice(0, 500)}
+      WHERE id = ${id}
+    `;
+  } catch (error) {
+    console.error('record member payment error', error);
+  }
 }
 
 /**
@@ -244,6 +301,62 @@ function parseSettlement(raw: string | null | undefined): StoredSettlement | nul
   } catch {
     return null;
   }
+}
+
+/**
+ * "Last payment" cell while a pay link is still unpaid: provider name, or "link sent"
+ * when the payer may choose (provider_choice) / the settlement used pay_by_link.
+ */
+function pendingOnlineLabel(
+  provider: string,
+  allowChoice: boolean,
+  payMode: string | null | undefined,
+): string {
+  if (allowChoice || payMode === PAY_BY_LINK_METHOD) return 'Pending by link sent';
+  if (provider === 'paypal') return 'Pending by PayPal';
+  if (provider === 'stripe') return 'Pending by Stripe';
+  if (provider === 'satispay') return 'Pending by Satispay';
+  return 'Pending by link sent';
+}
+
+/**
+ * Pending club_member_online_payments → label per procedure record id (for Archive of Deadlines).
+ * After the link is paid and settled the row is no longer pending, so callers keep lastPaymentDate.
+ */
+export async function pendingOnlineLabelsForRecords(
+  entityId: string,
+  recordIds: string[],
+): Promise<Map<string, string>> {
+  await ensureTable();
+  const wanted = new Set(recordIds.filter(Boolean));
+  const result = new Map<string, string>();
+  if (wanted.size === 0) return result;
+
+  const rows = await prisma.$queryRawUnsafe<
+    Array<{
+      provider: string;
+      provider_choice: number | boolean | null;
+      settlement_json: string | null;
+    }>
+  >(
+    `SELECT provider, provider_choice, settlement_json FROM \`${TABLE}\`
+     WHERE entity_id = ? AND status = 'pending' AND settlement_json IS NOT NULL
+     ORDER BY created_at DESC`,
+    entityId,
+  );
+
+  for (const row of rows) {
+    const lines = parseSettlement(row.settlement_json)?.lines ?? [];
+    const allowChoice = Boolean(Number(row.provider_choice ?? 0));
+    for (const line of lines) {
+      if (!line.recordId || !wanted.has(line.recordId) || result.has(line.recordId)) continue;
+      result.set(
+        line.recordId,
+        pendingOnlineLabel(row.provider, allowChoice, line.payMode),
+      );
+    }
+  }
+  return result;
 }
 
 /** Older unpaid links for the same deadlines stop working, so only the latest amount can be paid. */
@@ -289,10 +402,16 @@ export async function memberPayLinkContact(memberUserId: string): Promise<{ emai
 /** The club or team account that should receive this payment, or null when it is not connected. */
 export async function credentialsForMemberPayment(
   payment: MemberOnlinePayment,
-): Promise<ActiveStripeCredentials | ActivePaypalCredentials | null> {
+  provider: MemberOnlineProvider = payment.provider,
+): Promise<MemberPaymentCredentials | null> {
   const stored = await loadStoredMemberPaymentMethods(payment.entityId);
   const siteMode = await getMemberPaymentMode();
-  if (payment.provider === 'stripe') {
+  if (provider === 'satispay') {
+    const keys = satispayKeysForMode(stored, siteMode);
+    if (!memberGatewayReady(stored, 'satispay', siteMode) || !keys) return null;
+    return { mode: siteMode === 'live' ? 'live' : 'staging', keyId: keys.keyId, privateKey: keys.privateKey };
+  }
+  if (provider === 'stripe') {
     const keys = stripeKeysForMode(stored, siteMode);
     if (!stored.stripeEnabled || !keys) return null;
     return {
@@ -311,15 +430,26 @@ export async function credentialsForMemberPayment(
 }
 
 /** Online providers the club / team can collect with right now (keys saved for the site mode). */
-export async function readyMemberProviders(entityId: string): Promise<MemberOnlineProvider[]> {
+export async function readyMemberProviders(
+  entityId: string,
+  currency = 'EUR',
+): Promise<MemberOnlineProvider[]> {
   const stored = await loadStoredMemberPaymentMethods(entityId);
   const siteMode = await getMemberPaymentMode();
-  return (['stripe', 'paypal'] as const).filter((p) => memberGatewayReady(stored, p, siteMode));
+  return MEMBER_ONLINE_PROVIDERS.filter(
+    (p) => memberGatewayReady(stored, p, siteMode) && (p !== 'satispay' || satispaySupportsCurrency(currency)),
+  );
 }
 
+const PROVIDER_PAY_MODE: Record<MemberOnlineProvider, string> = {
+  stripe: 'Credit card',
+  paypal: 'PayPal',
+  satispay: 'Satispay',
+};
+
 function cashPayModeLabel(payMode: string, provider: MemberOnlineProvider): string {
-  if (payMode) return payModeLabel(payMode);
-  return provider === 'paypal' ? 'PayPal' : 'Credit card';
+  if (payMode && payMode !== PAY_BY_LINK_METHOD) return payModeLabel(payMode);
+  return PROVIDER_PAY_MODE[provider];
 }
 
 /**
@@ -340,7 +470,15 @@ export async function settleMemberOnlinePayment(payment: MemberOnlinePayment): P
     userId: payment.createdByUserId,
     club: { id: payment.entityId, name: payment.entityName },
   };
-  let receiptNumberUsed = false;
+  let documentType = receipt?.documentType?.trim() || '';
+  if (receipt && !documentType) {
+    const { fetchTaxDocumentClubSettings } = await import('@/lib/club/otherSettingsReader');
+    const settings = await fetchTaxDocumentClubSettings({
+      userId: payment.createdByUserId,
+      clubId: payment.entityId,
+    }).catch(() => null);
+    documentType = settings?.documentType || 'Tax receipt';
+  }
   for (const line of lines) {
     if (!line.recordId || !(Number(line.amount) > 0) || !line.procedureType) continue;
     if (line.procedureType === 'expense') continue;
@@ -351,19 +489,20 @@ export async function settleMemberOnlinePayment(payment: MemberOnlinePayment): P
         notes: line.description || payment.description,
         operatorId: line.operatorId || payment.createdByUserId,
         payMode: cashPayModeLabel(line.payMode, payment.provider),
+        ...(line.paymentType ? { paymentType: line.paymentType } : {}),
         skipOperatorPassword: true,
         ...(receipt
           ? {
               createReceipt: true,
               taxDoc: true,
-              receiptDocumentType: receipt.documentType || undefined,
-              receiptNumber: receiptNumberUsed ? undefined : receipt.documentNumber || undefined,
+              receiptDocumentType: documentType || undefined,
+              // The number shown at Confirm was only a preview: the next free number of this
+              // document type is taken now, so a desk payment in between cannot get the same one.
               receiptAnnotations: receipt.annotations || undefined,
               serviceName: receipt.serviceName || undefined,
             }
           : {}),
       });
-      if (receipt?.documentNumber) receiptNumberUsed = true;
     } catch (error) {
       const message = error instanceof Error ? error.message : '';
       if (message.includes('exceeds remaining balance') || message.includes('Record not found')) continue;
@@ -372,31 +511,32 @@ export async function settleMemberOnlinePayment(payment: MemberOnlinePayment): P
   }
 }
 
-/** False once a linked deadline was paid another way or deleted: collecting the link would overcharge. */
-export async function memberOnlinePaymentStillDue(paymentId: string): Promise<boolean> {
-  await ensureTable();
-  const rows = await prisma.$queryRawUnsafe<Array<{ settlement_json: string | null }>>(
-    `SELECT settlement_json FROM \`${TABLE}\` WHERE id = ? LIMIT 1`,
-    paymentId,
-  );
-  const lines = parseSettlement(rows[0]?.settlement_json)?.lines ?? [];
-  const owed = new Map<string, number>();
-  for (const line of lines) {
-    if (!line.recordId || !(Number(line.amount) > 0) || line.procedureType === 'expense') continue;
-    owed.set(line.recordId, (owed.get(line.recordId) ?? 0) + Number(line.amount));
-  }
-  if (owed.size === 0) return true;
-  const records = await prisma.procedureRecord.findMany({
-    where: { id: { in: [...owed.keys()] }, status: 'ACTIVE' },
-    select: { id: true, balanceAmount: true },
-  });
-  const balanceById = new Map(records.map((row) => [row.id, Number(row.balanceAmount)]));
-  return [...owed.entries()].every(([id, amount]) => (balanceById.get(id) ?? 0) + 0.001 >= amount);
-}
-
 /** Emails the pay link to the member's account address. Returns false when there is no email. */
+const PAY_LINK_EMAIL = {
+  en: {
+    subject: (amount: string, entity: string) => `Payment of ${amount} to ${entity}`,
+    asks: (entity: string, amount: string) => `${entity} asks you to pay ${amount}.`,
+    payHere: 'Pay here',
+    payNow: 'Pay now',
+    fallbackEntity: 'the club',
+  },
+  it: {
+    subject: (amount: string, entity: string) => `Pagamento di ${amount} a ${entity}`,
+    asks: (entity: string, amount: string) => `${entity} ti chiede di pagare ${amount}.`,
+    payHere: 'Paga qui',
+    payNow: 'Paga ora',
+    fallbackEntity: 'il club',
+  },
+} as const;
+
+/**
+ * Emails the pay link to the member's account address, in the club admin's language.
+ * Returns false when there is no email.
+ */
 export async function emailMemberPayLink(input: {
   memberUserId: string;
+  /** Club / team id: the email is written in its admin's language. */
+  entityId?: string;
   entityName: string;
   amountEur: number;
   payUrl: string;
@@ -414,16 +554,20 @@ export async function emailMemberPayLink(input: {
     to = user?.email?.trim() ?? '';
   }
   if (!to) return false;
+  const t = PAY_LINK_EMAIL[input.entityId ? await clubAdminLanguage(input.entityId) : 'en'];
   const amount = formatClubMoney(input.amountEur, input.currency);
-  const entity = input.entityName.trim() || 'the club';
+  const entity = input.entityName.trim() || t.fallbackEntity;
   const description = input.description.trim();
   await sendIonosEmail({
     to,
-    subject: `Payment of ${amount} to ${entity}`,
-    text: `${entity} asks you to pay ${amount}.\n${description}\n\nPay here: ${input.payUrl}`,
-    html: `<p>${escapeHtml(entity)} asks you to pay <strong>${escapeHtml(amount)}</strong>.</p>${
-      description ? `<p>${escapeHtml(description)}</p>` : ''
-    }<p><a href="${escapeHtml(input.payUrl)}">Pay now</a></p><p>${escapeHtml(input.payUrl)}</p>`,
+    subject: t.subject(amount, entity),
+    text: `${t.asks(entity, amount)}\n${description}\n\n${t.payHere}: ${input.payUrl}`,
+    html: `<p>${escapeHtml(t.asks(entity, amount)).replace(
+      escapeHtml(amount),
+      `<strong>${escapeHtml(amount)}</strong>`,
+    )}</p>${description ? `<p>${escapeHtml(description)}</p>` : ''}<p><a href="${escapeHtml(
+      input.payUrl,
+    )}">${t.payNow}</a></p><p>${escapeHtml(input.payUrl)}</p>`,
   });
   return true;
 }

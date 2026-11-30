@@ -20,6 +20,13 @@ export const PAYMENT_TYPE_OPTIONS = [
 
 export type PaymentTypeValue = (typeof PAYMENT_TYPE_OPTIONS)[number]['value'];
 
+/**
+ * The member gets a link and picks PayPal, Stripe or Satispay himself on the pay page.
+ * Not a member payment method: only forms that can send a link offer it.
+ */
+export const PAY_BY_LINK_METHOD = 'pay_by_link';
+export const PAY_BY_LINK_OPTION = { value: PAY_BY_LINK_METHOD, label: 'Pay by link' } as const;
+
 /** No longer offered on forms; kept so older payments still show their label. */
 const RETIRED_PAYMENT_TYPES = [{ value: 'f24', label: 'F24 form **', legacyCode: '12' }] as const;
 
@@ -32,7 +39,7 @@ export const SHARE_ONLINE_PAY_MODES: readonly PaymentTypeValue[] = [
 ];
 
 export function isShareOnlinePayMode(mode: string): boolean {
-  return mode === 'stripe' || SHARE_ONLINE_PAY_MODES.includes(mode as PaymentTypeValue);
+  return mode === 'stripe' || mode === PAY_BY_LINK_METHOD || SHARE_ONLINE_PAY_MODES.includes(mode as PaymentTypeValue);
 }
 
 /** Methods that can receive the "Send payment module" message. */
@@ -68,6 +75,7 @@ export const PAY_LINK_METHODS: readonly string[] = [
   'apple_pay',
   'google_pay',
   'stripe',
+  'pay_by_link',
 ];
 
 /** Blue methods: the member pays outside Movesbook and the club must verify it. */
@@ -84,7 +92,9 @@ export type PayModeTone = 'link' | 'external' | 'plain';
 export function payModeTone(value: string | null | undefined): PayModeTone {
   const raw = String(value ?? '').trim();
   if (!raw) return 'plain';
-  const normalized = raw.toLowerCase() === 'stripe' ? 'stripe' : normalizePaymentTypeValue(raw);
+  const lower = raw.toLowerCase();
+  const normalized =
+    lower === 'stripe' || lower === PAY_BY_LINK_METHOD ? lower : normalizePaymentTypeValue(raw);
   if (normalized && PAY_LINK_METHODS.includes(normalized)) return 'link';
   if (normalized && EXTERNAL_VERIFY_METHODS.includes(normalized)) return 'external';
   return 'plain';
@@ -97,16 +107,21 @@ export const PAY_MODE_TONE_COLOR: Record<PayModeTone, string> = {
   plain: '#111827',
 };
 
-/** Pay-link methods with a connected gateway: cards and wallets go through Stripe Checkout. */
-export function payLinkProviderForMethod(method: string | null | undefined): 'stripe' | 'paypal' | null {
+/**
+ * Pay-link methods with a connected gateway: cards and wallets go through Stripe Checkout.
+ * Pay by link returns null: the payer chooses the provider on the pay page.
+ */
+export function payLinkProviderForMethod(
+  method: string | null | undefined,
+): 'stripe' | 'paypal' | 'satispay' | null {
   const value = String(method ?? '').trim();
   if (value === 'paypal') return 'paypal';
+  if (value === 'satispay') return 'satispay';
   if (
     value === 'stripe' ||
     value === 'credit_card' ||
     value === 'debit_card' ||
     value === 'prepaid_card' ||
-    value === 'satispay' ||
     value === 'apple_pay' ||
     value === 'google_pay'
   ) {
@@ -187,6 +202,7 @@ const LEGACY_ALIASES: Record<string, PaymentTypeValue> = {
 export function payModeLabel(value: string | null | undefined): string {
   if (!value) return '-';
   if (value === 'stripe') return 'Stripe';
+  if (value === PAY_BY_LINK_METHOD) return PAY_BY_LINK_OPTION.label;
   const found =
     PAYMENT_TYPE_OPTIONS.find((o) => o.value === value) ??
     RETIRED_PAYMENT_TYPES.find((o) => o.value === value);

@@ -253,6 +253,11 @@ export default function MemberPaymentMethodsPage({ gateway }: { gateway?: Gatewa
             saving={saving}
             onToggle={toggleMethod}
             onToggleStripe={toggleStripe}
+            onSettings={(next, note) => {
+              setSettings(next);
+              setError(null);
+              setSavedNote(note);
+            }}
           />
         )}
       </div>
@@ -283,13 +288,16 @@ function MethodList({
   saving,
   onToggle,
   onToggleStripe,
+  onSettings,
 }: {
   settings: MemberPaymentMethodSettings;
   saving: boolean;
   onToggle: (value: string) => void;
   onToggleStripe: () => void;
+  onSettings: (next: MemberPaymentMethodSettings, note: string) => void;
 }) {
   const paypalOn = settings.enabled.includes('paypal');
+  const satispayOn = settings.enabled.includes('satispay');
   const stripeReady = settings.siteMode === 'live' ? settings.stripeLiveConfigured : settings.stripeTestConfigured;
   const paypalReady =
     settings.siteMode === 'live' ? settings.paypalLiveConfigured : settings.paypalSandboxConfigured;
@@ -360,7 +368,83 @@ function MethodList({
           }
         />
       ) : null}
+      {satispayOn ? <SatispaySection settings={settings} onSettings={onSettings} /> : null}
     </>
+  );
+}
+
+function SatispaySection({
+  settings,
+  onSettings,
+}: {
+  settings: MemberPaymentMethodSettings;
+  onSettings: (next: MemberPaymentMethodSettings, note: string) => void;
+}) {
+  const [codes, setCodes] = useState({ staging: '', live: '' });
+  const [busy, setBusy] = useState<'staging' | 'live' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const ready = settings.siteMode === 'live' ? settings.satispayLiveConfigured : settings.satispayStagingConfigured;
+
+  const activate = async (mode: 'staging' | 'live') => {
+    setBusy(mode);
+    setError(null);
+    try {
+      const data = await clubApiFetch<{ settings: MemberPaymentMethodSettings }>(`${API_PATH}/satispay`, {
+        method: 'POST',
+        body: JSON.stringify({ mode, code: codes[mode].trim() }),
+      });
+      setCodes((current) => ({ ...current, [mode]: '' }));
+      onSettings(data.settings, mode === 'live' ? 'Satispay live is connected.' : 'Satispay staging is connected.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not activate Satispay.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const row = (mode: 'staging' | 'live', configured: boolean) => (
+    <div className="rounded border border-gray-200 p-4">
+      <h3 className="text-sm font-bold uppercase tracking-wide text-gray-500">
+        {mode === 'live' ? 'Live' : 'Staging (test mode)'}
+      </h3>
+      <p className={`mt-1 text-sm ${configured ? 'text-green-700' : 'text-gray-600'}`}>
+        {configured ? 'Connected. Enter a new code only to replace the key.' : 'Not connected yet.'}
+      </p>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <input
+          value={codes[mode]}
+          disabled={busy !== null}
+          onChange={(event) => setCodes((current) => ({ ...current, [mode]: event.target.value }))}
+          className="w-40 rounded border border-gray-300 px-3 py-2 font-mono text-sm"
+          placeholder="Activation code"
+          autoComplete="off"
+        />
+        <button
+          type="button"
+          disabled={busy !== null || !codes[mode].trim()}
+          onClick={() => void activate(mode)}
+          className="rounded bg-[#7d0e1f] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+        >
+          {busy === mode ? 'Activating…' : 'Activate'}
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <section className="rounded-lg border border-gray-200 bg-white p-5 shadow-sm">
+      <h2 className="text-base font-semibold text-gray-900">Satispay is enabled</h2>
+      <p className="mt-1 text-sm text-gray-600">
+        {ready
+          ? 'Satispay is connected for the current mode. Members can pay you with Satispay (EUR only).'
+          : 'Create an activation code in your Satispay Business dashboard (Settings, then Authentication keys) and enter it below. Test mode uses the Satispay staging dashboard.'}
+      </p>
+      {error ? <p className="mt-2 text-sm text-red-700">{error}</p> : null}
+      <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+        {row('staging', settings.satispayStagingConfigured)}
+        {row('live', settings.satispayLiveConfigured)}
+      </div>
+    </section>
   );
 }
 

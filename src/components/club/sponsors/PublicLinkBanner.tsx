@@ -3,6 +3,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Share2 } from 'lucide-react';
 import SocialShareModal from '@/components/news/SocialShareModal';
+import ShareModal from '@/components/ShareModal';
 import PostInviteToMovesbookModal from '@/components/club/PostInviteToMovesbookModal';
 import { qrImageUrl } from '@/lib/club/sponsors/sponsorClient';
 
@@ -16,6 +17,15 @@ type Props = {
   postBodyHtml?: string;
   /** Post on Movesbook targets every member (confirmation before posting). */
   postToAllMembers?: boolean;
+  /**
+   * Receipt / archive-style share: WhatsApp + Telegram + Email
+   * (no Facebook, no Post on Movesbook). Uses ShareModal instead of SocialShareModal.
+   */
+  mailShareOnly?: boolean;
+  /** Alias of mailShareOnly (preferred name in archive_receipts feedback). */
+  hideSocial?: boolean;
+  /** Prefill Share → Email To (member address). */
+  defaultMailTo?: string;
   /** Extra controls shown above the buttons (e.g. a filter that changes `path`). */
   children?: ReactNode;
 };
@@ -28,8 +38,12 @@ export default function PublicLinkBanner({
   qrFileName,
   postBodyHtml,
   postToAllMembers = false,
+  mailShareOnly = false,
+  hideSocial = false,
+  defaultMailTo = '',
   children,
 }: Props) {
+  const useMailShare = mailShareOnly || hideSocial;
   const [url, setUrl] = useState('');
   const [copied, setCopied] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
@@ -113,26 +127,42 @@ export default function PublicLinkBanner({
         ) : null}
       </div>
 
-      <SocialShareModal
-        isOpen={shareOpen}
-        onClose={() => setShareOpen(false)}
-        articleUrl={url}
-        articleTitle={title}
-        heading="Share this page"
-        onPostToMovesbook={() => {
-          setShareOpen(false);
-          setPostOpen(true);
-        }}
-      />
+      {useMailShare ? (
+        <ShareModal
+          open={shareOpen}
+          onClose={() => setShareOpen(false)}
+          title={title}
+          description={description}
+          url={url}
+          hidePost
+          hideFacebook
+          showEmail
+          defaultMailTo={defaultMailTo}
+        />
+      ) : (
+        <>
+          <SocialShareModal
+            isOpen={shareOpen}
+            onClose={() => setShareOpen(false)}
+            articleUrl={url}
+            articleTitle={title}
+            heading="Share this page"
+            onPostToMovesbook={() => {
+              setShareOpen(false);
+              setPostOpen(true);
+            }}
+          />
 
-      <PostInviteToMovesbookModal
-        open={postOpen}
-        onClose={() => setPostOpen(false)}
-        title={title}
-        bodyHtml={postBodyHtml || `<p>${description}</p>`}
-        inviteUrl={url}
-        allMembers={postToAllMembers}
-      />
+          <PostInviteToMovesbookModal
+            open={postOpen}
+            onClose={() => setPostOpen(false)}
+            title={title}
+            bodyHtml={postBodyHtml || `<p>${description}</p>`}
+            inviteUrl={url}
+            allMembers={postToAllMembers}
+          />
+        </>
+      )}
     </>
   );
 }
