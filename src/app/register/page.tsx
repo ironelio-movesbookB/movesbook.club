@@ -16,6 +16,7 @@ import {
 } from '@/lib/registration/waysToGetStarted';
 import type { CountryPriceInfo } from '@/lib/countries/countryPriceFormula';
 import type { PaymentModeCode } from '@/lib/subscriptions/paymentModalities';
+import type { RegistrationPricingChoice } from '@/components/register/RegistrationSubscriptionPricingBlock';
 
 export default function RegisterPage() {
   const { t, currentLanguage } = useLanguage();
@@ -46,6 +47,8 @@ export default function RegisterPage() {
   const [countryPrice, setCountryPrice] = useState<CountryPriceInfo | null>(null);
   /** Payment modality A–F chosen in "Ways to get started" (A unless the user opens "See more options"). */
   const [paymentModality, setPaymentModality] = useState<PaymentModeCode>('A');
+  /** First subscription vs Triple subscription pricing. */
+  const [pricingChoice, setPricingChoice] = useState<RegistrationPricingChoice>('first');
   const router = useRouter();
 
   useEffect(() => {
@@ -138,6 +141,7 @@ export default function RegisterPage() {
           useSpecialOffer: specialOfferConfirmed,
           useSpecialUpgrade: specialUpgradeConfirmed,
           paymentModality,
+          useTripleSubscription: pricingChoice === 'triple',
           specialUpgradeSoftware: specialUpgradeConfirmed ? specialUpgradeSoftware : undefined,
           registrationMode:
             typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches
@@ -297,17 +301,20 @@ export default function RegisterPage() {
 
             <WaysToGetStartedSection
               userType={formData.userType}
-              onUserTypeChange={(userType) =>
+              onUserTypeChange={(userType) => {
                 setFormData({
                   ...formData,
                   userType,
                   subscriptionVersionId: getDefaultVersionId(userType),
-                })
-              }
+                });
+                setPaymentModality('A');
+                setPricingChoice('first');
+              }}
               selectedVersionId={formData.subscriptionVersionId}
               onVersionSelect={(subscriptionVersionId) => {
                 setFormData({ ...formData, subscriptionVersionId });
                 setPaymentModality('A');
+                setPricingChoice('first');
               }}
               lang={formData.language}
               specialOfferConfirmed={specialOfferConfirmed}
@@ -318,6 +325,8 @@ export default function RegisterPage() {
               countryPrice={countryPrice}
               paymentModality={paymentModality}
               onPaymentModalityChange={setPaymentModality}
+              pricingChoice={pricingChoice}
+              onPricingChoiceChange={setPricingChoice}
             />
 
             {/* Name + Surname - 2 Columns */}

@@ -87,6 +87,14 @@ export type WorkGroupAnnouncement = {
   createdAt: string;
 };
 
+/** Per-group preference: purge announcements whose display window (or created date) ended more than N days ago. */
+export type WorkGroupAnnouncementAutoDelete = {
+  enabled: boolean;
+  days: number;
+};
+
+export const DEFAULT_ANNOUNCEMENT_AUTO_DELETE_DAYS = 30;
+
 export type WorkGroupAnnouncementInput = {
   title: string;
   message: string;
@@ -122,10 +130,29 @@ export function emptyWorkGroupInput(): WorkGroupInput {
   };
 }
 
-/** Previous, current and next three seasons, plus any season already saved on a group. */
+/** At least 15 seasons around the current one, plus any season already saved / custom-added. */
+export const WORK_GROUP_SEASON_OPTION_COUNT = 15;
+
+export function formatSportSeason(startYear: number): string {
+  return `${startYear}/${startYear + 1}`;
+}
+
+export function parseSportSeasonStartYear(season: string): number | null {
+  const m = /^(\d{4})\s*\/\s*(\d{4})$/.exec(String(season ?? '').trim());
+  if (!m) return null;
+  const start = Number(m[1]);
+  const end = Number(m[2]);
+  if (!Number.isFinite(start) || end !== start + 1) return null;
+  return start;
+}
+
 export function workGroupSeasonOptions(extra: string[] = []): string[] {
   const start = Number(currentSportSeason().slice(0, 4));
-  const seasons = Array.from({ length: 5 }, (_, i) => `${start - 1 + i}/${start + i}`);
+  // 7 seasons before current start + current + 7 after = 15
+  const half = Math.floor((WORK_GROUP_SEASON_OPTION_COUNT - 1) / 2);
+  const seasons = Array.from({ length: WORK_GROUP_SEASON_OPTION_COUNT }, (_, i) =>
+    formatSportSeason(start - half + i),
+  );
   return [...new Set([...extra.filter(Boolean), ...seasons])].sort();
 }
 
@@ -166,7 +193,22 @@ export function formatWorkGroupDate(value: string): string {
   return m ? `${m[3]}/${m[2]}/${m[1]}` : '';
 }
 
-export type WorkGroupTimetableSummaryCell = { time: string; room: string }[];
+export type WorkGroupTimetableSummaryCell = { time: string; room: string; roomInitials: string }[];
+
+/**
+ * Badge for timetable cells: first 2 characters of a single-word room name
+ * (preserving case), or the initials of the first 2 words (uppercase).
+ * Room → Ro, ROOM → RO, Sala Pilates → SP, Pilates Room → PR.
+ */
+export function roomInitials(name: string): string {
+  const parts = String(name ?? '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return '';
+  if (parts.length === 1) return parts[0].slice(0, 2);
+  return (parts[0].charAt(0) + parts[1].charAt(0)).toUpperCase();
+}
 
 /** Times per weekday (Mon…Sun) for the "Timetable by course" summary. */
 export function workGroupTimetableSummary(
@@ -179,10 +221,14 @@ export function workGroupTimetableSummary(
     if (!day?.enabled) return [];
     return day.slots
       .filter((slot) => slot.rangeEnd > slot.rangeStart)
-      .map((slot) => ({
-        time: `${minutesToDisplayTime(slot.rangeStart)} - ${minutesToDisplayTime(slot.rangeEnd)}`,
-        room: (slot.room && roomNames.get(slot.room)) || '',
-      }));
+      .map((slot) => {
+        const room = (slot.room && roomNames.get(slot.room)) || '';
+        return {
+          time: `${minutesToDisplayTime(slot.rangeStart)} - ${minutesToDisplayTime(slot.rangeEnd)}`,
+          room,
+          roomInitials: room ? roomInitials(room) : '',
+        };
+      });
   });
 }
 

@@ -525,6 +525,7 @@ export async function listCoachAthletesArchive(
       sport: ownerSportByUser.get(athlete.id) || '-',
       groupTrained: groupNames.join(', ') || '-',
       groupTrainedId: link.groupIds[0] ?? '',
+      groupIds: link.groupIds,
       casual: 'No',
     });
   }
@@ -810,6 +811,20 @@ export async function listClubSubscriptionsArchive(
     for (const row of rows) {
       const uid = String(row.user_id ?? '');
       const user = userMap.get(uid);
+      const dateStart = row.start_date ? String(row.start_date).slice(0, 10) : '';
+      const rawEnd = row.end_date ? String(row.end_date).slice(0, 10) : '';
+      // Date END defaults to 1 year after Date START when not set.
+      const dateEnd =
+        rawEnd ||
+        (dateStart
+          ? (() => {
+              const [y, m, d] = dateStart.split('-').map((v) => Number(v));
+              if (!y || !m || !d) return '';
+              const dt = new Date(Date.UTC(y, m - 1, d));
+              dt.setUTCFullYear(dt.getUTCFullYear() + 1);
+              return dt.toISOString().slice(0, 10);
+            })()
+          : '');
       items.push({
         id: String(row.id),
         memberId: uid || undefined,
@@ -817,11 +832,13 @@ export async function listClubSubscriptionsArchive(
         name: user ? formatName(user.firstName, user.surname, user.name) : '-',
         image: user?.image ?? null,
         service: text(row.subscription_name) || '-',
-        insertDate: row.start_date ? String(row.start_date).slice(0, 10) : '-',
-        dateEnd: row.end_date ? String(row.end_date).slice(0, 10) : '-',
+        insertDate: dateStart || '-',
+        dateStart: dateStart || '-',
+        dateEnd: dateEnd || '-',
         value: num(row.amount),
         installment: text(row.installments) || '-',
         typology: 'Subscription',
+        status: '-',
       });
     }
   }
@@ -1475,6 +1492,22 @@ export async function listCashMovements(
   await pushPayments(PROCEDURE_TYPE_CODES.COURSE_SUBSCRIPTION, 'cin-');
   await pushPayments(PROCEDURE_TYPE_CODES.EVENT_SUBSCRIPTION, 'evin-');
   await pushPayments(PROCEDURE_TYPE_CODES.EXPENSE, 'out-');
+
+  if (direction === 'all' || direction === 'OUT') {
+    try {
+      const { listStaffArchiveCash } =
+        await import('@/lib/club/clubStaffAdminService');
+      const staffCash = await listStaffArchiveCash({
+        kind: ctx.workspaceKind === 'team' ? 'team' : 'club',
+        id: ctx.club.id,
+        name: ctx.club.name,
+      });
+      // Staff remunerations = Payments OUT (also listed under Staff Profile → Remunerations).
+      items.push(...staffCash);
+    } catch (err) {
+      console.error('listCashMovements: staff remunerations unavailable', err);
+    }
+  }
 
   if (direction === 'all' || direction === 'IN') {
     try {

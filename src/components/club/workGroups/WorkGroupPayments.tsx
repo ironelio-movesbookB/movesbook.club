@@ -19,6 +19,9 @@ type Props = {
   plans: WorkGroupPaymentPlan[];
   onPlansChange: (plans: WorkGroupPaymentPlan[]) => void;
   defaultFirstDate: string;
+  /** Selected plan row used by “Deadlines selected” on athletes. */
+  selectedPlanId?: string | null;
+  onSelectPlan?: (planId: string | null) => void;
 };
 
 type Draft = { recurrenceMonths: string; count: string; costEach: string; firstDate: string; showStatusAtCallUp: boolean };
@@ -29,7 +32,15 @@ function recurrenceLabel(months: number) {
   return DEADLINE_RECURRENCES.find((r) => r.months === months)?.label ?? '';
 }
 
-export default function WorkGroupPayments({ price, onPriceChange, plans, onPlansChange, defaultFirstDate }: Props) {
+export default function WorkGroupPayments({
+  price,
+  onPriceChange,
+  plans,
+  onPlansChange,
+  defaultFirstDate,
+  selectedPlanId = null,
+  onSelectPlan,
+}: Props) {
   const [editing, setEditing] = useState<{ id: string | null; draft: Draft } | null>(null);
   const [error, setError] = useState('');
 
@@ -125,6 +136,7 @@ export default function WorkGroupPayments({ price, onPriceChange, plans, onPlans
           <table className="w-full text-sm">
             <thead className="bg-gray-50 text-left text-xs uppercase text-gray-500">
               <tr>
+                <th className="px-3 py-2 w-10" aria-label="Select" />
                 <th className="px-3 py-2">Recurrence</th>
                 <th className="px-3 py-2">Deadlines</th>
                 <th className="px-3 py-2">Cost of each deadline</th>
@@ -138,8 +150,25 @@ export default function WorkGroupPayments({ price, onPriceChange, plans, onPlans
               {plans.map((plan) => {
                 const discount = paymentPlanDiscount(plan, price);
                 const dates = paymentPlanDates(plan);
+                const selected = selectedPlanId === plan.id;
                 return (
-                  <tr key={plan.id} className="border-t border-gray-100 align-top">
+                  <tr
+                    key={plan.id}
+                    className={`border-t border-gray-100 align-top cursor-pointer ${
+                      selected ? 'bg-amber-100 ring-1 ring-inset ring-amber-300' : 'hover:bg-gray-50'
+                    }`}
+                    onClick={() => onSelectPlan?.(selected ? null : plan.id)}
+                  >
+                    <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
+                      <input
+                        type="radio"
+                        name="work-group-payment-plan"
+                        checked={selected}
+                        onChange={() => onSelectPlan?.(plan.id)}
+                        className="h-4 w-4 accent-violet-700"
+                        aria-label={`Select deadlines plan ${plan.id}`}
+                      />
+                    </td>
                     <td className="px-3 py-2">{recurrenceLabel(plan.recurrenceMonths)}</td>
                     <td className="px-3 py-2">
                       <span className="font-semibold">{plan.count}</span>
@@ -163,13 +192,16 @@ export default function WorkGroupPayments({ price, onPriceChange, plans, onPlans
                       )}
                     </td>
                     <td className="px-3 py-2">{plan.showStatusAtCallUp ? 'Yes' : 'No'}</td>
-                    <td className="whitespace-nowrap px-3 py-2 text-right">
+                    <td className="whitespace-nowrap px-3 py-2 text-right" onClick={(e) => e.stopPropagation()}>
                       <button type="button" onClick={() => openEdit(plan)} className="p-1 text-gray-600 hover:text-violet-700" aria-label="Edit">
                         <Pencil className="h-4 w-4" />
                       </button>
                       <button
                         type="button"
-                        onClick={() => onPlansChange(plans.filter((p) => p.id !== plan.id))}
+                        onClick={() => {
+                          if (selectedPlanId === plan.id) onSelectPlan?.(null);
+                          onPlansChange(plans.filter((p) => p.id !== plan.id));
+                        }}
                         className="p-1 text-gray-600 hover:text-red-600"
                         aria-label="Delete"
                       >
@@ -184,7 +216,8 @@ export default function WorkGroupPayments({ price, onPriceChange, plans, onPlans
         </div>
       )}
       <p className="text-xs text-gray-500">
-        The discount compares the total of the deadlines with the single payment price. The deadlines will be used for the subscription of the athletes.
+        Select a row, then use <strong>Deadlines selected</strong> on an athlete to load those deadlines. The discount
+        compares the total of the deadlines with the single payment price.
       </p>
 
       {editing ? (

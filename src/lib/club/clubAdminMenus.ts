@@ -103,7 +103,7 @@ export const CLUB_ADMIN_INSERT_NEW_ITEM_GROUPS: ClubAdminInsertItem[][] = [
     { kind: 'icon', Icon: CircleSlash, label: 'Quick door block' },
   ],
   [
-    { kind: 'icon', Icon: Users, label: 'New Employee/Operator' },
+    { kind: 'icon', Icon: Users, label: 'New Employee/Operator', path: '/club/staff/new' },
     { kind: 'icon', Icon: Presentation, label: 'New Poll' },
     { kind: 'icon', Icon: Megaphone, label: 'New Advertising campaign' },
   ],
@@ -157,8 +157,12 @@ export const CLUB_ADMIN_ARCHIVE_GROUPS: ClubAdminArchiveItem[][] = [
   ],
   [
     { kind: 'group', Icon: UserCog, label: 'Coaches' },
-    { kind: 'child', label: '+ Create new', path: '/club/coaches/new' },
-    { kind: 'child', label: 'Full list', path: '/club/coaches' },
+    { kind: 'child', label: '+ Create new coach', path: '/club/coaches/new' },
+    {
+      kind: 'child',
+      label: 'Full list',
+      path: '/clubMembers/memberList?section=staff&nav=archive&tab=coaches',
+    },
   ],
   [
     { kind: 'group', Icon: Users, label: 'Groups of work' },

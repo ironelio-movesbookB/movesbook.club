@@ -4,7 +4,6 @@ import {
   getPackageViewMode,
   getTiersForUserType,
 } from '@/lib/admin/packageSettingsMock';
-import { getManagementSettingsData } from '@/lib/admin/managementFunctionSettingsMock';
 import { getPackageDisplayTitle, getPackageDisplayDescription, getPackageDescriptionPreview, hasPackageFullOverview, getPackageFullOverviewHtml } from '@/lib/admin/packageSettingsLang';
 import {
   isPackageIncludedInVersion,
@@ -133,6 +132,8 @@ export type RegistrationPackageReviewRow = {
   titleColor: string;
   backgroundColor: string;
   tiers: Record<string, boolean>;
+  /** When set, Product Review shows this mark instead of a check for enabled tiers. */
+  publishMarkText: string | null;
 };
 
 export const REGISTRATION_PACKAGE_SECTIONS = PACKAGE_SECTIONS;
@@ -173,6 +174,7 @@ export type RegistrationOverviewFeature = {
   id: number;
   title: string;
   description: string;
+  fullDescription: string;
   pictures: [string, string, string];
   kind: 'package' | 'separator';
   icon: string;
@@ -262,7 +264,8 @@ export function getOverviewFeaturesForEntity(
     .map((pkg) => ({
       id: pkg.id,
       title: getPackageDisplayTitle(pkg.titlesByLang, lang),
-      description: getPackageDisplayDescription(pkg.descriptionsByLang, lang),
+      description: getPackageDescriptionPreview(pkg.descriptionsByLang, lang),
+      fullDescription: getPackageDisplayDescription(pkg.descriptionsByLang, lang),
       pictures: pkg.pictures,
       kind: pkg.kind ?? 'package',
       icon: pkg.icon ?? '',
@@ -272,54 +275,30 @@ export function getOverviewFeaturesForEntity(
     }));
 }
 
-export function getManagementReviewRows(
-  userType: RegistrationUserType,
-  lang: string,
-): RegistrationPackageReviewRow[] {
-  const tierKeys = getVersionColumnsForUserType(userType).map((column) => column.key);
-  const managementTierMap: Record<string, string[]> = {
-    base: ['basic'],
-    basic: ['basic'],
-    basic_pfu: ['basic'],
-    prem: ['premium'],
-    prem_pfu: ['premium'],
-    pro: ['pro'],
-    pro_pfu: ['pro'],
-    trial: ['basic'],
-    standard: ['basic'],
-  };
-
-  return getManagementSettingsData(lang).features.map((feature) => {
-    const tiers = Object.fromEntries(
-      tierKeys.map((key) => {
-        const mapped = managementTierMap[key] ?? ['basic'];
-        return [key, mapped.some((field) => feature[field as 'basic' | 'premium' | 'pro'])];
-      }),
-    );
-
-    return {
-      id: feature.id,
-      sortOrder: feature.id,
-      title: feature.name,
-      description: feature.optionalEnabled ? 'Optional module' : '',
-      fullDescription: feature.optionalEnabled ? 'Optional module' : '',
-      html: '',
-      pictures: ['', '', ''] as [string, string, string],
-      kind: 'package' as const,
-      icon: '',
-      titleColor: '#111111',
-      backgroundColor: '#e8e8e8',
-      tiers,
-    };
-  });
-}
-
+/**
+ * Sign-up Product Review rows — always from Packages Infos
+ * (`/subscriptions/package/...`), never Function / Management-function settings.
+ * Filters: catalog=packages, matching section, published only (incl. separators).
+ */
 export function getPackageReviewRowsForCategory(
   userType: RegistrationUserType,
   lang: string,
   category: RegistrationPackageCategory,
 ): RegistrationPackageReviewRow[] {
   return getPackageReviewRows(userType, lang, category);
+}
+
+/** First section that currently has published packages/separators for this user type. */
+export function getDefaultPackageReviewCategory(
+  userType: RegistrationUserType,
+  lang: string,
+): RegistrationPackageCategory {
+  for (const section of REGISTRATION_PACKAGE_SECTIONS) {
+    if (getPackageReviewRows(userType, lang, section.key).length > 0) {
+      return section.key;
+    }
+  }
+  return 'management';
 }
 
 export function getEntityDisplayTitle(
@@ -353,6 +332,11 @@ function packageToReviewRow(
     ]),
   );
 
+  const markText =
+    pkg.publishDisplay === 'text' && pkg.publishDisplayText?.trim()
+      ? pkg.publishDisplayText.trim().slice(0, 24)
+      : null;
+
   return {
     id: pkg.id,
     sortOrder: pkg.sortOrder,
@@ -366,5 +350,6 @@ function packageToReviewRow(
     titleColor: pkg.titleColor || '#111111',
     backgroundColor: pkg.backgroundColor || '#e8e8e8',
     tiers,
+    publishMarkText: markText,
   };
 }

@@ -1,10 +1,13 @@
 import { prisma } from '@/lib/prisma';
 import {
   COST_RECOVERY_VERSIONS,
-  emptyCostRecoveryPlan,
+  emptyCostRecoveryVersionPlans,
   sanitizeCostRecoveryPlan,
+  sanitizeCostRecoveryVersionPlans,
+  type CostRecoveryCaseId,
   type CostRecoveryPlan,
   type CostRecoveryVersion,
+  type CostRecoveryVersionPlans,
 } from '@/lib/admin/costRecoveryTypes';
 
 let tableEnsured = false;
@@ -23,7 +26,9 @@ async function ensureTable(): Promise<void> {
   tableEnsured = true;
 }
 
-export async function loadCostRecoveryPlans(): Promise<Record<CostRecoveryVersion, CostRecoveryPlan>> {
+export async function loadCostRecoveryPlans(): Promise<
+  Record<CostRecoveryVersion, CostRecoveryVersionPlans>
+> {
   await ensureTable();
   const rows = await prisma.$queryRawUnsafe<Array<{ version: string; data: string }>>(
     'SELECT `version`, `data` FROM `cost_recovery_plans`',
@@ -32,27 +37,45 @@ export async function loadCostRecoveryPlans(): Promise<Record<CostRecoveryVersio
   return Object.fromEntries(
     COST_RECOVERY_VERSIONS.map((v) => {
       const raw = byVersion.get(v.id);
-      if (!raw) return [v.id, emptyCostRecoveryPlan()];
+      if (!raw) return [v.id, emptyCostRecoveryVersionPlans()];
       try {
-        return [v.id, sanitizeCostRecoveryPlan(JSON.parse(raw))];
+        return [v.id, sanitizeCostRecoveryVersionPlans(JSON.parse(raw))];
       } catch {
-        return [v.id, emptyCostRecoveryPlan()];
+        return [v.id, emptyCostRecoveryVersionPlans()];
       }
     }),
-  ) as Record<CostRecoveryVersion, CostRecoveryPlan>;
+  ) as Record<CostRecoveryVersion, CostRecoveryVersionPlans>;
 }
 
+async function loadVersionPlans(version: CostRecoveryVersion): Promise<CostRecoveryVersionPlans> {
+  await ensureTable();
+  const rows = await prisma.$queryRawUnsafe<Array<{ data: string }>>(
+    'SELECT `data` FROM `cost_recovery_plans` WHERE `version` = ? LIMIT 1',
+    version,
+  );
+  if (!rows[0]?.data) return emptyCostRecoveryVersionPlans();
+  try {
+    return sanitizeCostRecoveryVersionPlans(JSON.parse(rows[0].data));
+  } catch {
+    return emptyCostRecoveryVersionPlans();
+  }
+}
+
+/** Saves one simulation case; keeps the other case for that version intact. */
 export async function saveCostRecoveryPlan(
   version: CostRecoveryVersion,
+  caseId: CostRecoveryCaseId,
   plan: unknown,
 ): Promise<CostRecoveryPlan> {
   await ensureTable();
+  const current = await loadVersionPlans(version);
   const clean = sanitizeCostRecoveryPlan(plan);
+  const next: CostRecoveryVersionPlans = { ...current, [caseId]: clean };
   await prisma.$executeRawUnsafe(
     'INSERT INTO `cost_recovery_plans` (`version`, `data`, `updatedAt`) VALUES (?, ?, NOW(3)) ' +
       'ON DUPLICATE KEY UPDATE `data` = VALUES(`data`), `updatedAt` = NOW(3)',
     version,
-    JSON.stringify(clean),
+    JSON.stringify(next),
   );
   return clean;
 }

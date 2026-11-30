@@ -97,6 +97,10 @@ export async function POST(request: NextRequest) {
     if (!isManagedEntityAdminUserType(userType)) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
+    // Coaches may own teams / groups / coaching-groups, but not create clubs.
+    if (userType === 'COACH') {
+      return NextResponse.json({ error: 'Coaches cannot create clubs' }, { status: 403 });
+    }
 
     const userId = decoded.userId as string;
 

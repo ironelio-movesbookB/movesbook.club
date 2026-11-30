@@ -34,6 +34,11 @@ import { useEntityWorkspaceDashboardNav } from '@/hooks/useEntityWorkspaceDashbo
 import { writeClubWorkspaceTab } from '@/lib/club/clubWorkspaceTab';
 import MyStaffFeedbacksPanel from '@/components/messages/MyStaffFeedbacksPanel';
 import ClubStaffMessagesPanel from '@/components/messages/ClubStaffMessagesPanel';
+import {
+  MemberInfoMyPageCenter,
+  useMemberInfoMyPagePanel,
+  useMembershipClubs,
+} from '@/components/member/MemberInfoMyPagePanels';
 
 function TeamDashboardContent() {
   const router = useRouter();
@@ -55,6 +60,12 @@ function TeamDashboardContent() {
 
   const entityDirectAccessLocked = useEntityDirectAccessLockedForKind('team');
   useEntityDirectAccessGuard(!loading && !!user);
+  const {
+    panel: memberInfoPanel,
+    openPanel: openMemberInfoPanel,
+    closePanel: closeMemberInfoPanel,
+  } = useMemberInfoMyPagePanel({ searchParams });
+  const membershipClubs = useMembershipClubs(Boolean(user));
 
   const {
     showAdBanner,
@@ -262,13 +273,39 @@ function TeamDashboardContent() {
                 }}
                 onCreateTeamClick={entityCreation.openCreateFlow}
                 onSuggestMovesbookClick={() => router.push('/users/notification_by_promocode')}
+                onRegistrationInfoClick={() => {
+                  setActiveTab('my-page');
+                  setShowClubStaffMessages(false);
+                  setShowStaffFeedbacks(false);
+                  openMemberInfoPanel('registration-info');
+                }}
+                onContactActivitiesClick={() => {
+                  setActiveTab('my-page');
+                  setShowClubStaffMessages(false);
+                  setShowStaffFeedbacks(false);
+                  openMemberInfoPanel('contact-activities');
+                }}
+                onAlertPostedClick={() => {
+                  setActiveTab('my-page');
+                  setShowClubStaffMessages(false);
+                  setShowStaffFeedbacks(false);
+                  openMemberInfoPanel('alert-posted');
+                }}
+                onCoachNotesClick={() => {
+                  setActiveTab('my-page');
+                  setShowClubStaffMessages(false);
+                  setShowStaffFeedbacks(false);
+                  openMemberInfoPanel('coach-notes');
+                }}
                 onMyFeedbacksStaffClick={() => {
                   setActiveTab('my-page');
+                  closeMemberInfoPanel();
                   setShowClubStaffMessages(false);
                   setShowStaffFeedbacks(true);
                 }}
                 onClubStaffMessagesClick={() => {
                   setActiveTab('my-page');
+                  closeMemberInfoPanel();
                   setShowStaffFeedbacks(false);
                   setShowClubStaffMessages(true);
                 }}
@@ -284,7 +321,14 @@ function TeamDashboardContent() {
                   : { type: 'mypage' }
               }
             />
-            {showStaffFeedbacks ? (
+            {memberInfoPanel && user?.id ? (
+              <MemberInfoMyPageCenter
+                panel={memberInfoPanel}
+                userId={user.id}
+                clubs={membershipClubs}
+                onClose={closeMemberInfoPanel}
+              />
+            ) : showStaffFeedbacks ? (
               <MyStaffFeedbacksPanel onClose={() => setShowStaffFeedbacks(false)} />
             ) : showClubStaffMessages ? (
               <div className="w-full">

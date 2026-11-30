@@ -220,7 +220,16 @@ export async function queryClubMemberSubscriptions(
 
     for (const row of rows) {
       const user = userMap.get(String(row.user_id ?? ''));
-      const dateEnd = row.end_date ? String(row.end_date).slice(0, 10) : null;
+      const dateStart = row.start_date ? String(row.start_date).slice(0, 10) : '';
+      let dateEnd = row.end_date ? String(row.end_date).slice(0, 10) : '';
+      // Date END defaults to 1 year after Date START when not stored.
+      if (!dateEnd && dateStart) {
+        const start = new Date(`${dateStart}T00:00:00`);
+        if (!Number.isNaN(start.getTime())) {
+          start.setFullYear(start.getFullYear() + 1);
+          dateEnd = start.toISOString().slice(0, 10);
+        }
+      }
       const course =
         text(row.activity_name) ||
         text(row.subscription_name) ||
@@ -228,19 +237,21 @@ export async function queryClubMemberSubscriptions(
         '-';
       items.push({
         id: String(row.id),
+        memberId: String(row.user_id ?? '') || undefined,
+        userId: String(row.user_id ?? '') || undefined,
         name: user ? formatName(user.firstName, user.surname, user.name) : '-',
         image: user?.image ?? null,
         typology: text(row.area) || 'Affiliation',
         course,
         service: text(row.subscription_name) || '-',
-        dateStart: row.start_date ? String(row.start_date).slice(0, 10) : '-',
-        dateEnd,
-        membershipEndDate: dateEnd,
-        insertDate: row.start_date ? String(row.start_date).slice(0, 10) : '-',
+        dateStart: dateStart || '-',
+        dateEnd: dateEnd || null,
+        membershipEndDate: dateEnd || null,
+        insertDate: dateStart || '-',
         value: num(row.amount),
         installments: num(row.installments) || text(row.installments) || '-',
         installment: text(row.installments) || '-',
-        status: subscriptionStatus(dateEnd),
+        status: subscriptionStatus(dateEnd || null),
       });
     }
   }

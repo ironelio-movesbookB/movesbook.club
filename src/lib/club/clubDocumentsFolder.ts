@@ -47,10 +47,55 @@ export const DOCUMENT_GENERATE_SOURCES: ReadonlyArray<{
 
 export type ClubFolderDocumentType = 'html' | 'pdf' | 'generated';
 
+/** Four document folders (tabs). Existing docs without a category stay in Management. */
+export type DocumentCategory = 'management' | 'training' | 'nutrition' | 'social';
+
+export const DOCUMENT_CATEGORIES: ReadonlyArray<{
+  key: DocumentCategory;
+  label: string;
+}> = [
+  { key: 'management', label: 'Management' },
+  { key: 'training', label: 'Training' },
+  { key: 'nutrition', label: 'Nutrition' },
+  { key: 'social', label: 'Social & others' },
+];
+
+export type DocumentTypeFilter = 'all' | 'documents' | 'pdf' | 'generated';
+
+export const DOCUMENT_TYPE_FILTERS: ReadonlyArray<{
+  key: DocumentTypeFilter;
+  label: string;
+  className: string;
+}> = [
+  { key: 'documents', label: 'Documents', className: 'bg-amber-400 text-amber-950 hover:bg-amber-500' },
+  { key: 'pdf', label: 'PDF', className: 'bg-sky-600 text-white hover:bg-sky-700' },
+  { key: 'generated', label: 'PDF Generated', className: 'bg-red-800 text-white hover:bg-red-900' },
+  { key: 'all', label: 'ALL', className: 'bg-gray-500 text-white hover:bg-gray-600' },
+];
+
+export function parseDocumentCategory(value: unknown): DocumentCategory {
+  if (value === 'training' || value === 'nutrition' || value === 'social') return value;
+  return 'management';
+}
+
+export function documentMatchesTypeFilter(
+  type: DocumentsFolderListItem['type'] | ClubFolderDocumentType,
+  filter: DocumentTypeFilter,
+): boolean {
+  if (filter === 'all') return true;
+  if (filter === 'documents') {
+    return type === 'html' || type === 'builtin-rules' || type === 'builtin-privacy';
+  }
+  if (filter === 'pdf') return type === 'pdf';
+  return type === 'generated';
+}
+
 export type ClubFolderDocument = {
   id: string;
   title: string;
   type: ClubFolderDocumentType;
+  /** Which of the 4 folders this document belongs to. */
+  category: DocumentCategory;
   contentHtml?: string;
   filePath?: string;
   fileName?: string;
@@ -60,20 +105,38 @@ export type ClubFolderDocument = {
   updatedAt: string;
 };
 
+export type DocumentsAiInstruction = {
+  id: string;
+  category: DocumentCategory;
+  documentIds: string[];
+  documentTitles: string[];
+  instruction: string;
+  createdAt: string;
+};
+
 export type ClubDocumentsFolderState = {
+  /**
+   * Legacy global share flag (Management). Prefer pageSharedByCategory.
+   * Kept so older clubs keep working until they toggle per folder.
+   */
   pageShared: boolean;
-  /** Visibility for built-in Rules / Privacy Policy rows. */
+  /** Per-folder public page share. */
+  pageSharedByCategory: Record<DocumentCategory, boolean>;
+  /** Visibility for built-in Rules / Privacy Policy rows (Management only). */
   builtinVisible: {
     rules: boolean;
     privacyPolicy: boolean;
   };
   items: ClubFolderDocument[];
+  /** Saved Instruct AI notes scoped to selected documents. */
+  aiInstructions: DocumentsAiInstruction[];
 };
 
 export type DocumentsFolderListItem = {
   id: string;
   title: string;
   type: 'builtin-rules' | 'builtin-privacy' | ClubFolderDocumentType;
+  category: DocumentCategory;
   visible: boolean;
   editable: boolean;
   deletable: boolean;
@@ -95,12 +158,32 @@ function newId(): string {
   return `doc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
 }
 
+function emptyPageSharedByCategory(): Record<DocumentCategory, boolean> {
+  return {
+    management: false,
+    training: false,
+    nutrition: false,
+    social: false,
+  };
+}
+
 export function defaultDocumentsFolder(): ClubDocumentsFolderState {
   return {
     pageShared: false,
+    pageSharedByCategory: emptyPageSharedByCategory(),
     builtinVisible: { rules: true, privacyPolicy: true },
     items: [],
+    aiInstructions: [],
   };
+}
+
+export function isCategoryShared(
+  folder: ClubDocumentsFolderState,
+  category: DocumentCategory,
+): boolean {
+  if (folder.pageSharedByCategory?.[category]) return true;
+  // Legacy: global pageShared maps to Management only.
+  return category === 'management' && Boolean(folder.pageShared);
 }
 
 export function getDocumentsFolder(
@@ -110,15 +193,28 @@ export function getDocumentsFolder(
   const raw = meta.documentsFolder;
   const base = defaultDocumentsFolder();
   if (!raw || typeof raw !== 'object') return base;
+  const legacyShared = Boolean(raw.pageShared);
+  const rawShared = (raw as { pageSharedByCategory?: Partial<Record<DocumentCategory, boolean>> })
+    .pageSharedByCategory;
+  const pageSharedByCategory = emptyPageSharedByCategory();
+  for (const cat of DOCUMENT_CATEGORIES) {
+    if (typeof rawShared?.[cat.key] === 'boolean') {
+      pageSharedByCategory[cat.key] = Boolean(rawShared[cat.key]);
+    } else if (cat.key === 'management' && legacyShared) {
+      pageSharedByCategory.management = true;
+    }
+  }
+  const rawAi = (raw as { aiInstructions?: DocumentsAiInstruction[] }).aiInstructions;
   return {
-    pageShared: Boolean(raw.pageShared),
+    pageShared: legacyShared || pageSharedByCategory.management,
+    pageSharedByCategory,
     builtinVisible: {
       rules: raw.builtinVisible?.rules !== false,
       privacyPolicy: raw.builtinVisible?.privacyPolicy !== false,
     },
     items: Array.isArray(raw.items)
       ? raw.items
-          .filter((item): item is ClubFolderDocument => Boolean(item?.id && item?.title))
+          .filter((item) => Boolean(item?.id && item?.title))
           .map((item) => ({
             id: String(item.id),
             title: String(item.title || 'Untitled').trim() || 'Untitled',
@@ -126,6 +222,9 @@ export function getDocumentsFolder(
               item.type === 'pdf' || item.type === 'generated' || item.type === 'html'
                 ? item.type
                 : 'html',
+            category: parseDocumentCategory(
+              (item as { category?: unknown }).category,
+            ),
             contentHtml: typeof item.contentHtml === 'string' ? item.contentHtml : '',
             filePath: typeof item.filePath === 'string' ? item.filePath : undefined,
             fileName: typeof item.fileName === 'string' ? item.fileName : undefined,
@@ -135,6 +234,20 @@ export function getDocumentsFolder(
               : undefined,
             createdAt: String(item.createdAt || new Date().toISOString()),
             updatedAt: String(item.updatedAt || item.createdAt || new Date().toISOString()),
+          }))
+      : [],
+    aiInstructions: Array.isArray(rawAi)
+      ? rawAi
+          .filter((row) => row && Array.isArray(row.documentIds) && typeof row.instruction === 'string')
+          .map((row) => ({
+            id: String(row.id || newId()),
+            category: parseDocumentCategory(row.category),
+            documentIds: row.documentIds.map(String),
+            documentTitles: Array.isArray(row.documentTitles)
+              ? row.documentTitles.map(String)
+              : [],
+            instruction: String(row.instruction || '').trim(),
+            createdAt: String(row.createdAt || new Date().toISOString()),
           }))
       : [],
   };
@@ -149,7 +262,8 @@ export function mergeDocumentsFolderForSave(
     ...prev,
     createdViaForm: prev.createdViaForm ?? true,
     documentsFolder: {
-      pageShared: Boolean(folder.pageShared),
+      pageShared: Boolean(folder.pageSharedByCategory.management || folder.pageShared),
+      pageSharedByCategory: { ...folder.pageSharedByCategory },
       builtinVisible: {
         rules: folder.builtinVisible.rules !== false,
         privacyPolicy: folder.builtinVisible.privacyPolicy !== false,
@@ -158,6 +272,7 @@ export function mergeDocumentsFolderForSave(
         id: item.id,
         title: item.title,
         type: item.type,
+        category: item.category,
         contentHtml: item.contentHtml || '',
         filePath: item.filePath,
         fileName: item.fileName,
@@ -166,6 +281,7 @@ export function mergeDocumentsFolderForSave(
         createdAt: item.createdAt,
         updatedAt: item.updatedAt,
       })),
+      aiInstructions: folder.aiInstructions,
     },
   };
   return JSON.stringify(meta);
@@ -173,53 +289,68 @@ export function mergeDocumentsFolderForSave(
 
 export function listDocumentsFolderItems(
   description: string | null | undefined,
-  opts?: { search?: string; sharedOnly?: boolean },
+  opts?: {
+    search?: string;
+    sharedOnly?: boolean;
+    category?: DocumentCategory;
+    typeFilter?: DocumentTypeFilter;
+  },
 ): DocumentsFolderListItem[] {
   const folder = getDocumentsFolder(description);
-  const legal = getClubLegalDocuments(description);
   const search = (opts?.search || '').trim().toLowerCase();
   const sharedOnly = Boolean(opts?.sharedOnly);
+  const category = opts?.category ? parseDocumentCategory(opts.category) : null;
+  const typeFilter = opts?.typeFilter || 'all';
 
-  const builtin: DocumentsFolderListItem[] = [
-    {
-      id: BUILTIN_RULES_ID,
-      title: 'Rules of the Club/Team',
-      type: 'builtin-rules',
-      visible: folder.builtinVisible.rules,
-      editable: true,
-      deletable: false,
-      duplicatable: true,
-      updatedAt: legal.rulesHtml ? undefined : undefined,
-    },
-    {
-      id: BUILTIN_PRIVACY_ID,
-      title: 'Privacy Policy',
-      type: 'builtin-privacy',
-      visible: folder.builtinVisible.privacyPolicy,
-      editable: true,
-      deletable: false,
-      duplicatable: true,
-      updatedAt: undefined,
-    },
-  ];
+  const builtin: DocumentsFolderListItem[] =
+    !category || category === 'management'
+      ? [
+          {
+            id: BUILTIN_RULES_ID,
+            title: 'Rules of the Club/Team',
+            type: 'builtin-rules',
+            category: 'management',
+            visible: folder.builtinVisible.rules,
+            editable: true,
+            deletable: false,
+            duplicatable: true,
+            updatedAt: undefined,
+          },
+          {
+            id: BUILTIN_PRIVACY_ID,
+            title: 'Privacy Policy',
+            type: 'builtin-privacy',
+            category: 'management',
+            visible: folder.builtinVisible.privacyPolicy,
+            editable: true,
+            deletable: false,
+            duplicatable: true,
+            updatedAt: undefined,
+          },
+        ]
+      : [];
 
-  const custom: DocumentsFolderListItem[] = folder.items.map((item) => ({
-    id: item.id,
-    title: item.title,
-    type: item.type,
-    visible: item.visible,
-    editable: item.type !== 'pdf',
-    deletable: true,
-    duplicatable: true,
-    filePath: clubDocumentFileHref(item.filePath) || item.filePath,
-    fileName: item.fileName,
-    updatedAt: item.updatedAt,
-    sourceKeys: item.sourceKeys,
-  }));
+  const custom: DocumentsFolderListItem[] = folder.items
+    .filter((item) => !category || item.category === category)
+    .map((item) => ({
+      id: item.id,
+      title: item.title,
+      type: item.type,
+      category: item.category,
+      visible: item.visible,
+      editable: item.type !== 'pdf',
+      deletable: true,
+      duplicatable: true,
+      filePath: clubDocumentFileHref(item.filePath) || item.filePath,
+      fileName: item.fileName,
+      updatedAt: item.updatedAt,
+      sourceKeys: item.sourceKeys,
+    }));
 
   let rows = [...builtin, ...custom];
   if (sharedOnly) rows = rows.filter((r) => r.visible);
   if (search) rows = rows.filter((r) => r.title.toLowerCase().includes(search));
+  rows = rows.filter((r) => documentMatchesTypeFilter(r.type, typeFilter));
   rows.sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }));
   return rows;
 }
@@ -235,12 +366,14 @@ export function createHtmlDocument(
   folder: ClubDocumentsFolderState,
   title: string,
   contentHtml = '',
+  category: DocumentCategory = 'management',
 ): { folder: ClubDocumentsFolderState; doc: ClubFolderDocument } {
   const now = new Date().toISOString();
   const doc: ClubFolderDocument = {
     id: newId(),
     title: title.trim() || 'Untitled document',
     type: 'html',
+    category: parseDocumentCategory(category),
     contentHtml: sanitizeRichHtml(contentHtml),
     visible: true,
     createdAt: now,
@@ -254,12 +387,14 @@ export function createPdfDocument(
   title: string,
   filePath: string,
   fileName: string,
+  category: DocumentCategory = 'management',
 ): { folder: ClubDocumentsFolderState; doc: ClubFolderDocument } {
   const now = new Date().toISOString();
   const doc: ClubFolderDocument = {
     id: newId(),
     title: title.trim() || fileName.replace(/\.pdf$/i, '') || 'PDF document',
     type: 'pdf',
+    category: parseDocumentCategory(category),
     filePath,
     fileName,
     visible: true,
@@ -275,12 +410,14 @@ export function createGeneratedDocument(
   contentHtml: string,
   sourceKeys: DocumentSourceKey[],
   pdf?: { filePath: string; fileName: string },
+  category: DocumentCategory = 'management',
 ): { folder: ClubDocumentsFolderState; doc: ClubFolderDocument } {
   const now = new Date().toISOString();
   const doc: ClubFolderDocument = {
     id: newId(),
     title: title.trim() || 'Generated document',
     type: 'generated',
+    category: parseDocumentCategory(category),
     contentHtml: sanitizeRichHtml(contentHtml),
     filePath: pdf?.filePath,
     fileName: pdf?.fileName,
@@ -290,6 +427,140 @@ export function createGeneratedDocument(
     updatedAt: now,
   };
   return { folder: { ...folder, items: [...folder.items, doc] }, doc };
+}
+
+/** Stable fingerprint for generated-doc identity (order-independent). */
+export function sourceKeysFingerprint(keys: DocumentSourceKey[]): string {
+  return [...new Set(keys.filter(Boolean))].sort().join('|');
+}
+
+function sameSourceKeys(
+  a: DocumentSourceKey[] | undefined,
+  b: DocumentSourceKey[],
+): boolean {
+  if (!a?.length || !b.length) return false;
+  return sourceKeysFingerprint(a) === sourceKeysFingerprint(b);
+}
+
+/**
+ * Generate once per section set + folder category:
+ * if a generated doc with the same sourceKeys already exists, update it
+ * (no duplicate rows). Returns previous PDF path when replaced.
+ */
+export function upsertGeneratedDocument(
+  folder: ClubDocumentsFolderState,
+  title: string,
+  contentHtml: string,
+  sourceKeys: DocumentSourceKey[],
+  pdf?: { filePath: string; fileName: string },
+  category: DocumentCategory = 'management',
+): {
+  folder: ClubDocumentsFolderState;
+  doc: ClubFolderDocument;
+  updated: boolean;
+  /** Old PDF paths no longer referenced after this upsert (primary replace + collapsed duplicates). */
+  orphanFilePaths: string[];
+} {
+  const cat = parseDocumentCategory(category);
+  const keys = [...new Set(sourceKeys.filter(Boolean))] as DocumentSourceKey[];
+  const matches = folder.items
+    .map((item, index) => ({ item, index }))
+    .filter(
+      ({ item }) =>
+        item.type === 'generated' &&
+        parseDocumentCategory(item.category) === cat &&
+        sameSourceKeys(item.sourceKeys, keys),
+    )
+    .sort((a, b) =>
+      String(b.item.updatedAt || '').localeCompare(String(a.item.updatedAt || '')),
+    );
+
+  if (matches.length === 0) {
+    const created = createGeneratedDocument(
+      folder,
+      title,
+      contentHtml,
+      keys,
+      pdf,
+      cat,
+    );
+    return { ...created, updated: false, orphanFilePaths: [] };
+  }
+
+  const primary = matches[0]!;
+  const now = new Date().toISOString();
+  const nextTitle = title.trim() || primary.item.title || 'Generated document';
+  const doc: ClubFolderDocument = {
+    ...primary.item,
+    title: nextTitle,
+    contentHtml: sanitizeRichHtml(contentHtml),
+    filePath: pdf?.filePath ?? primary.item.filePath,
+    fileName: pdf?.fileName ?? primary.item.fileName,
+    sourceKeys: keys,
+    updatedAt: now,
+  };
+
+  // Keep one row for this source set; drop older duplicates from prior generates.
+  const dropped = matches.slice(1).map((m) => m.item);
+  const dropIds = new Set(dropped.map((item) => item.id));
+  const items = folder.items
+    .filter((item) => !dropIds.has(item.id))
+    .map((item) => (item.id === doc.id ? doc : item));
+
+  const orphanCandidates = [
+    primary.item.filePath,
+    ...dropped.map((item) => item.filePath),
+  ].filter((path): path is string => Boolean(path) && path !== doc.filePath);
+  const orphanFilePaths = [...new Set(orphanCandidates)];
+
+  return {
+    folder: { ...folder, items },
+    doc,
+    updated: true,
+    orphanFilePaths,
+  };
+}
+
+export function setCategoryPageShared(
+  folder: ClubDocumentsFolderState,
+  category: DocumentCategory,
+  shared: boolean,
+): ClubDocumentsFolderState {
+  const cat = parseDocumentCategory(category);
+  const pageSharedByCategory = {
+    ...folder.pageSharedByCategory,
+    [cat]: shared,
+  };
+  return {
+    ...folder,
+    pageSharedByCategory,
+    pageShared: pageSharedByCategory.management,
+  };
+}
+
+export function addDocumentsAiInstruction(
+  folder: ClubDocumentsFolderState,
+  params: {
+    category: DocumentCategory;
+    documentIds: string[];
+    documentTitles: string[];
+    instruction: string;
+  },
+): ClubDocumentsFolderState {
+  const instruction = params.instruction.trim();
+  if (!instruction || params.documentIds.length === 0) return folder;
+  const entry: DocumentsAiInstruction = {
+    id: newId(),
+    category: parseDocumentCategory(params.category),
+    documentIds: params.documentIds.map(String),
+    documentTitles: params.documentTitles.map(String),
+    instruction,
+    createdAt: new Date().toISOString(),
+  };
+  return {
+    ...folder,
+    aiInstructions: [...(folder.aiInstructions || []), entry],
+  };
 }
 
 export function duplicateFolderDocument(
@@ -306,10 +577,20 @@ export function duplicateFolderDocument(
   const now = new Date().toISOString();
 
   if (docId === BUILTIN_RULES_ID) {
-    return createHtmlDocument(folder, 'Rules of the Club/Team (copy)', legal.rulesHtml);
+    return createHtmlDocument(
+      folder,
+      'Rules of the Club/Team (copy)',
+      legal.rulesHtml,
+      'management',
+    );
   }
   if (docId === BUILTIN_PRIVACY_ID) {
-    return createHtmlDocument(folder, 'Privacy Policy (copy)', legal.privacyPolicyHtml);
+    return createHtmlDocument(
+      folder,
+      'Privacy Policy (copy)',
+      legal.privacyPolicyHtml,
+      'management',
+    );
   }
 
   const source = findFolderDocument(folder, docId);
@@ -318,6 +599,7 @@ export function duplicateFolderDocument(
     ...source,
     id: newId(),
     title: `${source.title} (copy)`,
+    category: source.category || 'management',
     // Clear path until the API copies the bytes to a new file.
     filePath: undefined,
     createdAt: now,
@@ -384,8 +666,12 @@ export function documentPublicHref(entityId: string, docId: string): string {
   return `/club/documents/view/${encodeURIComponent(docId)}?clubId=${encodeURIComponent(entityId)}`;
 }
 
-export function documentsPagePublicHref(entityId: string): string {
-  return `/club/documents/shared?clubId=${encodeURIComponent(entityId)}`;
+export function documentsPagePublicHref(
+  entityId: string,
+  category: DocumentCategory = 'management',
+): string {
+  const cat = parseDocumentCategory(category);
+  return `/club/documents/shared?clubId=${encodeURIComponent(entityId)}&folder=${encodeURIComponent(cat)}`;
 }
 
 export function sourceLabel(key: DocumentSourceKey): string {

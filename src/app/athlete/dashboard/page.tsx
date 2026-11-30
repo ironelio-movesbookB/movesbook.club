@@ -104,6 +104,7 @@ import AthleteMyPageRightSidebarExtras from '@/components/dashboard/AthleteMyPag
 import AthleteMyClubRightSidebar from '@/components/dashboard/AthleteMyClubRightSidebar';
 import MemberRegistrationInfoPanel from '@/components/member/MemberRegistrationInfoPanel';
 import MemberContactActivitiesPanel from '@/components/member/MemberContactActivitiesPanel';
+import MemberSelfProfilePanel from '@/components/profile/MemberSelfProfilePanel';
 import {
   getDashboardPathForUserType,
   isClubAccountUserType,
@@ -169,6 +170,8 @@ function AthleteDashboardContent() {
     | 'music-editor'
     | 'registration-info'
     | 'contact-activities'
+    | 'alert-posted'
+    | 'coach-notes'
     | 'staff-feedbacks'
     | 'club-staff-messages'
   >('overview');
@@ -955,6 +958,13 @@ function AthleteDashboardContent() {
               <DarkSidebar
                 userType={asMember ? 'ATHLETE' : user?.userType || ''}
                 entityTabLabel={asMember ? memberTabLabel : undefined}
+                memberOfEntity={
+                  asMember && memberId
+                    ? { kind: memberKind || 'club', id: memberId }
+                    : selectedClubId || myClubs[0]?.id
+                      ? { kind: 'club', id: selectedClubId ?? myClubs[0]!.id }
+                      : null
+                }
                 entities={
                   asMember && memberId
                     ? [{ id: memberId, name: memberName || memberTabLabel }]
@@ -993,6 +1003,14 @@ function AthleteDashboardContent() {
                 onContactActivitiesClick={() => {
                   setActiveTab('my-page');
                   setActiveSection('contact-activities');
+                }}
+                onAlertPostedClick={() => {
+                  setActiveTab('my-page');
+                  setActiveSection('alert-posted');
+                }}
+                onCoachNotesClick={() => {
+                  setActiveTab('my-page');
+                  setActiveSection('coach-notes');
                 }}
                 onMyFeedbacksStaffClick={() => {
                   setActiveTab('my-page');
@@ -1146,6 +1164,38 @@ function AthleteDashboardContent() {
                         id: c.id,
                         name: c.name,
                       }))}
+                      onClose={() => setActiveSection('overview')}
+                    />
+                  </div>
+                ) : null}
+                {activeSection === 'alert-posted' && user?.id ? (
+                  <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-gray-200 bg-white p-4 shadow-sm md:p-5">
+                    <MemberSelfProfilePanel
+                      userId={user.id}
+                      clubs={myClubs.map((c: { id: string; name: string }) => ({
+                        id: c.id,
+                        name: c.name,
+                      }))}
+                      initialTab="messages-staff"
+                      onlyTabs={['messages-staff']}
+                      title="Alert posted"
+                      description="Alerts posted by club/team staff about your membership."
+                      onClose={() => setActiveSection('overview')}
+                    />
+                  </div>
+                ) : null}
+                {activeSection === 'coach-notes' && user?.id ? (
+                  <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-gray-200 bg-white p-4 shadow-sm md:p-5">
+                    <MemberSelfProfilePanel
+                      userId={user.id}
+                      clubs={myClubs.map((c: { id: string; name: string }) => ({
+                        id: c.id,
+                        name: c.name,
+                      }))}
+                      initialTab="notes-coach"
+                      onlyTabs={['notes-coach']}
+                      title="Coach Info"
+                      description="Coach notes and reflections for you as a member."
                       onClose={() => setActiveSection('overview')}
                     />
                   </div>

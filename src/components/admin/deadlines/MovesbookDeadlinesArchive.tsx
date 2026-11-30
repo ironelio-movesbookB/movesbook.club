@@ -9,7 +9,10 @@ import type { Column, Member } from '@/types/clubTable';
 import { getAdminBearerToken } from '@/lib/admin/clientAdminAuth';
 import {
   DEADLINE_PAY_MODES,
+  MOVESBOOK_IN_TYPOLOGIES,
+  MOVESBOOK_OUT_TYPOLOGIES,
   MOVESBOOK_TYPOLOGIES,
+  type MovesbookDeadlineDirection,
   type MovesbookDeadlineRow,
   type MovesbookTypology,
 } from '@/lib/movesbookDeadlines/movesbookDeadlines.shared';
@@ -56,6 +59,7 @@ async function authFetch<T>(url: string, init: RequestInit = {}): Promise<T> {
  * Archive of Deadlines, with the Movesbook product sectors (A–G) as typologies.
  */
 export default function MovesbookDeadlinesArchive() {
+  const [direction, setDirection] = useState<MovesbookDeadlineDirection | ''>('');
   const [typology, setTypology] = useState<MovesbookTypology | ''>('');
   const [includePaid, setIncludePaid] = useState(false);
   const [draft, setDraft] = useState<Filters>(EMPTY_FILTERS);
@@ -67,12 +71,19 @@ export default function MovesbookDeadlinesArchive() {
   const [error, setError] = useState('');
   const [paying, setPaying] = useState<MovesbookDeadlineRow | null>(null);
 
+  const selectTypology = (code: MovesbookTypology | '', dir: MovesbookDeadlineDirection | '') => {
+    setTypology(code);
+    setDirection(code ? '' : dir);
+    setPage(1);
+  };
+
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
       const qs = new URLSearchParams({ page: String(page), pageSize: String(pageSize), order: filters.order });
       if (typology) qs.set('typology', typology);
+      else if (direction) qs.set('direction', direction);
       if (includePaid) qs.set('includePaid', '1');
       if (filters.search) qs.set('search', filters.search);
       if (filters.fromDate) qs.set('fromDate', filters.fromDate);
@@ -83,7 +94,7 @@ export default function MovesbookDeadlinesArchive() {
     } finally {
       setLoading(false);
     }
-  }, [page, pageSize, typology, includePaid, filters]);
+  }, [page, pageSize, typology, direction, includePaid, filters]);
 
   useEffect(() => {
     void load();
@@ -160,18 +171,40 @@ export default function MovesbookDeadlinesArchive() {
       </div>
 
       <div className="rounded-b-lg border border-gray-200 bg-white p-4">
-        <div className="mb-4 flex flex-wrap items-center gap-1">
+        <div className="mb-2 flex flex-wrap items-center gap-1">
           <span className="mr-2 text-xs font-bold text-red-600">Deadlines incoming - Payment will be IN</span>
-          <TypologyPill label="All" active={typology === ''} onClick={() => { setTypology(''); setPage(1); }} />
-          {(Object.keys(MOVESBOOK_TYPOLOGIES) as MovesbookTypology[]).map((code) => (
+          <TypologyPill
+            label="All"
+            active={typology === '' && direction === ''}
+            onClick={() => selectTypology('', '')}
+          />
+          <TypologyPill
+            label="All IN"
+            active={typology === '' && direction === 'IN'}
+            onClick={() => selectTypology('', 'IN')}
+          />
+          {MOVESBOOK_IN_TYPOLOGIES.map((code) => (
             <TypologyPill
               key={code}
-              label={`${code} - ${MOVESBOOK_TYPOLOGIES[code]}`}
+              label={MOVESBOOK_TYPOLOGIES[code]}
               active={typology === code}
-              onClick={() => {
-                setTypology(code);
-                setPage(1);
-              }}
+              onClick={() => selectTypology(code, 'IN')}
+            />
+          ))}
+        </div>
+        <div className="mb-4 flex flex-wrap items-center gap-1">
+          <span className="mr-2 text-xs font-bold text-blue-700">Deadlines outcoming - Payment will be OUT</span>
+          <TypologyPill
+            label="All OUT"
+            active={typology === '' && direction === 'OUT'}
+            onClick={() => selectTypology('', 'OUT')}
+          />
+          {MOVESBOOK_OUT_TYPOLOGIES.map((code) => (
+            <TypologyPill
+              key={code}
+              label={MOVESBOOK_TYPOLOGIES[code]}
+              active={typology === code}
+              onClick={() => selectTypology(code, 'OUT')}
             />
           ))}
         </div>

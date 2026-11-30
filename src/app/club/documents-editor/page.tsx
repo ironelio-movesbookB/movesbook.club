@@ -283,6 +283,19 @@ function DocumentsEditorContent() {
               Only the {entityWord} admin can edit these documents. You can still open the preview.
             </p>
           ) : null}
+          {canEdit ? (
+            <div className="mb-4 flex items-center gap-3">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void save()}
+                className="rounded bg-red-700 px-4 py-2 text-sm font-semibold text-white hover:bg-red-800 disabled:opacity-50"
+              >
+                {saving ? 'Saving…' : 'Save'}
+              </button>
+              {message ? <span className="text-sm text-green-700">{message}</span> : null}
+            </div>
+          ) : null}
           <div className="min-h-[70vh] rounded border border-gray-300 bg-white p-2 sm:p-3 md:p-4">
             <CKEditor
               value={currentHtml}

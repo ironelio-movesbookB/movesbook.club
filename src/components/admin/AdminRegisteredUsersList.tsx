@@ -80,7 +80,7 @@ export interface AdminRegisteredUsersListProps {
   specialOfferVersionId?: number | null;
   /** Only users registered with the special upgrade of this subscription version. */
   specialUpgradeVersionId?: number | null;
-  /** subscriptions = /admin/all. payments = List of payments. products = products purchased. */
+  /** subscriptions = /admin/all. payments = Archive of Payments. products = products purchased. */
   listPurpose?: 'subscriptions' | 'payments' | 'products';
 }
 
@@ -1605,7 +1605,13 @@ export default function AdminRegisteredUsersList({
           ),
         }]
       : []),
-    { id: 'amount', label: 'E', thClass: 'px-2 py-2 text-left font-semibold border-r border-[#3d7a80] w-14', cell: (r) => <AmountCell row={r} /> },
+    {
+      id: 'amount',
+      label: 'E',
+      thClass: 'px-2 py-2 text-left font-semibold border-r border-[#3d7a80] w-14',
+      sortKey: 'amount',
+      cell: (r) => <AmountCell row={r} />,
+    },
     {
       id: 'status',
       label: 'Status',
@@ -1699,7 +1705,7 @@ export default function AdminRegisteredUsersList({
           <div className="bg-[#b8b8b8] px-4 py-3 border border-gray-400">
             <h1 className="text-lg sm:text-xl font-semibold text-gray-800">
               {listPurpose === 'payments'
-                ? 'List of payments'
+                ? 'Archive of Payments'
                 : listPurpose === 'products'
                   ? 'Archive of the products purchased'
                   : 'Details of subscription'}

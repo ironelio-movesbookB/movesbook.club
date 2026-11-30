@@ -32,6 +32,8 @@ type Props = {
   onApply: () => void;
   onChartTrend: (type: CostRecoveryType) => void;
   onLanguageOpen: (language: string) => void;
+  /** Copy this type’s Cost + Plan N° column to another version / case. */
+  onCopyColumn: (type: CostRecoveryType) => void;
 };
 
 export function formatGridNumber(value: number): string {
@@ -112,6 +114,7 @@ export default function CostRecoveryGrid({
   onApply,
   onChartTrend,
   onLanguageOpen,
+  onCopyColumn,
 }: Props) {
   const planEur = (lang: string, type: CostRecoveryType) =>
     Math.round(plan.costs[type] * (plan.planN[lang]?.[type] ?? 0) * 100) / 100;
@@ -223,7 +226,17 @@ export default function CostRecoveryGrid({
                 className={`h-8 border border-gray-400 text-sm font-bold ${groupBorder}`}
                 style={{ background: t.color, color: t.text }}
               >
-                {t.label}
+                <span className="relative flex items-center justify-center gap-1 px-1">
+                  <span className="min-w-0 truncate">{t.label}</span>
+                  <button
+                    type="button"
+                    onClick={() => onCopyColumn(t.id)}
+                    className="absolute right-1 top-1/2 -translate-y-1/2 rounded border border-white/70 bg-white px-1.5 py-0.5 text-[10px] font-semibold leading-none text-gray-900 shadow-sm hover:bg-gray-100"
+                    title={`Copy ${t.label} Cost and Plan to another version or case`}
+                  >
+                    Copy
+                  </button>
+                </span>
               </th>
             ))}
             <th

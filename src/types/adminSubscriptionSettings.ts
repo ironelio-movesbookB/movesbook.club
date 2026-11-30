@@ -21,6 +21,8 @@ export type SubscriptionListRow = {
   credit3: number;
   credit4: number;
   inviteAthletes: number;
+  /** Coaches that can be invited / shared with (coachSharing.limit). */
+  inviteCoaches: number;
   inviteTeams: number;
   inviteGroups: number;
   inviteClubs: number;
@@ -74,8 +76,23 @@ export type SubscriptionEditSettings = {
   coachSharing: SubscriptionMembershipSetting;
   /** Coach / team / club — max manageable users (synced to browse table). */
   creatableCompanies: number;
+  /**
+   * Version allotment for the 1st subscription — copied into PCU and added to
+   * `memberSlotsGranted` (Archive “Total available slots”). Read-only on PCU.
+   */
   usersAvailableFirstSubscription: number;
+  /**
+   * Version allotment for renewals — added to `memberSlotsGranted` on renewal.
+   * Read-only on PCU.
+   */
   usersAvailableRenewal: number;
+  /**
+   * Cumulative Archive slot grant on the user's PCU (1st + renewals + staff
+   * “Add manually”). Default starts at 0 before the 1st subscription grant.
+   */
+  memberSlotsGranted?: number;
+  /** Coach Group-trained progressive adds (never decreases on remove). */
+  membersAddedLifetime?: number;
   teams: SubscriptionMembershipSetting;
   groups: SubscriptionMembershipSetting;
   clubs: SubscriptionMembershipSetting;

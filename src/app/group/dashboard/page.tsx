@@ -63,6 +63,11 @@ import {
 } from '@/hooks/useEntityDirectAccessGuard';
 import { clearEntityCompanyLoginSession, isEntityWorkspaceSession } from '@/lib/entity/entityDirectAccessSession';
 import { useEntityWorkspaceDashboardNav } from '@/hooks/useEntityWorkspaceDashboardNav';
+import {
+  MemberInfoMyPageCenter,
+  useMemberInfoMyPagePanel,
+  useMembershipClubs,
+} from '@/components/member/MemberInfoMyPagePanels';
 
 function GroupDashboardContent() {
   const router = useRouter();
@@ -71,6 +76,12 @@ function GroupDashboardContent() {
   const { t } = useLanguage();
   const entityDirectAccessLocked = useEntityDirectAccessLockedForKind('group');
   useEntityDirectAccessGuard(!loading && !!user);
+  const {
+    panel: memberInfoPanel,
+    openPanel: openMemberInfoPanel,
+    closePanel: closeMemberInfoPanel,
+  } = useMemberInfoMyPagePanel({ searchParams });
+  const membershipClubs = useMembershipClubs(Boolean(user));
   
   // All hooks must be called before any conditional returns
   const {
@@ -329,13 +340,39 @@ function GroupDashboardContent() {
                 }}
                 onCreateGroupClick={entityCreation.openCreateFlow}
                 onSuggestMovesbookClick={() => router.push('/users/notification_by_promocode')}
+                onRegistrationInfoClick={() => {
+                  setActiveTab('my-page');
+                  setShowClubStaffMessages(false);
+                  setShowStaffFeedbacks(false);
+                  openMemberInfoPanel('registration-info');
+                }}
+                onContactActivitiesClick={() => {
+                  setActiveTab('my-page');
+                  setShowClubStaffMessages(false);
+                  setShowStaffFeedbacks(false);
+                  openMemberInfoPanel('contact-activities');
+                }}
+                onAlertPostedClick={() => {
+                  setActiveTab('my-page');
+                  setShowClubStaffMessages(false);
+                  setShowStaffFeedbacks(false);
+                  openMemberInfoPanel('alert-posted');
+                }}
+                onCoachNotesClick={() => {
+                  setActiveTab('my-page');
+                  setShowClubStaffMessages(false);
+                  setShowStaffFeedbacks(false);
+                  openMemberInfoPanel('coach-notes');
+                }}
                 onMyFeedbacksStaffClick={() => {
                   setActiveTab('my-page');
+                  closeMemberInfoPanel();
                   setShowClubStaffMessages(false);
                   setShowStaffFeedbacks(true);
                 }}
                 onClubStaffMessagesClick={() => {
                   setActiveTab('my-page');
+                  closeMemberInfoPanel();
                   setShowStaffFeedbacks(false);
                   setShowClubStaffMessages(true);
                 }}
@@ -351,7 +388,14 @@ function GroupDashboardContent() {
                   : { type: 'mypage' }
               }
             />
-            {showStaffFeedbacks ? (
+            {memberInfoPanel && user?.id ? (
+              <MemberInfoMyPageCenter
+                panel={memberInfoPanel}
+                userId={user.id}
+                clubs={membershipClubs}
+                onClose={closeMemberInfoPanel}
+              />
+            ) : showStaffFeedbacks ? (
               <MyStaffFeedbacksPanel onClose={() => setShowStaffFeedbacks(false)} />
             ) : showClubStaffMessages ? (
               <div className="w-full">

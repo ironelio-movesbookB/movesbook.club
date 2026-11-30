@@ -118,7 +118,10 @@ import { useLanguage } from '@/contexts/LanguageContext';
 import { useDisplayLayoutOptions } from '@/hooks/useDisplayLayoutOptions';
 import MyPageTopicsEntryRow from '@/components/club/MyPageTopicsEntryRow';
 import SelectClubForTopicsModal from '@/components/club/SelectClubForTopicsModal';
-import { useRouter, usePathname } from 'next/navigation';
+import SelectClubOrTeamModal, {
+  type SelectClubOrTeamOption,
+} from '@/components/club/SelectClubOrTeamModal';
+import { useRouter, usePathname, useSearchParams } from 'next/navigation';
 import { shopFetch } from '@/lib/shop/browser';
 import {
   isClubAccountUserType,
@@ -268,7 +271,7 @@ interface DarkSidebarProps {
   userType: string;
   entities?: any[];
   selectedEntityId?: string | null;
-  onEntitySelect?: (id: string) => void;
+  onEntitySelect?: (id: string) => void | Promise<void>;
   onMyPageClick?: () => void;
   onMyClubClick?: () => void;
   onMyTeamClick?: () => void;
@@ -279,6 +282,10 @@ interface DarkSidebarProps {
   onRegistrationInfoClick?: () => void;
   /** Member info → Contact info & activities (central preview of contacts + selected days/activities). */
   onContactActivitiesClick?: () => void;
+  /** Member info → Alert posted (staff alerts for memberships). */
+  onAlertPostedClick?: () => void;
+  /** Member info → Coach Info / Coach notes for memberships. */
+  onCoachNotesClick?: () => void;
   /** Messages → My feedbacks for Staff — swap center section (keep left/right sidebars) */
   onMyFeedbacksStaffClick?: () => void;
   /** Messages → Feedbacks with Club\Team (mine) / with Members (manage) — swap center section */
@@ -346,6 +353,11 @@ interface DarkSidebarProps {
   creatableCompaniesQuota?: import('@/lib/club/creatableCompaniesQuota.shared').CreatableCompaniesQuota | null;
   /** Member view of a structure: tab title (My Club, My Team, My Group, Trained Group). */
   entityTabLabel?: string;
+  /**
+   * When the signed-in user is browsing a club/team as a member (not as owner),
+   * show a sidebar link to their club-scoped Member profile for that structure.
+   */
+  memberOfEntity?: { kind: string; id: string } | null;
 }
 
 export default function DarkSidebar({
@@ -361,6 +373,8 @@ export default function DarkSidebar({
   onPostsClick,
   onRegistrationInfoClick,
   onContactActivitiesClick,
+  onAlertPostedClick,
+  onCoachNotesClick,
   onMyFeedbacksStaffClick,
   onOrgFeedbacksClick,
   onClubAddSongsPlaylistsClick,
@@ -390,11 +404,144 @@ export default function DarkSidebar({
   clubProfileLoaded = true,
   creatableCompaniesQuota = null,
   entityTabLabel,
+  memberOfEntity = null,
 }: DarkSidebarProps) {
   const { user } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   const { t } = useLanguage();
+
+  /** Club/team the user is viewing as a member (prop or ?asMember=1 URL). */
+  const memberOfWorkspace = useMemo(() => {
+    if (memberOfEntity?.id) return memberOfEntity;
+    if (searchParams?.get('asMember') === '1') {
+      const id = searchParams.get('id') || selectedEntityId || '';
+      if (!id) return null;
+      return { kind: searchParams.get('kind') || 'club', id };
+    }
+    return null;
+  }, [memberOfEntity, searchParams, selectedEntityId]);
+
+  const openOwnMemberProfile = useCallback(() => {
+    const entityId = memberOfWorkspace?.id || selectedEntityId || '';
+    if (!user?.id || !entityId) return;
+    const q = new URLSearchParams();
+    const kind = memberOfWorkspace?.kind || 'club';
+    if (kind === 'team') q.set('teamId', entityId);
+    else if (kind === 'coaching-group') q.set('coachId', entityId);
+    else q.set('clubId', entityId);
+    q.set('mode', 'edit');
+    router.push(
+      `/clubMembers/memberProfile/${encodeURIComponent(user.id)}?${q.toString()}`,
+    );
+  }, [user?.id, memberOfWorkspace, selectedEntityId, router]);
+
+  /** Memberships for User Profile / Member profile club picker (same as My clubs → Member of…). */
+  const [memberProfileClubs, setMemberProfileClubs] = useState<SelectClubOrTeamOption[]>([]);
+  const [memberProfileMemberships, setMemberProfileMemberships] = useState<
+    Array<{ id: string; name: string; kind?: string }>
+  >([]);
+  const [memberProfileClubPickerOpen, setMemberProfileClubPickerOpen] = useState(false);
+  const [memberProfilePickerMode, setMemberProfilePickerMode] = useState<
+    'user-profile' | 'member-profile'
+  >('user-profile');
+
+  const navigateToMemberSelfProfile = useCallback(
+    (clubId?: string) => {
+      const q = new URLSearchParams();
+      if (clubId) q.set('memberClubId', clubId);
+      const qs = q.toString();
+      router.push(qs ? `/profile?${qs}#member-info` : '/profile#member-info');
+    },
+    [router],
+  );
+
+  const loadMembershipClubsForPicker = useCallback(async () => {
+    const token = getAuthToken();
+    if (!token) return [] as Array<{ id: string; name: string; kind?: string }>;
+    try {
+      const res = await fetch('/api/my-companies', {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: 'no-store',
+      });
+      if (!res.ok) return [];
+      const data = (await res.json()) as {
+        memberships?: Array<{ id: string; name: string; kind?: string }>;
+      };
+      return (data.memberships || []).map((m) => ({
+        id: m.id,
+        name: m.name?.trim() || 'Club',
+        kind: m.kind,
+      }));
+    } catch {
+      return [];
+    }
+  }, []);
+
+  const pushOwnMemberProfileForMembership = useCallback(
+    (membership: { id: string; kind?: string }) => {
+      if (!user?.id || !membership.id) return;
+      const q = new URLSearchParams();
+      const kind = String(membership.kind || 'club');
+      if (kind === 'team') q.set('teamId', membership.id);
+      else if (kind === 'coaching-group') q.set('coachId', membership.id);
+      else q.set('clubId', membership.id);
+      q.set('mode', 'edit');
+      router.push(
+        `/clubMembers/memberProfile/${encodeURIComponent(user.id)}?${q.toString()}`,
+      );
+    },
+    [user?.id, router],
+  );
+
+  const openUserProfileWithClubSelect = useCallback(async () => {
+    const memberships = await loadMembershipClubsForPicker();
+    setMemberProfileMemberships(memberships);
+    setMemberProfileClubs(memberships.map((m) => ({ id: m.id, name: m.name })));
+    setMemberProfilePickerMode('user-profile');
+    if (memberships.length === 0) {
+      navigateToMemberSelfProfile();
+      return;
+    }
+    if (memberships.length === 1) {
+      navigateToMemberSelfProfile(memberships[0]!.id);
+      return;
+    }
+    setMemberProfileClubPickerOpen(true);
+  }, [loadMembershipClubsForPicker, navigateToMemberSelfProfile]);
+
+  /** Open editable club-scoped Member profile (admin-as-member or athlete). */
+  const openMemberProfileWithClubSelect = useCallback(async () => {
+    if (memberOfWorkspace?.id && user?.id) {
+      openOwnMemberProfile();
+      return;
+    }
+    if (!user?.id) {
+      navigateToMemberSelfProfile();
+      return;
+    }
+    const memberships = await loadMembershipClubsForPicker();
+    setMemberProfileMemberships(memberships);
+    setMemberProfileClubs(memberships.map((m) => ({ id: m.id, name: m.name })));
+    setMemberProfilePickerMode('member-profile');
+    if (memberships.length === 0) {
+      navigateToMemberSelfProfile();
+      return;
+    }
+    if (memberships.length === 1) {
+      pushOwnMemberProfileForMembership(memberships[0]!);
+      return;
+    }
+    setMemberProfileClubPickerOpen(true);
+  }, [
+    memberOfWorkspace?.id,
+    user?.id,
+    openOwnMemberProfile,
+    loadMembershipClubsForPicker,
+    navigateToMemberSelfProfile,
+    pushOwnMemberProfileForMembership,
+  ]);
   const { showMyPageToolbar } = useDisplayLayoutOptions();
   const [allowVisiting, setAllowVisiting] = useState(true);
   const [showChangeProfilePhotoModal, setShowChangeProfilePhotoModal] = useState(false);
@@ -423,7 +570,11 @@ export default function DarkSidebar({
   const [orgFeedbackCounts, setOrgFeedbackCounts] = useState({ mine: 0, awaiting: 0 });
   const [myClubsOpen, setMyClubsOpen] = useState(false);
   const [clubAdminInfoOpen, setClubAdminInfoOpen] = useState(false);
-  const [memberInfoOpen, setMemberInfoOpen] = useState(false);
+  const [memberInfoOpen, setMemberInfoOpen] = useState(true);
+
+  useEffect(() => {
+    if (memberOfWorkspace?.id) setMemberInfoOpen(true);
+  }, [memberOfWorkspace?.id]);
   const [myPageForVisitorsOpen, setMyPageForVisitorsOpen] = useState(false);
   const [bannerMenuItems, setBannerMenuItems] = useState<Array<{name: string, icon: string}>>([]);
   const [bannerCheckedItems, setBannerCheckedItems] = useState<boolean[]>([]);
@@ -1328,12 +1479,13 @@ export default function DarkSidebar({
   };
 
   const handleMyPageClubSelect = useCallback(
-    (clubId: string) => {
+    async (clubId: string) => {
       if (typeof window !== 'undefined') {
         localStorage.setItem('selectedClub', clubId);
         writeClubWorkspaceTab('my-entity');
       }
-      onEntitySelect?.(clubId);
+      // Await so entity Alert msg can open before we swap tabs / navigate.
+      await onEntitySelect?.(clubId);
       setCurrentTab('my-entity');
       if (isClubAccountUserType(userType)) {
         router.push('/club/dashboard');
@@ -1768,6 +1920,12 @@ export default function DarkSidebar({
           onClubBootstrapped={handleClubBootstrapped}
           onChatClick={onClubChatClick}
           onMessagesClick={openClubMessagesForCurrentClub}
+          onMemberInfoClick={
+            user?.id && (memberOfWorkspace?.id || displaySelectedClub?.id)
+              ? openOwnMemberProfile
+              : undefined
+          }
+          memberOfKind={memberOfWorkspace?.kind || 'club'}
         />
       ) : (
         <div className="bg-gray-800 p-3 flex-shrink-0">
@@ -1965,23 +2123,25 @@ export default function DarkSidebar({
                   onOpenTopics={openMyTopicsClubPicker}
                   onBecomeMemberClick={onBecomeMemberClick}
                   onOpenOwnedHere={(row) => {
-                    if (row.kind === 'club' && isClubAccountUserType(userType)) {
-                      handleMyPageClubSelect(row.id);
-                      return;
-                    }
-                    if (typeof window !== 'undefined') {
-                      if (row.kind === 'club' || row.kind === 'team') {
-                        localStorage.setItem('selectedClub', row.id);
+                    void (async () => {
+                      if (row.kind === 'club' && isClubAccountUserType(userType)) {
+                        await handleMyPageClubSelect(row.id);
+                        return;
                       }
-                      if (row.kind === 'team') localStorage.setItem('selectedTeam', row.id);
-                    }
-                    writeClubWorkspaceTab('my-entity');
-                    onEntitySelect?.(row.id);
-                    setCurrentTab('my-entity');
-                    if (row.kind === 'team') onMyTeamClick?.();
-                    else if (row.kind === 'group') onMyGroupClick?.();
-                    else if (row.kind === 'coaching-group') onMyCoachingGroupClick?.();
-                    else if (row.kind === 'club') onMyClubClick?.();
+                      if (typeof window !== 'undefined') {
+                        if (row.kind === 'club' || row.kind === 'team') {
+                          localStorage.setItem('selectedClub', row.id);
+                        }
+                        if (row.kind === 'team') localStorage.setItem('selectedTeam', row.id);
+                      }
+                      writeClubWorkspaceTab('my-entity');
+                      await onEntitySelect?.(row.id);
+                      setCurrentTab('my-entity');
+                      if (row.kind === 'team') onMyTeamClick?.();
+                      else if (row.kind === 'group') onMyGroupClick?.();
+                      else if (row.kind === 'coaching-group') onMyCoachingGroupClick?.();
+                      else if (row.kind === 'club') onMyClubClick?.();
+                    })();
                   }}
                 />
               )}
@@ -2071,91 +2231,160 @@ export default function DarkSidebar({
                       <UserCircle className="h-4 w-4 shrink-0 opacity-90" />
                       <span>Club Admin profile</span>
                     </button>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="border-b border-teal-700">
-                <div className="flex w-full items-stretch bg-teal-800 text-white">
-                  <button
-                    type="button"
-                    onClick={() => setMemberInfoOpen((v) => !v)}
-                    aria-expanded={memberInfoOpen}
-                    className="flex min-w-0 flex-1 items-center gap-3 py-3 pl-4 pr-2 text-left transition-colors hover:bg-teal-700"
-                  >
-                    <UserCircle className="h-5 w-5 shrink-0" />
-                    <span>Member info</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMemberInfoOpen((v) => !v)}
-                    aria-label={memberInfoOpen ? t('collapse') : t('expand')}
-                    className="flex shrink-0 items-center border-l border-teal-700/40 px-4 transition-colors hover:bg-teal-700"
-                  >
-                    <ChevronDown
-                      className={`h-4 w-4 opacity-80 transition-transform duration-200 ${memberInfoOpen ? 'rotate-180' : ''}`}
-                    />
-                  </button>
-                </div>
-                {memberInfoOpen && (
-                  <div className="border-t border-teal-900/40 bg-[#2d2d2d] text-sm text-white">
                     <button
                       type="button"
                       onClick={() => {
-                        if (onRegistrationInfoClick) {
-                          onRegistrationInfoClick();
-                        } else {
-                          router.push('/profile#member-registration-info');
-                        }
+                        writeClubWorkspaceTab('my-entity');
+                        router.push('/club/staff');
                       }}
                       className="flex w-full items-center gap-2 px-4 py-2.5 text-left transition-colors hover:bg-zinc-700/90"
                     >
                       <ClipboardList className="h-4 w-4 shrink-0 opacity-90" />
-                      <span>Registration info</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => router.push('/profile#member-info')}
-                      className="flex w-full items-center gap-2 px-4 py-2.5 text-left transition-colors hover:bg-zinc-700/90 border-t border-black/25"
-                    >
-                      <UserCircle className="h-4 w-4 shrink-0 opacity-90" />
-                      <span>Member info</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => router.push('/profile#member-profile')}
-                      className="flex w-full items-center gap-2 px-4 py-2.5 text-left transition-colors hover:bg-zinc-700/90 border-t border-black/25"
-                    >
-                      <UserCircle className="h-4 w-4 shrink-0 opacity-90" />
-                      <span>User Profile</span>
+                      <span>Complete list of the Staff</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => {
-                        if (onContactActivitiesClick) {
-                          onContactActivitiesClick();
-                        } else {
-                          router.push('/profile#member-info');
-                          if (typeof window !== 'undefined') {
-                            window.setTimeout(() => {
-                              document
-                                .querySelector<HTMLButtonElement>(
-                                  '[data-member-profile-tab="contacts"]',
-                                )
-                                ?.click();
-                            }, 0);
-                          }
-                        }
+                        writeClubWorkspaceTab('my-entity');
+                        router.push('/club/staff/new');
                       }}
-                      className="flex w-full items-center gap-2 border-t border-black/25 px-4 py-2.5 text-left transition-colors hover:bg-zinc-700/90"
+                      className="flex w-full items-center gap-2 px-4 py-2.5 text-left transition-colors hover:bg-zinc-700/90"
                     >
-                      <Phone className="h-4 w-4 shrink-0 opacity-90" />
-                      <span>Contact info & activities</span>
+                      <Plus className="h-4 w-4 shrink-0 opacity-90" />
+                      <span>Add a staff</span>
                     </button>
                   </div>
                 )}
               </div>
-            )}
+            ) : null}
+
+            <div className="border-b border-teal-700">
+              <div className="flex w-full items-stretch bg-teal-800 text-white">
+                <button
+                  type="button"
+                  onClick={() => setMemberInfoOpen((v) => !v)}
+                  aria-expanded={memberInfoOpen}
+                  className="flex min-w-0 flex-1 items-center gap-3 py-3 pl-4 pr-2 text-left transition-colors hover:bg-teal-700"
+                >
+                  <UserCircle className="h-5 w-5 shrink-0" />
+                  <span>Member info</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMemberInfoOpen((v) => !v)}
+                  aria-label={memberInfoOpen ? t('collapse') : t('expand')}
+                  className="flex shrink-0 items-center border-l border-teal-700/40 px-4 transition-colors hover:bg-teal-700"
+                >
+                  <ChevronDown
+                    className={`h-4 w-4 opacity-80 transition-transform duration-200 ${memberInfoOpen ? 'rotate-180' : ''}`}
+                  />
+                </button>
+              </div>
+              {memberInfoOpen && (
+                <div className="border-t border-teal-900/40 bg-[#2d2d2d] text-sm text-white">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (onRegistrationInfoClick) {
+                        onRegistrationInfoClick();
+                      } else {
+                        router.push('/profile#member-registration-info');
+                      }
+                    }}
+                    className="flex w-full items-center gap-2 px-4 py-2.5 text-left transition-colors hover:bg-zinc-700/90"
+                  >
+                    <ClipboardList className="h-4 w-4 shrink-0 opacity-90" />
+                    <span>Registration info</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void openMemberProfileWithClubSelect()}
+                    className="flex w-full items-center gap-2 border-t border-black/25 px-4 py-2.5 text-left transition-colors hover:bg-zinc-700/90"
+                    title="Open your Member profile for a club/team you belong to"
+                  >
+                    <User className="h-4 w-4 shrink-0 opacity-90" />
+                    <span>Member info</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void openUserProfileWithClubSelect()}
+                    className="flex w-full items-center gap-2 border-t border-black/25 px-4 py-2.5 text-left transition-colors hover:bg-zinc-700/90"
+                  >
+                    <UserCircle className="h-4 w-4 shrink-0 opacity-90" />
+                    <span>User Profile</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (onContactActivitiesClick) {
+                        onContactActivitiesClick();
+                      } else {
+                        router.push('/profile#member-info');
+                        if (typeof window !== 'undefined') {
+                          window.setTimeout(() => {
+                            document
+                              .querySelector<HTMLButtonElement>(
+                                '[data-member-profile-tab="contacts"]',
+                              )
+                              ?.click();
+                          }, 0);
+                        }
+                      }
+                    }}
+                    className="flex w-full items-center gap-2 border-t border-black/25 px-4 py-2.5 text-left transition-colors hover:bg-zinc-700/90"
+                  >
+                    <Phone className="h-4 w-4 shrink-0 opacity-90" />
+                    <span>Contact info & activities</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (onAlertPostedClick) {
+                        onAlertPostedClick();
+                      } else {
+                        router.push('/profile#member-info');
+                        if (typeof window !== 'undefined') {
+                          window.setTimeout(() => {
+                            document
+                              .querySelector<HTMLButtonElement>(
+                                '[data-member-profile-tab="messages-staff"]',
+                              )
+                              ?.click();
+                          }, 0);
+                        }
+                      }
+                    }}
+                    className="flex w-full items-center gap-2 border-t border-black/25 px-4 py-2.5 text-left transition-colors hover:bg-zinc-700/90"
+                  >
+                    <Bell className="h-4 w-4 shrink-0 opacity-90" />
+                    <span>Alerts</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (onCoachNotesClick) {
+                        onCoachNotesClick();
+                      } else {
+                        router.push('/profile#member-info');
+                        if (typeof window !== 'undefined') {
+                          window.setTimeout(() => {
+                            document
+                              .querySelector<HTMLButtonElement>(
+                                '[data-member-profile-tab="notes-coach"]',
+                              )
+                              ?.click();
+                          }, 0);
+                        }
+                      }
+                    }}
+                    className="flex w-full items-center gap-2 border-t border-black/25 px-4 py-2.5 text-left transition-colors hover:bg-zinc-700/90"
+                  >
+                    <BookOpen className="h-4 w-4 shrink-0 opacity-90" />
+                    <span>Coach Info</span>
+                  </button>
+                </div>
+              )}
+            </div>
 
             <div className="border-b border-teal-700">
               <div className="flex w-full items-stretch bg-teal-800 text-white">
@@ -2791,6 +3020,26 @@ export default function DarkSidebar({
                         <ChevronDown className="w-4 h-4 opacity-90" />
                       </button>
                     )}
+
+                    {user?.id &&
+                    (memberOfWorkspace?.id ||
+                      selectedEntityId ||
+                      displaySelectedClub?.id) ? (
+                      <button
+                        type="button"
+                        onClick={openOwnMemberProfile}
+                        className="w-full bg-teal-800 hover:bg-teal-700 text-white py-2.5 px-3 flex items-center justify-between transition-colors border-b border-teal-700"
+                        title="Open your Member profile for this club"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <User className="w-5 h-5 shrink-0" />
+                          <span className="font-semibold tracking-wide truncate">
+                            Member Info
+                          </span>
+                        </div>
+                        <ChevronDown className="w-4 h-4 opacity-90" />
+                      </button>
+                    ) : null}
 
                     <button
                       type="button"
@@ -3715,7 +3964,11 @@ export default function DarkSidebar({
                                     </button>
                                   </div>
                                   {clubStaffItems
-                                    .filter((item) => item.staffType === 'coadmin')
+                                    .filter(
+                                      (item) =>
+                                        item.staffType === 'coadmin' ||
+                                        item.staffType === 'management_team',
+                                    )
                                     .map((item) => {
                                       const src = resolvePublicImageUrl(item.image);
                                       return (
@@ -3763,7 +4016,11 @@ export default function DarkSidebar({
                                     </button>
                                   </div>
                                   {clubStaffItems
-                                    .filter((item) => item.staffType === 'operator')
+                                    .filter(
+                                      (item) =>
+                                        item.staffType === 'operator' ||
+                                        item.staffType === 'sector_manager',
+                                    )
                                     .map((item) => {
                                       const src = resolvePublicImageUrl(item.image);
                                       return (
@@ -3841,6 +4098,27 @@ export default function DarkSidebar({
                                         </div>
                                       );
                                     })}
+                                </div>
+                                <div className="flex gap-1 border-t border-gray-700 bg-[#1f1f1f] p-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => goToClubStaffList()}
+                                    className="flex flex-1 items-center justify-center gap-1 rounded bg-[#455a64] px-2 py-1.5 text-[11px] font-semibold text-white hover:bg-[#4a6068]"
+                                  >
+                                    <ClipboardList className="h-3.5 w-3.5" />
+                                    Complete list
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      writeClubWorkspaceTab('my-entity');
+                                      router.push('/club/staff/new');
+                                    }}
+                                    className="flex flex-1 items-center justify-center gap-1 rounded bg-teal-700 px-2 py-1.5 text-[11px] font-semibold text-white hover:bg-teal-600"
+                                  >
+                                    <Plus className="h-3.5 w-3.5" />
+                                    Add a staff
+                                  </button>
                                 </div>
                               </div>
                             )}
@@ -5545,6 +5823,23 @@ export default function DarkSidebar({
       onClose={() => setClubTopicsPickerOpen(false)}
       clubs={clubsForTopicsPicker}
       onSelectClub={handleClubSelectedForTopics}
+    />
+    <SelectClubOrTeamModal
+      isOpen={memberProfileClubPickerOpen}
+      onClose={() => setMemberProfileClubPickerOpen(false)}
+      clubs={memberProfileClubs}
+      onSelectClub={(clubId) => {
+        setMemberProfileClubPickerOpen(false);
+        if (memberProfilePickerMode === 'member-profile') {
+          const membership = memberProfileMemberships.find((m) => m.id === clubId) || {
+            id: clubId,
+            kind: 'club',
+          };
+          pushOwnMemberProfileForMembership(membership);
+          return;
+        }
+        navigateToMemberSelfProfile(clubId);
+      }}
     />
     {youtubeModalOpen
       ? createPortal(

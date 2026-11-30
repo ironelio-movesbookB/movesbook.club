@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { verifyToken } from '@/lib/auth';
 import { isClubCreatedFromForm } from '@/lib/club/clubSidebarLabel';
+import { getLogoUrlFromEntityDescription } from '@/lib/entity/entityLogo';
 import type { ManagedEntityKind } from '@/lib/entity/entityProfileLabels';
 
 export const dynamic = 'force-dynamic';
@@ -11,18 +12,27 @@ type MyCompanyRow = {
   name: string;
   description: string | null;
   kind: ManagedEntityKind;
+  logo: string | null;
 };
+
+function toRow(
+  row: { id: string; name: string; description: string | null },
+  kind: ManagedEntityKind,
+): MyCompanyRow {
+  return {
+    id: row.id,
+    name: row.name,
+    description: row.description,
+    kind,
+    logo: getLogoUrlFromEntityDescription(row.description),
+  };
+}
 
 function ownedRows(
   rows: { id: string; name: string; description: string | null }[],
   kind: ManagedEntityKind,
 ): MyCompanyRow[] {
-  return rows.filter(isClubCreatedFromForm).map((row) => ({
-    id: row.id,
-    name: row.name,
-    description: row.description,
-    kind,
-  }));
+  return rows.filter(isClubCreatedFromForm).map((row) => toRow(row, kind));
 }
 
 export async function GET(request: NextRequest) {
@@ -101,13 +111,10 @@ export async function GET(request: NextRequest) {
     ];
 
     const memberships: MyCompanyRow[] = [
-      ...clubMemberships.map((row) => ({ ...row.club, kind: 'club' as const })),
-      ...teamMemberships.map((row) => ({ ...row.team, kind: 'team' as const })),
-      ...groupMemberships.map((row) => ({ ...row.group, kind: 'group' as const })),
-      ...trainedMemberships.map((row) => ({
-        ...row.coachingGroup,
-        kind: 'coaching-group' as const,
-      })),
+      ...clubMemberships.map((row) => toRow(row.club, 'club')),
+      ...teamMemberships.map((row) => toRow(row.team, 'team')),
+      ...groupMemberships.map((row) => toRow(row.group, 'group')),
+      ...trainedMemberships.map((row) => toRow(row.coachingGroup, 'coaching-group')),
     ];
 
     return NextResponse.json({ owned, memberships });

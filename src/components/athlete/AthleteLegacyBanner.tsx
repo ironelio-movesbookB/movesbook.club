@@ -198,21 +198,22 @@ export default function AthleteLegacyBanner({
             <EntityImageFileInput edit={entityEdit} asset="logo" inputRef={logoInputRef} />
           </>
         ) : null}
-        <button
-          type="button"
-          onClick={openCover}
-          disabled={entityMode ? !entityEdit : !onCoverCameraClick}
-          className="absolute top-0 left-0 right-0 h-16 flex items-start justify-start p-2 z-10 cursor-pointer disabled:cursor-default"
-          style={{
-            background: 'linear-gradient(to bottom, rgba(0,0,0,0.45), transparent)',
-          }}
-          title={t('athlete_banner_change_cover')}
-          aria-label={t('athlete_banner_change_cover')}
-        >
-          <span className="text-white/95 p-2 rounded bg-black/25 pointer-events-none">
-            <Camera className="w-5 h-5" />
-          </span>
-        </button>
+        {(entityMode ? entityEdit : onCoverCameraClick) ? (
+          <button
+            type="button"
+            onClick={openCover}
+            className="absolute top-0 left-0 right-0 h-16 flex items-start justify-start p-2 z-10 cursor-pointer"
+            style={{
+              background: 'linear-gradient(to bottom, rgba(0,0,0,0.45), transparent)',
+            }}
+            title={t('athlete_banner_change_cover')}
+            aria-label={t('athlete_banner_change_cover')}
+          >
+            <span className="text-white/95 p-2 rounded bg-black/25 pointer-events-none">
+              <Camera className="w-5 h-5" />
+            </span>
+          </button>
+        ) : null}
 
         {/* Avatar + club badge */}
         <div className="absolute bottom-0 left-0 right-0 flex items-end gap-3 p-3 z-10">
@@ -233,16 +234,17 @@ export default function AthleteLegacyBanner({
                   </div>
                 )}
               </div>
-              <button
-                type="button"
-                onClick={openAvatar}
-                disabled={entityMode ? !entityEdit : !onAvatarCameraClick}
-                className="absolute -bottom-0.5 -right-0.5 w-7 h-7 rounded bg-black/70 text-white flex items-center justify-center text-[10px] hover:bg-black/85 focus:outline-none focus:ring-2 focus:ring-white/70 disabled:pointer-events-none disabled:opacity-50 z-10"
-                title={t('athlete_banner_change_photo')}
-                aria-label={t('athlete_banner_change_photo')}
-              >
-                <Camera className="w-3.5 h-3.5" />
-              </button>
+              {(entityMode ? entityEdit : onAvatarCameraClick) ? (
+                <button
+                  type="button"
+                  onClick={openAvatar}
+                  className="absolute -bottom-0.5 -right-0.5 w-7 h-7 rounded bg-black/70 text-white flex items-center justify-center text-[10px] hover:bg-black/85 focus:outline-none focus:ring-2 focus:ring-white/70 z-10"
+                  title={t('athlete_banner_change_photo')}
+                  aria-label={t('athlete_banner_change_photo')}
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                </button>
+              ) : null}
             </div>
             {entityLabel ? (
               <span className="mb-1 px-2 py-0.5 bg-blue-700 text-white text-xs font-semibold uppercase tracking-wide rounded shadow max-w-[12rem] truncate">

@@ -343,7 +343,12 @@ function CoachRegisteringContent() {
           )}
         </section>
 
-        <CoachFields value={profile} onChange={(patch) => setProfile((p) => ({ ...p, ...patch }))} disabled={saving} />
+        <CoachFields
+          value={profile}
+          onChange={(patch) => setProfile((p) => ({ ...p, ...patch }))}
+          disabled={saving}
+          hideEmail
+        />
 
         {error && <div className="rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
 

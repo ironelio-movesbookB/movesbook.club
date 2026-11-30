@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getClubAuthContext } from '@/lib/procedures';
 import { StaffAdminError } from '@/lib/club/clubStaffAdminService';
-import { deleteClubStaff, getClubStaffById, updateClubStaff } from '@/lib/club/clubStaffService';
+import {
+  deleteClubStaff,
+  getClubStaffById,
+  listStaffClubMemberships,
+  updateClubStaff,
+} from '@/lib/club/clubStaffService';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,7 +22,8 @@ export async function GET(
     if (!staff) {
       return NextResponse.json({ error: 'Staff member not found' }, { status: 404 });
     }
-    return NextResponse.json({ staff });
+    const clubMemberships = await listStaffClubMemberships(auth.ctx, params.id);
+    return NextResponse.json({ staff, clubMemberships });
   } catch (error) {
     console.error('GET /api/club/staff/[id]:', error);
     return NextResponse.json({ error: 'Failed to load club staff' }, { status: 500 });

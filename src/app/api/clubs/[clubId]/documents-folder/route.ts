@@ -2,23 +2,32 @@ import { NextRequest, NextResponse } from 'next/server';
 import { verifyToken } from '@/lib/auth';
 import {
   CLUB_DOCUMENT_PDF_MAX_BYTES,
+  DOCUMENT_CATEGORIES,
   DOCUMENT_GENERATE_SOURCES,
+  addDocumentsAiInstruction,
   clubDocumentFileHref,
-  createGeneratedDocument,
   createHtmlDocument,
   createPdfDocument,
   documentPublicHref,
   documentsPagePublicHref,
   getDocumentsFolder,
+  isCategoryShared,
   listDocumentsFolderItems,
+  parseDocumentCategory,
+  setCategoryPageShared,
+  upsertGeneratedDocument,
   type DocumentSourceKey,
+  type DocumentTypeFilter,
 } from '@/lib/club/clubDocumentsFolder';
 import { generateDocumentsBundle } from '@/lib/club/clubDocumentsGenerate';
 import {
   canAccessDocumentsEntity,
   saveDocumentsFolder,
 } from '@/lib/club/clubDocumentsFolderAccess';
-import { writeClubDocumentPdf } from '@/lib/club/clubDocumentsFiles';
+import {
+  removeClubDocumentPdfIfUnreferenced,
+  writeClubDocumentPdf,
+} from '@/lib/club/clubDocumentsFiles';
 import { parseClubDescriptionMeta } from '@/lib/club/clubSidebarLabel';
 import { resolveEntityLogoUrl } from '@/lib/entity/entityLogo';
 
@@ -50,17 +59,30 @@ export async function GET(
   }
 
   const search = request.nextUrl.searchParams.get('search') || '';
+  const category = parseDocumentCategory(request.nextUrl.searchParams.get('folder'));
+  const typeRaw = request.nextUrl.searchParams.get('type') || 'all';
+  const typeFilter = (
+    ['all', 'documents', 'pdf', 'generated'].includes(typeRaw) ? typeRaw : 'all'
+  ) as DocumentTypeFilter;
   const folder = getDocumentsFolder(access.description);
-  const items = listDocumentsFolderItems(access.description, { search });
+  const items = listDocumentsFolderItems(access.description, {
+    search,
+    category,
+    typeFilter,
+  });
   const meta = parseClubDescriptionMeta(access.description);
+  const pageShared = isCategoryShared(folder, category);
 
   return NextResponse.json({
     clubId: params.clubId,
     clubName: access.entityName,
     workspaceKind: access.kind,
     canEdit: access.isAdmin,
-    pageShared: folder.pageShared,
-    sharedPageUrl: documentsPagePublicHref(params.clubId),
+    category,
+    categories: DOCUMENT_CATEGORIES,
+    pageShared,
+    pageSharedByCategory: folder.pageSharedByCategory,
+    sharedPageUrl: documentsPagePublicHref(params.clubId, category),
     logoUrl: resolveEntityLogoUrl(meta.logoUrl),
     generateSources: DOCUMENT_GENERATE_SOURCES,
     items: items.map((item) => ({
@@ -122,11 +144,13 @@ export async function POST(
         originalName,
       );
       const title = String(form.get('title') || '').trim();
+      const category = parseDocumentCategory(form.get('category') || form.get('folder'));
       const created = createPdfDocument(
         folder,
         title,
         written.filePath,
         originalName,
+        category,
       );
       await saveDocumentsFolder(access.kind, params.clubId, created.folder, access.description);
       return NextResponse.json({
@@ -150,14 +174,18 @@ export async function POST(
       title?: string;
       contentHtml?: string;
       sourceKeys?: string[];
+      category?: string;
+      folder?: string;
     };
     const mode = payload.mode || 'html';
+    const category = parseDocumentCategory(payload.category || payload.folder);
 
     if (mode === 'html') {
       const created = createHtmlDocument(
         folder,
         String(payload.title || '').trim() || 'Untitled document',
         typeof payload.contentHtml === 'string' ? payload.contentHtml : '',
+        category,
       );
       await saveDocumentsFolder(access.kind, params.clubId, created.folder, access.description);
       return NextResponse.json({
@@ -188,20 +216,27 @@ export async function POST(
       const title = String(payload.title || '').trim() || generated.title;
       const written = await writeClubDocumentPdf(generated.pdfBuffer, generated.fileName);
 
-      const created = createGeneratedDocument(
+      // Same sections + folder category → update existing generated doc (no duplicates).
+      const upserted = upsertGeneratedDocument(
         folder,
         title,
         generated.html,
         sourceKeys,
         { filePath: written.filePath, fileName: written.fileName },
+        category,
       );
-      await saveDocumentsFolder(access.kind, params.clubId, created.folder, access.description);
+      await saveDocumentsFolder(access.kind, params.clubId, upserted.folder, access.description);
+      for (const oldPath of upserted.orphanFilePaths) {
+        const stillUsed = upserted.folder.items.some((item) => item.filePath === oldPath);
+        await removeClubDocumentPdfIfUnreferenced(oldPath, stillUsed);
+      }
       return NextResponse.json({
         ok: true,
+        updated: upserted.updated,
         document: {
-          ...created.doc,
-          filePath: clubDocumentFileHref(created.doc.filePath) || created.doc.filePath,
-          publicUrl: documentPublicHref(params.clubId, created.doc.id),
+          ...upserted.doc,
+          filePath: clubDocumentFileHref(upserted.doc.filePath) || upserted.doc.filePath,
+          publicUrl: documentPublicHref(params.clubId, upserted.doc.id),
         },
       });
     }
@@ -234,13 +269,57 @@ export async function PATCH(
   } catch {
     return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
   }
-  const pageShared = Boolean((body as { pageShared?: boolean })?.pageShared);
-  const folder = { ...getDocumentsFolder(access.description), pageShared };
-  await saveDocumentsFolder(access.kind, params.clubId, folder, access.description);
+  const payload = (body || {}) as {
+    pageShared?: boolean;
+    category?: string;
+    folder?: string;
+    aiInstruction?: {
+      documentIds?: string[];
+      documentTitles?: string[];
+      instruction?: string;
+    };
+  };
+  const category = parseDocumentCategory(payload.category || payload.folder);
+  let folder = getDocumentsFolder(access.description);
 
-  return NextResponse.json({
-    ok: true,
-    pageShared,
-    sharedPageUrl: documentsPagePublicHref(params.clubId),
-  });
+  if (payload.aiInstruction) {
+    const documentIds = Array.isArray(payload.aiInstruction.documentIds)
+      ? payload.aiInstruction.documentIds.map(String).filter(Boolean)
+      : [];
+    const instruction = String(payload.aiInstruction.instruction || '').trim();
+    if (documentIds.length === 0 || !instruction) {
+      return NextResponse.json(
+        { error: 'Select documents and enter an AI instruction' },
+        { status: 400 },
+      );
+    }
+    folder = addDocumentsAiInstruction(folder, {
+      category,
+      documentIds,
+      documentTitles: Array.isArray(payload.aiInstruction.documentTitles)
+        ? payload.aiInstruction.documentTitles.map(String)
+        : [],
+      instruction,
+    });
+    await saveDocumentsFolder(access.kind, params.clubId, folder, access.description);
+    return NextResponse.json({
+      ok: true,
+      saved: true,
+      category,
+      documentCount: documentIds.length,
+    });
+  }
+
+  if (typeof payload.pageShared === 'boolean') {
+    folder = setCategoryPageShared(folder, category, payload.pageShared);
+    await saveDocumentsFolder(access.kind, params.clubId, folder, access.description);
+    return NextResponse.json({
+      ok: true,
+      pageShared: payload.pageShared,
+      category,
+      sharedPageUrl: documentsPagePublicHref(params.clubId, category),
+    });
+  }
+
+  return NextResponse.json({ error: 'Nothing to update' }, { status: 400 });
 }

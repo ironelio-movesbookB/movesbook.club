@@ -125,10 +125,73 @@ export default function BillingPartyProfile({ partyId }: { partyId: string }) {
     </div>
   );
 
+  const invoicesBlock = (
+    <div>
+      <h3 className="mb-3 text-base font-semibold text-gray-900">Invoices</h3>
+      <div className="mb-3 flex flex-wrap gap-3 text-xs text-gray-700">
+        <span className="inline-flex items-center gap-1">
+          <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" /> Issued invoices
+        </span>
+        <span className="inline-flex items-center gap-1">
+          <span className="h-2.5 w-2.5 rounded-full bg-red-500" /> Received invoices
+        </span>
+        <span className="inline-flex items-center gap-1">
+          <span className="h-2.5 w-2.5 rounded-full bg-emerald-300" /> Issued credit notes
+        </span>
+        <span className="inline-flex items-center gap-1">
+          <span className="h-2.5 w-2.5 rounded-full bg-pink-400" /> Received credit notes
+        </span>
+      </div>
+      <table className="min-w-full text-sm">
+        <thead>
+          <tr className="text-left text-xs text-gray-500">
+            <th className="py-2 pr-3">Number</th>
+            <th className="py-2 pr-3">Date</th>
+            <th className="py-2">Net amount</th>
+          </tr>
+        </thead>
+        <tbody>
+          {docs.length === 0 ? (
+            <tr>
+              <td colSpan={3} className="py-4 text-center text-gray-500">
+                No invoices for {party?.name || 'this party'} yet.
+              </td>
+            </tr>
+          ) : (
+            docs.map((d) => (
+              <tr key={d.kind + d.id} className="border-t border-gray-100">
+                <td className="py-2 pr-3">
+                  <Link href={d.href} className="inline-flex items-center gap-2 text-violet-800 hover:underline">
+                    <span
+                      className={`h-2.5 w-2.5 rounded-full ${
+                        d.kind === 'outgoing'
+                          ? 'bg-emerald-500'
+                          : d.kind === 'incoming'
+                            ? 'bg-red-500'
+                            : d.kind === 'credit-outgoing'
+                              ? 'bg-emerald-300'
+                              : 'bg-pink-400'
+                      }`}
+                    />
+                    <span translate="no">{d.number || '—'}</span>
+                  </Link>
+                </td>
+                <td className="py-2 pr-3">{formatYmd(d.date)}</td>
+                <td className="py-2" translate="no">
+                  {formatEuro(d.net)}
+                </td>
+              </tr>
+            ))
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 pb-8">
       {error ? <p className="mx-4 mt-4 text-sm text-red-600">{error}</p> : null}
-      <BillingPartyForm partyId={partyId} headerActions={actionsMenu} />
+      <BillingPartyForm partyId={partyId} headerActions={actionsMenu} afterNotes={invoicesBlock} />
       <PromocodeConfirmModal
         open={confirmOpen}
         title={translateSportLabel(t, 'Delete customer/supplier')}
@@ -140,68 +203,6 @@ export default function BillingPartyProfile({ partyId }: { partyId: string }) {
         onClose={() => setConfirmOpen(false)}
         onConfirm={() => void confirmDelete()}
       />
-      <div className="mx-auto max-w-4xl px-4 pb-8">
-        <section className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
-          <h2 className="mb-3 text-base font-semibold text-gray-900">Invoices</h2>
-          <div className="mb-3 flex flex-wrap gap-3 text-xs text-gray-700">
-            <span className="inline-flex items-center gap-1">
-              <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" /> Issued invoices
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <span className="h-2.5 w-2.5 rounded-full bg-red-500" /> Received invoices
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <span className="h-2.5 w-2.5 rounded-full bg-emerald-300" /> Issued credit notes
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <span className="h-2.5 w-2.5 rounded-full bg-pink-400" /> Received credit notes
-            </span>
-          </div>
-          <table className="min-w-full text-sm">
-            <thead>
-              <tr className="text-left text-xs text-gray-500">
-                <th className="py-2 pr-3">Number</th>
-                <th className="py-2 pr-3">Date</th>
-                <th className="py-2">Net amount</th>
-              </tr>
-            </thead>
-            <tbody>
-              {docs.length === 0 ? (
-                <tr>
-                  <td colSpan={3} className="py-4 text-center text-gray-500">
-                    No invoices for {party?.name || 'this party'} yet.
-                  </td>
-                </tr>
-              ) : (
-                docs.map((d) => (
-                  <tr key={d.kind + d.id} className="border-t border-gray-100">
-                    <td className="py-2 pr-3">
-                      <Link href={d.href} className="inline-flex items-center gap-2 text-violet-800 hover:underline">
-                        <span
-                          className={`h-2.5 w-2.5 rounded-full ${
-                            d.kind === 'outgoing'
-                              ? 'bg-emerald-500'
-                              : d.kind === 'incoming'
-                                ? 'bg-red-500'
-                                : d.kind === 'credit-outgoing'
-                                  ? 'bg-emerald-300'
-                                  : 'bg-pink-400'
-                          }`}
-                        />
-                        <span translate="no">{d.number || '—'}</span>
-                      </Link>
-                    </td>
-                    <td className="py-2 pr-3">{formatYmd(d.date)}</td>
-                    <td className="py-2" translate="no">
-                      {formatEuro(d.net)}
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </section>
-      </div>
     </div>
   );
 }

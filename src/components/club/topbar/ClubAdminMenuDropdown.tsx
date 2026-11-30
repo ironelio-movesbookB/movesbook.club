@@ -90,14 +90,14 @@ export default function ClubAdminMenuDropdown({
 
   const btnClass =
     tone === 'dark'
-      ? 'h-[28px] px-3 bg-[#333333] text-white rounded-sm text-[13px] flex items-center gap-1 hover:bg-[#444]'
-      : 'h-[28px] px-3 bg-white border border-gray-300 rounded-sm text-[13px] flex items-center gap-1 hover:bg-gray-50';
+      ? 'h-[28px] shrink-0 whitespace-nowrap px-3 bg-[#333333] text-white rounded-sm text-[13px] flex items-center gap-1 hover:bg-[#444]'
+      : 'h-[28px] shrink-0 whitespace-nowrap px-3 bg-white border border-gray-300 rounded-sm text-[13px] flex items-center gap-1 hover:bg-gray-50';
 
   return (
-    <div className="relative" ref={rootRef}>
+    <div className="relative shrink-0" ref={rootRef}>
       <button type="button" className={btnClass} onClick={() => setOpen((v) => !v)}>
         {label}
-        <ChevronDown size={14} className={open ? 'rotate-180 transition-transform' : 'transition-transform'} />
+        <ChevronDown size={14} className={`shrink-0 ${open ? 'rotate-180 transition-transform' : 'transition-transform'}`} />
       </button>
 
       {open ? (

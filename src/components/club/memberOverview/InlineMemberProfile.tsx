@@ -25,6 +25,7 @@ const CLUB_TABS: TabMeta[] = [
   { id: 'pay-for', label: 'Pay for…', clubScoped: true },
   { id: 'other-details', label: 'Other Club data', clubScoped: true },
   { id: 'settings', label: 'Settings', clubScoped: true },
+  { id: 'subscriptions', label: 'Subscriptions', clubScoped: true },
   { id: 'messages-staff', label: 'Alert posted', clubScoped: true },
   { id: 'notes-coach', label: 'Coach notes', clubScoped: true },
   { id: 'administration', label: 'Administration', clubScoped: true },
@@ -49,6 +50,8 @@ function tabVisible(tab: TabMeta, data: MemberProfileBundle): boolean {
     }
     case 'administration':
       return false;
+    case 'subscriptions':
+      return Boolean(v.settings);
     case 'settings':
       return Boolean(v.settings);
     case 'messages-staff':
@@ -76,7 +79,8 @@ type Props = {
   /**
    * Profile opens Member profile.
    * Settings opens Settings.
-   * Administration opens the Administration whole page (archives + Current subscription).
+   * Administration opens the Administration archives page.
+   * Subscriptions (Payments) is a separate member-profile tab.
    */
   focus: 'profile' | 'settings' | 'administration';
 };
@@ -148,55 +152,59 @@ export default function InlineMemberProfile({ clubId, memberId, focus }: Props) 
   return (
     <div className="border-t border-gray-200 bg-white">
       <div className="border-b border-gray-300 px-3 pt-2">
-        <div className="flex flex-wrap items-stretch gap-4">
-          <div className="min-w-0 flex-1">
-            <p className="mb-1 text-xs font-semibold text-gray-700">
+        <div className="flex flex-col gap-1">
+          <div className="flex gap-4">
+            <p
+              className="min-w-0 truncate text-xs font-semibold leading-4 text-gray-700"
+              style={{ flex: `${Math.max(tabs.shared.length, 1)} 1 0%` }}
+            >
               Managed by the member (*Member profile can be shared)
             </p>
-            <div className="flex flex-wrap gap-1">
-              {tabs.shared.map((tab) => {
-                const active = activeTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setActiveTab(tab.id)}
-                    className={`rounded px-2 py-1 text-xs font-medium ${
-                      active
-                        ? 'bg-gray-900 text-white'
-                        : 'bg-gray-100 text-gray-800 hover:bg-gray-200'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                );
-              })}
-            </div>
+            {tabs.club.length > 0 ? (
+              <p
+                className="min-w-0 truncate text-xs font-semibold leading-4 text-red-700"
+                style={{ flex: `${tabs.club.length} 1 0%` }}
+              >
+                Managed by the Club Admin
+              </p>
+            ) : null}
           </div>
-          {tabs.club.length > 0 ? (
-            <div className="min-w-0 flex-1">
-              <p className="mb-1 text-xs font-semibold text-red-700">Managed by the Club Admin</p>
-              <div className="flex flex-wrap gap-1">
-                {tabs.club.map((tab) => {
-                  const active = activeTab === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => setActiveTab(tab.id)}
-                      className={`rounded px-2 py-1 text-xs font-medium ${
-                        active
-                          ? 'bg-gray-900 text-white'
-                          : 'bg-sky-100 text-sky-900 hover:bg-sky-200'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          ) : null}
+          <div className="flex flex-wrap items-center gap-1">
+            {tabs.shared.map((tab) => {
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`whitespace-nowrap rounded px-2 py-1 text-xs font-medium leading-none ${
+                    active
+                      ? 'bg-gray-900 text-white'
+                      : 'bg-gray-100 text-gray-800 hover:bg-gray-200'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+            {tabs.club.map((tab) => {
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`whitespace-nowrap rounded px-2 py-1 text-xs font-medium leading-none ${
+                    active
+                      ? 'bg-gray-900 text-white'
+                      : 'bg-sky-100 text-sky-900 hover:bg-sky-200'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
