@@ -25,7 +25,7 @@ function Content() {
   );
 }
 
-export default function ListOfPaymentsPage() {
+export default function ArchiveOfPaymentsPage() {
   return (
     <Suspense fallback={<div className="p-8 text-center text-[#666]">Loading…</div>}>
       <Content />

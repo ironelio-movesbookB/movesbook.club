@@ -2013,7 +2013,14 @@ export default function MemberProfileSettingsTab({
       ) : null}
 
       {subscriptionOnly ? (
-        <SectionCard title="Current subscription">
+        <SectionCard
+          title={
+            memberSettingKind === "team"
+              ? `TEAM fields — ${selectedTeamSport}`
+              : "Current subscription"
+          }
+          tone="blue"
+        >
           <Field label={sportFields?.labels.athleteStatus ?? "Athlete status"}>
             <div className="flex flex-wrap gap-4">
               {TEAM_ATHLETE_STATUS_OPTIONS.map((status) => (

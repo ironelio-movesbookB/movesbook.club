@@ -43,6 +43,24 @@ export async function DELETE(
 
     await prisma.clubMember.delete({ where: { id: existing.id } });
 
+    // If this user is also staff, clear Company role “SET AS NOT MEMBER”.
+    try {
+      const { syncStaffDetailsFromArchiveStatus } = await import(
+        '@/lib/club/clubStaffNotMemberSync'
+      );
+      const clubRow = await prisma.club.findFirst({
+        where: { id: clubId },
+        select: { name: true },
+      });
+      await syncStaffDetailsFromArchiveStatus(
+        { kind: 'club', id: clubId, name: clubRow?.name || '' },
+        memberId,
+        null,
+      );
+    } catch {
+      /* staff sync is best-effort */
+    }
+
     return NextResponse.json({ success: true, memberId });
   } catch (error: unknown) {
     console.error('Error removing club member:', error);

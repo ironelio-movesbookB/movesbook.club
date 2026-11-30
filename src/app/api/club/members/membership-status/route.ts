@@ -7,6 +7,7 @@ import {
   type MemberArchiveStatus,
 } from '@/lib/club/memberArchiveStatus';
 import { syncProfileAthleteStatusFromArchive } from '@/lib/club/memberProfileService';
+import { syncStaffDetailsFromArchiveStatus } from '@/lib/club/clubStaffNotMemberSync';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,6 +15,7 @@ export const dynamic = 'force-dynamic';
  * PATCH body: { membershipStatus: 'member' | 'pending' | 'not_member' | 'archived' }
  * Updates ClubMember.role / TeamMember.role for Archive of Users buckets
  * and mirrors Athlete status on the member profile.
+ * Also syncs staff Company role “SET AS NOT MEMBER” when the user is club/team staff.
  */
 export async function PATCH(request: NextRequest) {
   try {
@@ -39,6 +41,11 @@ export async function PATCH(request: NextRequest) {
     const membershipStatus = statusRaw as MemberArchiveStatus;
     const role = roleValueForMemberArchiveStatus(membershipStatus);
     const workspaceId = auth.ctx.club.id;
+    const ws = {
+      kind: (auth.ctx.workspaceKind === 'team' ? 'team' : 'club') as 'club' | 'team',
+      id: workspaceId,
+      name: auth.ctx.club.name,
+    };
 
     if (auth.ctx.workspaceKind === 'team') {
       const existing = await prisma.teamMember.findFirst({
@@ -75,6 +82,8 @@ export async function PATCH(request: NextRequest) {
         membershipStatus,
       });
     }
+
+    await syncStaffDetailsFromArchiveStatus(ws, memberId, membershipStatus);
 
     return NextResponse.json({ ok: true, memberId, membershipStatus });
   } catch (error) {

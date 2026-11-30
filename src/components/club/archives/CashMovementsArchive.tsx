@@ -149,21 +149,24 @@ export default function CashMovementsArchive({
       setTotal(res.total);
       const items = (res.items as CashRow[]).map((item) => {
         const enriched: CashRow = { ...item };
-        if (onEditItem && !item.cancelled && !item.reversalOfId) {
+        // Procedure-backed rows only — sponsor / event / staff remunerations are view-only here.
+        const procedureEditable =
+          Boolean(item.procedureRecordId) || Boolean(parseCashMovementId(String(item.id || '')));
+        if (onEditItem && procedureEditable && !item.cancelled && !item.reversalOfId) {
           enriched.edit = (
             <EditRowButton
               onClick={() => requestPassword(() => onEditItem(item))}
             />
           );
         }
-        if (onDeleteItem && !item.reversalOfId) {
+        if (onDeleteItem && procedureEditable && !item.reversalOfId) {
           enriched.delete = (
             <DeleteRowButton
               onClick={() => requestPassword(() => onDeleteItem(item))}
             />
           );
         }
-        if (onCancelItem) {
+        if (onCancelItem && procedureEditable) {
           enriched.cancel = item.reversalOfId ? (
             <span className="text-xs text-gray-500">Reversal</span>
           ) : item.cancelled ? (

@@ -460,14 +460,15 @@ async function buildServicesSection(
 }
 
 async function buildProductsSection(ctx: ClubAuthContext): Promise<SectionBlock> {
-  const columns = ['Product', 'Price'];
+  // Sector + Quantity columns reserved for later wiring (empty for now).
+  const columns = ['Product', 'Sector', 'Quantity', 'Price'];
   try {
     const options = await fetchProductSaleFormOptions(ctx);
     return {
       key: 'products-catalog',
       title: sourceLabel('products-catalog'),
       columns,
-      rows: options.products.map((p) => [p.name, String(p.cost)]),
+      rows: options.products.map((p) => [p.name, '', '', String(p.cost)]),
       emptyMessage: 'No products found.',
     };
   } catch {

@@ -5,11 +5,7 @@ import { StatisticsPieBlock, StatisticsVersionsBars } from '@/components/admin/s
 import { useStatisticsGraphTheme } from '@/components/admin/statistics/StatisticsGraphTheme';
 import { useStatisticsMetric } from '@/components/admin/statistics/StatisticsMetricToggle';
 import type { StatsSlice, VersionBar } from '@/lib/admin/buildStatistics';
-import {
-  STATS_USER_KINDS,
-  type StatsUserKind,
-  type StatsVersionBucket,
-} from '@/lib/admin/statisticsKinds';
+import type { StatsUserKind, StatsVersionBucket } from '@/lib/admin/statisticsKinds';
 
 type VersionDistributionDrilldownProps = {
   title: string;
@@ -18,10 +14,7 @@ type VersionDistributionDrilldownProps = {
   totalIncome?: number;
   bars: VersionBar[];
   slices: StatsSlice[];
-  /**
-   * When the drill-down is scoped to one user type, paint bar + pie
-   * with that type’s color (Athletes blue, Clubs red, …).
-   */
+  /** Kept for callers; version charts always use official Trial/Base/Premium/Professional colors. */
   userKind?: StatsUserKind | null;
   onClear?: () => void;
   /** Open admin/all for a specific version bar. */
@@ -41,7 +34,7 @@ export default function VersionDistributionDrilldown({
   totalIncome = 0,
   bars,
   slices,
-  userKind,
+  userKind: _userKind,
   onClear,
   onOpenBarList,
   onOpenUsersList,
@@ -49,8 +42,6 @@ export default function VersionDistributionDrilldown({
   const sectionRef = useRef<HTMLDivElement>(null);
   const theme = useStatisticsGraphTheme();
   const { isIncome, formatMetricValue, metricLabel } = useStatisticsMetric();
-  const accent =
-    userKind && STATS_USER_KINDS.includes(userKind) ? theme.kindColor(userKind) : undefined;
   const metricTotal = isIncome ? totalIncome : total;
 
   useEffect(() => {
@@ -60,7 +51,7 @@ export default function VersionDistributionDrilldown({
       el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
     return () => window.cancelAnimationFrame(id);
-  }, [title, subtitle, total, userKind]);
+  }, [title, subtitle, total, _userKind]);
 
   return (
     <div ref={sectionRef} className="mt-4 scroll-mt-4 space-y-3">
@@ -123,7 +114,6 @@ export default function VersionDistributionDrilldown({
             rows={bars}
             height={DRILLDOWN_CHART_HEIGHT}
             className="h-full min-h-[360px]"
-            fillColor={accent}
             onOpenBarList={onOpenBarList}
           />
         </div>
@@ -138,8 +128,7 @@ export default function VersionDistributionDrilldown({
             title="Versions share"
             subtitle={`${formatMetricValue(metricTotal)} ${isIncome ? 'income' : 'users'}`}
             slices={slices}
-            versionColors={!accent}
-            uniformColor={accent}
+            versionColors
             height={DRILLDOWN_CHART_HEIGHT}
             className="h-full min-h-[360px]"
           />

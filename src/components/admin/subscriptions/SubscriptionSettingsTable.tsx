@@ -11,7 +11,8 @@ import {
 } from '@/lib/admin/subscriptionSettingsMock';
 import { hasCreatableCompaniesSetting } from '@/lib/admin/subscriptionEditSettingsLayout';
 
-const TABLE_COLUMN_COUNT = 21;
+/** Includes Co (coaches) under "User that can be invited": A, Co, T, C, G. */
+const TABLE_COLUMN_COUNT = 22;
 
 type SubscriptionSettingsTableProps = {
   rows: SubscriptionListRow[];
@@ -65,7 +66,7 @@ function SubscriptionTable({
           <th className="border border-gray-300 px-2 py-2 text-center font-bold" colSpan={4}>
             Credits
           </th>
-          <th className="border border-gray-300 px-2 py-2 text-center font-bold" colSpan={4}>
+          <th className="border border-gray-300 px-2 py-2 text-center font-bold" colSpan={5}>
             User that can be invited
           </th>
           <th className="border border-gray-300 px-2 py-2 text-center font-bold" colSpan={3}>
@@ -89,10 +90,21 @@ function SubscriptionTable({
           <th className="border border-gray-300 px-1 py-1 text-center">Credit2</th>
           <th className="border border-gray-300 px-1 py-1 text-center">Credit3</th>
           <th className="border border-gray-300 px-1 py-1 text-center">Credit4</th>
-          <th className="border border-gray-300 px-1 py-1 text-center">A</th>
-          <th className="border border-gray-300 px-1 py-1 text-center">T</th>
-          <th className="border border-gray-300 px-1 py-1 text-center">G</th>
-          <th className="border border-gray-300 px-1 py-1 text-center">C</th>
+          <th className="border border-gray-300 px-1 py-1 text-center" title="Athletes">
+            A
+          </th>
+          <th className="border border-gray-300 px-1 py-1 text-center" title="Coaches">
+            Co
+          </th>
+          <th className="border border-gray-300 px-1 py-1 text-center" title="Teams">
+            T
+          </th>
+          <th className="border border-gray-300 px-1 py-1 text-center" title="Clubs">
+            C
+          </th>
+          <th className="border border-gray-300 px-1 py-1 text-center" title="Groups">
+            G
+          </th>
           <th className="border border-gray-300 px-1 py-1 text-center bg-[#fffacd] text-red-600 font-bold">
             Creatable companies
           </th>
@@ -166,13 +178,16 @@ function SubscriptionTable({
                   {row.inviteAthletes}
                 </td>
                 <td className="border border-gray-300 px-2 py-1.5 text-center text-gray-700">
+                  {row.inviteCoaches}
+                </td>
+                <td className="border border-gray-300 px-2 py-1.5 text-center text-gray-700">
                   {row.inviteTeams}
                 </td>
                 <td className="border border-gray-300 px-2 py-1.5 text-center text-gray-700">
-                  {row.inviteGroups}
+                  {row.inviteClubs}
                 </td>
                 <td className="border border-gray-300 px-2 py-1.5 text-center text-gray-700">
-                  {row.inviteClubs}
+                  {row.inviteGroups}
                 </td>
                 <td className="border border-gray-300 px-2 py-1.5 text-center text-gray-700 bg-[#fffacd]/40">
                   {formatManageableUsersValue(row, row.creatableCompanies)}

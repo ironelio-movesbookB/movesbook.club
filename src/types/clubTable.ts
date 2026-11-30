@@ -44,6 +44,8 @@ export type Member = {
   /** Group of training id/label from Other details. */
   groupTrained?: string;
   groupTrainedId?: string;
+  /** Archive Groups this member belongs to (multi). */
+  groupIds?: string[];
   dateStart?: Date | string;
   dateEnd?: Date | string;
   membershipEnd?: Date | string;

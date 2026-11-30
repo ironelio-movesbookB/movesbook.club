@@ -55,13 +55,27 @@ export type CostRecoveryPlan = {
   planN: Record<string, Record<CostRecoveryType, number>>;
 };
 
+/** Two simulation copies of the grid per version (Plan/Cost only; Real is shared). */
+export type CostRecoveryCaseId = 'case1' | 'case2';
+
+export const COST_RECOVERY_CASES: Array<{ id: CostRecoveryCaseId; label: string }> = [
+  { id: 'case1', label: 'CASE 1' },
+  { id: 'case2', label: 'CASE 2' },
+];
+
+export type CostRecoveryVersionPlans = Record<CostRecoveryCaseId, CostRecoveryPlan>;
+
 export type CostRecoveryPayload = {
   real: CostRecoveryReal;
-  plans: Record<CostRecoveryVersion, CostRecoveryPlan>;
+  plans: Record<CostRecoveryVersion, CostRecoveryVersionPlans>;
 };
 
 export function isCostRecoveryVersion(value: unknown): value is CostRecoveryVersion {
   return value === 'base' || value === 'premium' || value === 'professional';
+}
+
+export function isCostRecoveryCaseId(value: unknown): value is CostRecoveryCaseId {
+  return value === 'case1' || value === 'case2';
 }
 
 export function emptyTypeRecord<T>(make: () => T): Record<CostRecoveryType, T> {
@@ -96,4 +110,27 @@ export function sanitizeCostRecoveryPlan(raw: unknown): CostRecoveryPlan {
     }
   }
   return plan;
+}
+
+export function emptyCostRecoveryVersionPlans(): CostRecoveryVersionPlans {
+  return { case1: emptyCostRecoveryPlan(), case2: emptyCostRecoveryPlan() };
+}
+
+/**
+ * Accepts either the new `{ case1, case2 }` shape or the legacy single-plan
+ * `{ costs, planN }` (treated as CASE 1, CASE 2 empty).
+ */
+export function sanitizeCostRecoveryVersionPlans(raw: unknown): CostRecoveryVersionPlans {
+  const out = emptyCostRecoveryVersionPlans();
+  if (!raw || typeof raw !== 'object') return out;
+  const src = raw as Record<string, unknown>;
+  if ('case1' in src || 'case2' in src) {
+    out.case1 = sanitizeCostRecoveryPlan(src.case1);
+    out.case2 = sanitizeCostRecoveryPlan(src.case2);
+    return out;
+  }
+  if ('costs' in src || 'planN' in src) {
+    out.case1 = sanitizeCostRecoveryPlan(src);
+  }
+  return out;
 }

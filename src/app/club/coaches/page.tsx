@@ -1,12 +1,17 @@
 'use client';
 
-import AutoTranslate from '@/components/i18n/AutoTranslate';
-import ClubCoachArchive from '@/components/club/coaches/ClubCoachArchive';
+import { useEffect } from 'react';
+import { useRouter } from 'next/navigation';
 
+/** Coaches live under Archive of Users → Personal Trainers (with Personal Trainers + Coaches). */
 export default function ClubCoachesPage() {
+  const router = useRouter();
+  useEffect(() => {
+    router.replace('/clubMembers/memberList?section=staff&nav=archive&tab=coaches');
+  }, [router]);
   return (
-    <AutoTranslate>
-      <ClubCoachArchive />
-    </AutoTranslate>
+    <p className="p-6 text-sm text-gray-600">
+      Opening Personal Trainers (Coaches are listed there)…
+    </p>
   );
 }

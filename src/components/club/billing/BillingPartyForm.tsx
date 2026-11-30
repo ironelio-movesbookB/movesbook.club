@@ -18,9 +18,16 @@ type Props = {
   partyId?: string;
   defaultKind?: BillingPartyInput['kind'];
   headerActions?: ReactNode;
+  /** Rendered inside the Contacts card, directly under Notes (e.g. party invoices). */
+  afterNotes?: ReactNode;
 };
 
-export default function BillingPartyForm({ partyId, defaultKind = 'supplier', headerActions }: Props) {
+export default function BillingPartyForm({
+  partyId,
+  defaultKind = 'supplier',
+  headerActions,
+  afterNotes,
+}: Props) {
   const router = useRouter();
   const [value, setValue] = useState<BillingPartyInput>({ ...EMPTY_BILLING_PARTY, kind: defaultKind });
   const [loading, setLoading] = useState(Boolean(partyId));
@@ -210,6 +217,7 @@ export default function BillingPartyForm({ partyId, defaultKind = 'supplier', he
                 <textarea value={value.notes} rows={4} onChange={(e) => patch({ notes: e.target.value })} className={inputClass} />
               </Field>
             </div>
+            {afterNotes ? <div className="mt-6 border-t border-gray-100 pt-5">{afterNotes}</div> : null}
           </SectionCard>
         </div>
       )}

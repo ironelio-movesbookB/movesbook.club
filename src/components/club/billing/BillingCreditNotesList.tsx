@@ -2,33 +2,36 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { FilePlus2, Pencil, Trash2 } from 'lucide-react';
+import { FilePlus2, Pencil, Printer, Trash2 } from 'lucide-react';
 import { clubApiFetch } from '@/lib/club/servicePurchasesClient';
 import PromocodeConfirmModal from '@/components/promocodes/PromocodeConfirmModal';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { translateSportLabel } from '@/lib/sport/sportI18n';
 import {
-  BILLING_INVOICE_DIRECTIONS,
+  BILLING_INVOICE_TYPE_FILTERS,
   BILLING_REIMBURSEMENT_MODES,
   formatEuro,
   formatYmd,
   type BillingCreditNote,
-  type BillingInvoiceDirection,
+  type BillingInvoiceTypeFilter,
 } from '@/lib/club/clubBilling.constants';
+import BillingDirectionColorSwitch from '@/components/club/billing/BillingDirectionColorSwitch';
+import { useBillingDirectionColors } from '@/components/club/billing/useBillingDirectionColors';
+import { creditNoteToPrintPayload, printCreditNote } from '@/lib/club/billingCreditNotePrint';
 
 type SortKey = 'date' | 'number' | 'supplier';
 
 export default function BillingCreditNotesList({
   initialDirection = 'outgoing',
 }: {
-  initialDirection?: BillingInvoiceDirection;
+  initialDirection?: BillingInvoiceTypeFilter;
 }) {
   const { t } = useLanguage();
   const yearNow = new Date().getFullYear();
   const [items, setItems] = useState<BillingCreditNote[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [direction, setDirection] = useState<BillingInvoiceDirection>(initialDirection);
+  const [direction, setDirection] = useState<BillingInvoiceTypeFilter>(initialDirection);
   const [year, setYear] = useState(yearNow);
   const [search, setSearch] = useState('');
   const [sortBy, setSortBy] = useState<SortKey>('date');
@@ -38,12 +41,14 @@ export default function BillingCreditNotesList({
   const [mode, setMode] = useState('');
   const [pendingDelete, setPendingDelete] = useState<BillingCreditNote | null>(null);
   const [busy, setBusy] = useState(false);
+  const { directionColors } = useBillingDirectionColors();
 
   const requestSeq = useRef(0);
   const load = useCallback(async () => {
     const seq = ++requestSeq.current;
     try {
-      const qs = new URLSearchParams({ direction, year: String(year) });
+      const qs = new URLSearchParams({ year: String(year) });
+      if (direction === 'outgoing' || direction === 'incoming') qs.set('direction', direction);
       if (from) qs.set('from', from);
       if (to) qs.set('to', to);
       const data = await clubApiFetch<{ items: BillingCreditNote[] }>(`/api/club/billing/credit-notes?${qs}`);
@@ -97,6 +102,13 @@ export default function BillingCreditNotesList({
 
   const partyHeader = direction === 'incoming' ? 'Supplier' : 'Customer / supplier';
 
+  const typeSelectColor =
+    direction === 'outgoing'
+      ? directionColors.outgoing
+      : direction === 'incoming'
+        ? directionColors.incoming
+        : undefined;
+
   const confirmDelete = async () => {
     if (!pendingDelete) return;
     setBusy(true);
@@ -114,6 +126,11 @@ export default function BillingCreditNotesList({
     }
   };
 
+  const createHref =
+    direction === 'incoming'
+      ? '/club/billing/credit-notes/new?type=incoming'
+      : '/club/billing/credit-notes/new?type=outgoing';
+
   return (
     <div className="min-h-full bg-gray-50 p-4">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-white px-4 py-3 shadow-sm">
@@ -122,7 +139,7 @@ export default function BillingCreditNotesList({
           <p className="text-xs text-gray-500"><span>Billing</span> &gt; <span>Credit notes</span></p>
         </div>
         <Link
-          href={`/club/billing/credit-notes/new?type=${direction}`}
+          href={createHref}
           className="inline-flex items-center gap-2 rounded-md bg-violet-700 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-800"
         >
           <FilePlus2 className="h-4 w-4" />
@@ -136,18 +153,36 @@ export default function BillingCreditNotesList({
           <select
             value={direction}
             onChange={(e) => {
-              setDirection(e.target.value as BillingInvoiceDirection);
+              setDirection(e.target.value as BillingInvoiceTypeFilter);
               setSupplier('');
             }}
-            className="mt-1 rounded border border-gray-300 px-2 py-1.5 text-sm"
+            className="mt-1 rounded border border-gray-300 px-2 py-1.5 text-sm font-semibold"
+            style={typeSelectColor ? { color: typeSelectColor } : undefined}
           >
-            {BILLING_INVOICE_DIRECTIONS.map((d) => (
-              <option key={d.value} value={d.value}>
+            {BILLING_INVOICE_TYPE_FILTERS.map((d) => (
+              <option
+                key={d.value}
+                value={d.value}
+                style={{
+                  color:
+                    d.value === 'outgoing'
+                      ? directionColors.outgoing
+                      : d.value === 'incoming'
+                        ? directionColors.incoming
+                        : undefined,
+                }}
+              >
                 {d.label}
               </option>
             ))}
           </select>
         </label>
+        <div className="flex flex-col text-xs text-gray-600">
+          <span>Issued / Received colors</span>
+          <div className="mt-1">
+            <BillingDirectionColorSwitch />
+          </div>
+        </div>
         <label className="flex flex-col text-xs text-gray-600">
           {partyHeader}
           <select value={supplier} onChange={(e) => setSupplier(e.target.value)} className="mt-1 rounded border border-gray-300 px-2 py-1.5 text-sm">
@@ -223,6 +258,7 @@ export default function BillingCreditNotesList({
                 <th className="whitespace-nowrap px-3 py-2 font-semibold">Date registration</th>
                 <th className="whitespace-nowrap px-3 py-2 font-semibold">Date note credit</th>
                 <th className="px-3 py-2 font-semibold">N. NC</th>
+                <th className="px-3 py-2 font-semibold">Type</th>
                 <th className="px-3 py-2 font-semibold">{partyHeader}</th>
                 <th className="px-3 py-2 font-semibold">Fiscal code</th>
                 <th className="px-3 py-2 font-semibold">Invoice ref.</th>
@@ -238,56 +274,83 @@ export default function BillingCreditNotesList({
               </tr>
             </thead>
             <tbody>
-              {rows.map((c) => (
-                <tr key={c.id} className="bg-[#e8f4fc]">
-                  <td className="whitespace-nowrap px-3 py-2">{formatYmd(c.registrationDate)}</td>
-                  <td className="whitespace-nowrap px-3 py-2">{formatYmd(c.creditNoteDate)}</td>
-                  <td className="whitespace-nowrap px-3 py-2" translate="no">
-                    {c.documentNumber}
-                  </td>
-                  <td className="px-3 py-2" translate="no">
-                    <Link href={`/club/billing/parties/${c.partyId}`} className="text-blue-700 hover:underline">
-                      {c.partyName}
-                    </Link>
-                  </td>
-                  <td className="px-3 py-2" translate="no">
-                    {c.fiscalCode || '—'}
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-2" translate="no">
-                    {c.invoiceReference || '—'}
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-2">{c.invoiceDate ? formatYmd(c.invoiceDate) : '—'}</td>
-                  <td className="px-3 py-2" translate="no">
-                    {c.causal || '—'}
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-2 text-right" translate="no">
-                    {formatEuro(c.netAmount)}
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-2 text-right" translate="no">
-                    {c.vatRate}%
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-2 text-right" translate="no">
-                    {formatEuro(c.vatAmount)}
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-2 text-right font-semibold" translate="no">
-                    {formatEuro(c.totalAmount)}
-                  </td>
-                  <td className="px-3 py-2" translate="no">
-                    {c.budgetCategory || '—'}
-                  </td>
-                  <td className="px-3 py-2">{c.reimbursementMode || '—'}</td>
-                  <td className="whitespace-nowrap px-3 py-2">
-                    <div className="flex items-center gap-1">
-                      <Link href={`/club/billing/credit-notes/${c.id}`} className="rounded p-1 text-gray-700 hover:bg-white/70" aria-label="Edit">
-                        <Pencil className="h-4 w-4" />
+              {rows.map((c) => {
+                const dirColor =
+                  c.direction === 'incoming' ? directionColors.incoming : directionColors.outgoing;
+                const typeLabel = c.direction === 'incoming' ? 'Received' : 'Issued';
+                return (
+                  <tr key={c.id} className="bg-[#e8f4fc]">
+                    <td className="whitespace-nowrap px-3 py-2">{formatYmd(c.registrationDate)}</td>
+                    <td className="whitespace-nowrap px-3 py-2">{formatYmd(c.creditNoteDate)}</td>
+                    <td
+                      className="whitespace-nowrap px-3 py-2 font-semibold"
+                      style={{ color: dirColor }}
+                      translate="no"
+                    >
+                      {c.documentNumber}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2">
+                      <span className="text-xs font-bold" style={{ color: dirColor }}>
+                        {typeLabel}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2" translate="no">
+                      <Link href={`/club/billing/parties/${c.partyId}`} className="text-blue-700 hover:underline">
+                        {c.partyName}
                       </Link>
-                      <button type="button" onClick={() => setPendingDelete(c)} className="rounded p-1 text-red-700 hover:bg-white/70" aria-label="Delete">
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
+                    </td>
+                    <td className="px-3 py-2" translate="no">
+                      {c.fiscalCode || '—'}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2" translate="no">
+                      {c.invoiceReference || '—'}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2">{c.invoiceDate ? formatYmd(c.invoiceDate) : '—'}</td>
+                    <td className="px-3 py-2" translate="no">
+                      {c.causal || '—'}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2 text-right" translate="no">
+                      {formatEuro(c.netAmount)}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2 text-right" translate="no">
+                      {c.vatRate}%
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2 text-right" translate="no">
+                      {formatEuro(c.vatAmount)}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2 text-right font-semibold" translate="no">
+                      {formatEuro(c.totalAmount)}
+                    </td>
+                    <td className="px-3 py-2" translate="no">
+                      {c.budgetCategory || '—'}
+                    </td>
+                    <td className="px-3 py-2">{c.reimbursementMode || '—'}</td>
+                    <td className="whitespace-nowrap px-3 py-2">
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!printCreditNote(creditNoteToPrintPayload(c))) {
+                              setError('Allow pop-ups to print the credit note');
+                            }
+                          }}
+                          className="rounded p-1 text-gray-700 hover:bg-white/70"
+                          aria-label="Print"
+                          title="Print"
+                        >
+                          <Printer className="h-4 w-4" />
+                        </button>
+                        <Link href={`/club/billing/credit-notes/${c.id}`} className="rounded p-1 text-gray-700 hover:bg-white/70" aria-label="Edit">
+                          <Pencil className="h-4 w-4" />
+                        </Link>
+                        <button type="button" onClick={() => setPendingDelete(c)} className="rounded p-1 text-red-700 hover:bg-white/70" aria-label="Delete">
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         )}

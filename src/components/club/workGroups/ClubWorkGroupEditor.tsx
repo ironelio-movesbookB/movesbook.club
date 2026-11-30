@@ -12,7 +12,9 @@ import { ENTITY_SPORT_OPTIONS } from '@/lib/sport/entitySportOptions';
 import {
   WORK_GROUP_CATEGORIES,
   emptyWorkGroupInput,
+  formatSportSeason,
   notifyWorkGroupsChanged,
+  parseSportSeasonStartYear,
   workGroupSeasonOptions,
   type WorkGroup,
   type WorkGroupInput,
@@ -22,6 +24,7 @@ import {
 import WorkGroupTimetable from './WorkGroupTimetable';
 import WorkGroupPayments from './WorkGroupPayments';
 import WorkGroupAnnouncements from './WorkGroupAnnouncements';
+import WorkGroupAthletesDeadlines from './WorkGroupAthletesDeadlines';
 import WorkGroupSubscriptions from './WorkGroupSubscriptions';
 
 type Props = { mode: 'create' | 'edit'; groupId?: string };
@@ -89,6 +92,11 @@ export default function ClubWorkGroupEditor({ mode, groupId }: Props) {
   const [matches, setMatches] = useState<WorkGroupPerson[]>([]);
   const [searching, setSearching] = useState(false);
   const searchSeq = useRef(0);
+  const [extraSeasons, setExtraSeasons] = useState<string[]>([]);
+  const [addingSeason, setAddingSeason] = useState(false);
+  const [seasonStartYear, setSeasonStartYear] = useState('');
+  const [seasonAddError, setSeasonAddError] = useState('');
+  const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
 
   useEffect(() => {
     clubApiFetch<WorkGroupMeta>('/api/club/work-groups/meta')
@@ -135,7 +143,29 @@ export default function ClubWorkGroupEditor({ mode, groupId }: Props) {
     () => value.coachIds.map((id) => coaches.find((c) => c.id === id)).filter((c): c is WorkGroupPerson => Boolean(c)),
     [coaches, value.coachIds],
   );
-  const seasonOptions = useMemo(() => workGroupSeasonOptions([value.season]), [value.season]);
+  const seasonOptions = useMemo(
+    () => workGroupSeasonOptions([value.season, ...extraSeasons]),
+    [extraSeasons, value.season],
+  );
+
+  const addSportSeason = () => {
+    setSeasonAddError('');
+    const start = Number(String(seasonStartYear).trim());
+    if (!Number.isInteger(start) || start < 1900 || start > 2100) {
+      setSeasonAddError('Enter a valid start year (e.g. 2027)');
+      return;
+    }
+    const season = formatSportSeason(start);
+    if (seasonOptions.includes(season) || parseSportSeasonStartYear(season) === null) {
+      setSeasonAddError(`Sport season ${season} already exists`);
+      return;
+    }
+    setExtraSeasons((prev) => (prev.includes(season) ? prev : [...prev, season]));
+    patch({ season });
+    setSeasonStartYear('');
+    setAddingSeason(false);
+  };
+
   const sportOptions = useMemo(
     () => (value.sport && !(ENTITY_SPORT_OPTIONS as readonly string[]).includes(value.sport) ? [value.sport, ...ENTITY_SPORT_OPTIONS] : ENTITY_SPORT_OPTIONS),
     [value.sport],
@@ -266,7 +296,13 @@ export default function ClubWorkGroupEditor({ mode, groupId }: Props) {
       ) : tab === 'announcements' && groupId ? (
         <WorkGroupAnnouncements groupId={groupId} memberCount={value.memberIds.length} />
       ) : tab === 'subscriptions' ? (
-        <WorkGroupSubscriptions />
+        groupId ? (
+          <WorkGroupSubscriptions groupId={groupId} />
+        ) : (
+          <p className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            Save the group first to manage its subscriptions.
+          </p>
+        )
       ) : (
         <div className="space-y-4">
           <Section title="Group data">
@@ -296,16 +332,85 @@ export default function ClubWorkGroupEditor({ mode, groupId }: Props) {
                   ))}
                 </select>
               </label>
-              <label className="block text-xs font-semibold text-gray-600">
+              <div className="block text-xs font-semibold text-gray-600">
                 Sport season
-                <select value={value.season} onChange={(e) => patch({ season: e.target.value })} className={inputClass}>
-                  {seasonOptions.map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                <div className="mt-1 flex items-center gap-2">
+                  <select
+                    value={value.season}
+                    onChange={(e) => patch({ season: e.target.value })}
+                    className="h-10 min-w-0 flex-1 rounded-md border border-gray-300 bg-white px-3 text-sm text-gray-900"
+                  >
+                    {seasonOptions.map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAddingSeason((v) => !v);
+                      setSeasonAddError('');
+                      setSeasonStartYear('');
+                    }}
+                    className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-gray-300 text-violet-700 hover:bg-violet-50"
+                    title="Add sport season"
+                    aria-label="Add sport season"
+                  >
+                    <Plus className="h-4 w-4" />
+                  </button>
+                </div>
+                {addingSeason ? (
+                  <div className="mt-2 flex flex-wrap items-end gap-2 rounded-md border border-violet-100 bg-violet-50/60 p-2">
+                    <label className="block text-[11px] font-semibold text-gray-600">
+                      Start year
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        min={1900}
+                        max={2100}
+                        placeholder="e.g. 2027"
+                        value={seasonStartYear}
+                        onChange={(e) => {
+                          setSeasonStartYear(e.target.value);
+                          setSeasonAddError('');
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            addSportSeason();
+                          }
+                        }}
+                        className="mt-1 h-9 w-28 rounded-md border border-gray-300 bg-white px-2 text-sm font-normal text-gray-900"
+                      />
+                    </label>
+                    <span className="pb-2 text-xs font-normal text-gray-500">
+                      → {seasonStartYear && Number.isInteger(Number(seasonStartYear))
+                        ? formatSportSeason(Number(seasonStartYear))
+                        : 'YYYY/YYYY+1'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={addSportSeason}
+                      className="h-9 rounded-md bg-violet-700 px-3 text-xs font-semibold text-white hover:bg-violet-800"
+                    >
+                      Add
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddingSeason(false);
+                        setSeasonAddError('');
+                        setSeasonStartYear('');
+                      }}
+                      className="h-9 px-2 text-xs font-semibold text-gray-600 hover:underline"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : null}
+                {seasonAddError ? <p className="mt-1 text-xs font-normal text-red-600">{seasonAddError}</p> : null}
+              </div>
               <label className="block text-xs font-semibold text-gray-600">
                 Duration from
                 <input type="date" value={value.dateFrom} onChange={(e) => patch({ dateFrom: e.target.value })} className={inputClass} />
@@ -390,61 +495,68 @@ export default function ClubWorkGroupEditor({ mode, groupId }: Props) {
           </Section>
 
           <Section title="Athletes">
-            <div className="flex flex-wrap items-start gap-2">
-              <div className="relative min-w-[260px] flex-1 md:max-w-md">
-                <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-gray-400" />
-                <input
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Search athlete…"
-                  className="h-10 w-full rounded-md border border-gray-300 pl-9 pr-3 text-sm"
-                />
-                {query.trim().length >= 2 ? (
-                  <div className="absolute z-20 mt-1 max-h-64 w-full overflow-y-auto rounded-md border border-gray-200 bg-white shadow-lg">
-                    {searching && matches.length === 0 ? (
-                      <p className="px-3 py-2 text-xs text-gray-500">Searching…</p>
-                    ) : matches.length === 0 ? (
-                      <p className="px-3 py-2 text-xs text-gray-500">
-                        {entityKind === 'team' ? 'No members of this team match.' : 'No members of this club match.'}
-                      </p>
-                    ) : (
-                      matches.map((m) => (
-                        <button
-                          key={m.id}
-                          type="button"
-                          onClick={() => addMember(m)}
-                          disabled={value.memberIds.includes(m.id)}
-                          className="flex w-full items-center justify-between px-3 py-2 text-left text-sm hover:bg-violet-50 disabled:opacity-50"
-                        >
-                          <span className="font-medium text-gray-900" translate="no">
-                            {m.name}
-                          </span>
-                          <span className="text-xs text-gray-500" translate="no">
-                            @{m.username}
-                          </span>
-                        </button>
-                      ))
-                    )}
+            <WorkGroupAthletesDeadlines
+              groupId={groupId}
+              members={members}
+              selectedPlanId={selectedPlanId}
+              onRemoveMember={removeMember}
+              searchSlot={
+                <>
+                  <div className="flex flex-wrap items-start gap-2">
+                    <div className="relative min-w-[260px] flex-1 md:max-w-md">
+                      <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-gray-400" />
+                      <input
+                        value={query}
+                        onChange={(e) => setQuery(e.target.value)}
+                        placeholder="Search athlete…"
+                        className="h-10 w-full rounded-md border border-gray-300 pl-9 pr-3 text-sm"
+                      />
+                      {query.trim().length >= 2 ? (
+                        <div className="absolute z-20 mt-1 max-h-64 w-full overflow-y-auto rounded-md border border-gray-200 bg-white shadow-lg">
+                          {searching && matches.length === 0 ? (
+                            <p className="px-3 py-2 text-xs text-gray-500">Searching…</p>
+                          ) : matches.length === 0 ? (
+                            <p className="px-3 py-2 text-xs text-gray-500">
+                              {entityKind === 'team' ? 'No members of this team match.' : 'No members of this club match.'}
+                            </p>
+                          ) : (
+                            matches.map((m) => (
+                              <button
+                                key={m.id}
+                                type="button"
+                                onClick={() => addMember(m)}
+                                disabled={value.memberIds.includes(m.id)}
+                                className="flex w-full items-center justify-between px-3 py-2 text-left text-sm hover:bg-violet-50 disabled:opacity-50"
+                              >
+                                <span className="font-medium text-gray-900" translate="no">
+                                  {m.name}
+                                </span>
+                                <span className="text-xs text-gray-500" translate="no">
+                                  @{m.username}
+                                </span>
+                              </button>
+                            ))
+                          )}
+                        </div>
+                      ) : null}
+                    </div>
+                    <Link
+                      href="/clubMembers/memberList?section=athletes&nav=archive"
+                      target="_blank"
+                      className="ml-auto text-right text-xs text-violet-700 hover:underline"
+                    >
+                      Athlete not yet a member? Click here to create it
+                    </Link>
                   </div>
-                ) : null}
-              </div>
-              <Link
-                href="/clubMembers/memberList?section=athletes&nav=archive"
-                target="_blank"
-                className="ml-auto text-right text-xs text-violet-700 hover:underline"
-              >
-                Athlete not yet a member? Click here to create it
-              </Link>
-            </div>
-            <p className="mt-2 text-xs text-gray-500">
-              {entityKind === 'team' ? 'Only members of the team can be added.' : 'Only members of the club can be added.'}
-            </p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              {members.length === 0 ? <p className="text-sm text-gray-500">No athletes in the group.</p> : null}
-              {members.map((m) => (
-                <PersonChip key={m.id} person={m} onRemove={() => removeMember(m.id)} />
-              ))}
-            </div>
+                  <p className="text-xs text-gray-500">
+                    {entityKind === 'team' ? 'Only members of the team can be added.' : 'Only members of the club can be added.'}
+                    {selectedPlanId
+                      ? ' A deadlines-of-payment row is selected — use Deadlines selected on an athlete to load it.'
+                      : ' Select a row under Deadlines of payment to enable Deadlines selected.'}
+                  </p>
+                </>
+              }
+            />
           </Section>
 
           <Section title="Price and deadlines">
@@ -452,8 +564,15 @@ export default function ClubWorkGroupEditor({ mode, groupId }: Props) {
               price={value.price}
               onPriceChange={(price) => patch({ price })}
               plans={value.paymentPlans}
-              onPlansChange={(paymentPlans) => patch({ paymentPlans })}
+              onPlansChange={(paymentPlans) => {
+                patch({ paymentPlans });
+                if (selectedPlanId && !paymentPlans.some((p) => p.id === selectedPlanId)) {
+                  setSelectedPlanId(null);
+                }
+              }}
               defaultFirstDate={value.dateFrom}
+              selectedPlanId={selectedPlanId}
+              onSelectPlan={setSelectedPlanId}
             />
           </Section>
         </div>

@@ -4,6 +4,7 @@ import { SportType, UserType } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { ensureUserSettingsColumns } from '@/lib/userSettingsDb';
 import { getSubscriptionById, getSubscriptionEditData } from '@/lib/admin/subscriptionSettingsMock';
+import { getTripleSubscriptionPricing } from '@/lib/admin/subscriptionPricingPresentation';
 import {
   MODALITY_SUBSCRIPTION_DAYS,
   resolveRegistrationModality,
@@ -76,6 +77,7 @@ export async function POST(request: NextRequest) {
       specialUpgradeSoftware,
       registrationMode,
       paymentModality,
+      useTripleSubscription,
     } = await request.json();
 
     await hydrateVersionSettings();
@@ -85,6 +87,11 @@ export async function POST(request: NextRequest) {
       requestedVersion && requestedVersion.userType === userType ? requestedVersion : undefined;
     const withSpecialOffer = Boolean(useSpecialOffer && selectedVersion);
     const withSpecialUpgrade = Boolean(useSpecialUpgrade && selectedVersion);
+    const wantsTriple =
+      Boolean(useTripleSubscription) &&
+      Boolean(selectedVersion) &&
+      !withSpecialOffer &&
+      !withSpecialUpgrade;
     if (useSpecialOffer && !selectedVersion) {
       return NextResponse.json(
         { error: 'Select the version of the special offer' },
@@ -338,18 +345,30 @@ export async function POST(request: NextRequest) {
       let paymentId: string | null = null;
       let paymentStatus: RegistrationPaymentStatus | null = null;
       if (selectedVersion) {
+        const editGeneral = getSubscriptionEditData(selectedVersion.id)?.general;
+        const triplePricing =
+          wantsTriple && !modality && editGeneral
+            ? getTripleSubscriptionPricing(editGeneral, 'first')
+            : null;
         const dateStart =
           upgradeRegistration?.dateStart ?? offerRegistration?.dateStart ?? todayYmd();
+        const subscriptionDays = modality
+          ? MODALITY_SUBSCRIPTION_DAYS
+          : triplePricing
+            ? triplePricing.days
+            : versionDurationDays(selectedVersion.id);
         const dateEnd =
           upgradeRegistration?.dateEnd ??
           offerRegistration?.dateEnd ??
-          addDaysYmd(dateStart, modality ? MODALITY_SUBSCRIPTION_DAYS : versionDurationDays(selectedVersion.id));
+          addDaysYmd(dateStart, subscriptionDays);
         // With a modality, this payment is its first deadline (the rest go to the Archive of Deadlines).
         const modalityTotalEur = modality ? priceForCountry(modality.quote.total, countryPrice.factor) : null;
         const basePriceEur = modality
           ? modality.deadlineAmounts[0]
           : Number(
-              upgradeRegistration?.costEuro ?? offerRegistration?.costEuro ?? selectedVersion.price1 ?? 0,
+              upgradeRegistration?.costEuro ??
+                offerRegistration?.costEuro ??
+                (triplePricing ? triplePricing.price : selectedVersion.price1 ?? 0),
             );
         const amountEur =
           modality && modalityTotalEur != null

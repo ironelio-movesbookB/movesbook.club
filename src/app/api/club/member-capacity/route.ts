@@ -1,17 +1,64 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getClubAuthContext } from '@/lib/procedures';
-import { computeClubMemberCapacityFromClub } from '@/lib/club/clubMemberCapacity';
+import {
+  computeClubMemberCapacity,
+  computeClubMemberCapacityFromClubWithPcu,
+} from '@/lib/club/clubMemberCapacity';
 import { ensureMembersAddedLifetime } from '@/lib/club/clubMembersAddedCounter';
 import { resolveRenameQuotaForEntity } from '@/lib/club/clubMemberRenameQuota.server';
 import { getMemberRegistrationInfoForUser } from '@/lib/registration/memberRegistrationInfoService';
+import { getPcuMemberSlotsGranted } from '@/lib/admin/pcuMemberSlots';
+import { getUserVersionSettings } from '@/lib/admin/versionSettingsStore';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
   try {
-    const auth = await getClubAuthContext(request);
+    const auth = await getClubAuthContext(request, { allowCoach: true });
     if ('error' in auth) return auth.error;
+
+    const registrationInfo = await getMemberRegistrationInfoForUser(auth.ctx.userId);
+    const subscriptionSettingId = registrationInfo?.subscriptionSettingId ?? null;
+
+    if (auth.ctx.workspaceKind === 'coach') {
+      const groups = await prisma.coachingGroup.findMany({
+        where: { coachId: auth.ctx.userId },
+        select: { id: true },
+      });
+      const groupIds = groups.map((g) => g.id);
+      const currentMembers =
+        groupIds.length === 0
+          ? 0
+          : await prisma.coachingGroupMember.count({
+              where: { coachingGroupId: { in: groupIds } },
+            });
+      const pcu = await getUserVersionSettings(auth.ctx.userId);
+      const pcuSlots = await getPcuMemberSlotsGranted(auth.ctx.userId);
+      const membersAdded =
+        typeof pcu?.data.settings.membersAddedLifetime === 'number'
+          ? Math.max(pcu.data.settings.membersAddedLifetime, currentMembers)
+          : currentMembers;
+
+      const capacity = computeClubMemberCapacity({
+        currentMembers,
+        membersAdded,
+        membersPurchasedBase: 0,
+        subscriptionSettingId,
+        subscriptionPhase: 'first',
+        subscriptionEndDate: null,
+        usersAllowanceFirst: pcuSlots?.first ?? null,
+        usersAllowanceRenewal: pcuSlots?.renewal ?? null,
+        memberSlotsGranted: pcuSlots?.granted ?? null,
+      });
+
+      return NextResponse.json({
+        clubId: auth.ctx.club.id,
+        workspaceKind: 'coach',
+        subscriptionSettingId,
+        capacity,
+      });
+    }
 
     const isTeam = auth.ctx.workspaceKind === 'team';
     const select = { id: true, description: true, createdAt: true } as const;
@@ -47,19 +94,19 @@ export async function GET(request: NextRequest) {
       ? await prisma.team.findUnique({ where: { id: auth.ctx.club.id }, select })
       : await prisma.club.findUnique({ where: { id: auth.ctx.club.id }, select });
 
-    const registrationInfo = await getMemberRegistrationInfoForUser(auth.ctx.userId);
-
-    const capacity = computeClubMemberCapacityFromClub({
+    const capacity = await computeClubMemberCapacityFromClubWithPcu({
       description: refreshed?.description ?? club.description,
       createdAt: refreshed?.createdAt ?? club.createdAt,
       currentMembers,
       membersAdded,
-      subscriptionSettingId: registrationInfo?.subscriptionSettingId ?? null,
+      subscriptionSettingId,
+      adminUserId: auth.ctx.userId,
     });
 
     return NextResponse.json({
       clubId: club.id,
-      subscriptionSettingId: registrationInfo?.subscriptionSettingId ?? null,
+      workspaceKind: isTeam ? 'team' : 'club',
+      subscriptionSettingId,
       capacity,
     });
   } catch (error) {

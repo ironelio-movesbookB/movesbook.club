@@ -105,6 +105,23 @@ function isPublicClubDocumentsFolderApi(request: NextRequest): boolean {
   );
 }
 
+/** Staff QR contact card API — public read-only. */
+function isPublicStaffContactApi(request: NextRequest): boolean {
+  if (request.method !== 'GET') return false;
+  return /^\/api\/club\/staff\/[^/]+\/contact\/?$/.test(request.nextUrl.pathname);
+}
+
+/** Member Create-link public contacts — only showInPublicInfo fields. */
+function isPublicMemberContactsApi(request: NextRequest): boolean {
+  if (request.method !== 'GET') return false;
+  return /^\/api\/members\/[^/]+\/public-contacts\/?$/.test(request.nextUrl.pathname);
+}
+
+/** Public member autofill profile (reception link) — GET + POST + upload. */
+function isPublicMemberAutofillApi(pathname: string): boolean {
+  return /^\/api\/public\/member-autofill(\/|$)/.test(pathname);
+}
+
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
@@ -145,7 +162,10 @@ export function middleware(request: NextRequest) {
       !isPublicSharedWorkoutApi(pathname) &&
       !isPublicMemberProfileView(request) &&
       !isPublicMemberPhoto(request) &&
-      !isPublicClubDocumentsFolderApi(request)
+      !isPublicClubDocumentsFolderApi(request) &&
+      !isPublicStaffContactApi(request) &&
+      !isPublicMemberContactsApi(request) &&
+      !isPublicMemberAutofillApi(pathname)
     ) {
       return NextResponse.json(
         { error: 'Unauthorized' },

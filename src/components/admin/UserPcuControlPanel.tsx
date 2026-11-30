@@ -83,6 +83,7 @@ import {
   type FavouritePriority,
   type ProfilePanelSettings,
 } from '@/lib/admin/userProfilePanelSettings';
+import type { SubscriptionEditData } from '@/types/adminSubscriptionSettings';
 const CKEditorComponent = dynamic(() => import('@/components/news/CKEditor'), {
   ssr: false,
   loading: () => (
@@ -514,6 +515,12 @@ export default function UserPcuControlPanel({
   const [sharingTeams, setSharingTeams] = useState(true);
   const [sharingGroups, setSharingGroups] = useState(true);
   const [sharingOtherClubs, setSharingOtherClubs] = useState(true);
+  /** Max sharings (PCU version settings) — not creatable-companies. */
+  const [sharingCoachesLimit, setSharingCoachesLimit] = useState('1');
+  const [sharingTeamsLimit, setSharingTeamsLimit] = useState('1');
+  const [sharingGroupsLimit, setSharingGroupsLimit] = useState('10');
+  const [sharingOtherClubsLimit, setSharingOtherClubsLimit] = useState('1');
+  const versionSettingsDraftRef = useRef<SubscriptionEditData | null>(null);
 
   const [notifyAtExpiration, setNotifyAtExpiration] = useState(false);
   const [notifyBeforeDays, setNotifyBeforeDays] = useState('');
@@ -980,6 +987,10 @@ export default function UserPcuControlPanel({
         teams: sharingTeams,
         groups: sharingGroups,
         otherClubs: sharingOtherClubs,
+        coachesLimit: Number(sharingCoachesLimit),
+        teamsLimit: Number(sharingTeamsLimit),
+        groupsLimit: Number(sharingGroupsLimit),
+        otherClubsLimit: Number(sharingOtherClubsLimit),
       },
       ...buildExpirationFunctionsSlice({
         notifyAtExpiration,
@@ -1040,6 +1051,10 @@ export default function UserPcuControlPanel({
       sharingTeams,
       sharingGroups,
       sharingOtherClubs,
+      sharingCoachesLimit,
+      sharingTeamsLimit,
+      sharingGroupsLimit,
+      sharingOtherClubsLimit,
       notifyAtExpiration,
       notifyBeforeDays,
       notifyAfterDays,
@@ -1138,6 +1153,18 @@ export default function UserPcuControlPanel({
       setSharingTeams(Boolean(fn.sharing.teams));
       setSharingGroups(Boolean(fn.sharing.groups));
       setSharingOtherClubs(Boolean(fn.sharing.otherClubs));
+      if (fn.sharing.coachesLimit != null && Number.isFinite(Number(fn.sharing.coachesLimit))) {
+        setSharingCoachesLimit(String(fn.sharing.coachesLimit));
+      }
+      if (fn.sharing.teamsLimit != null && Number.isFinite(Number(fn.sharing.teamsLimit))) {
+        setSharingTeamsLimit(String(fn.sharing.teamsLimit));
+      }
+      if (fn.sharing.groupsLimit != null && Number.isFinite(Number(fn.sharing.groupsLimit))) {
+        setSharingGroupsLimit(String(fn.sharing.groupsLimit));
+      }
+      if (fn.sharing.otherClubsLimit != null && Number.isFinite(Number(fn.sharing.otherClubsLimit))) {
+        setSharingOtherClubsLimit(String(fn.sharing.otherClubsLimit));
+      }
     }
     applyExpirationFunctionsSlice(fn, {
       setNotifyAtExpiration,
@@ -1179,6 +1206,105 @@ export default function UserPcuControlPanel({
     }
   }, []);
 
+  const applySharingLimitsFromVersionSettings = useCallback((data: SubscriptionEditData) => {
+    versionSettingsDraftRef.current = data;
+    const s = data.settings;
+    const coach = s.coachSharing ?? { limit: 1, sharingEnabled: true };
+    const teams = s.teams ?? { limit: 1, sharingEnabled: true };
+    const groups = s.groups ?? { limit: 10, sharingEnabled: true };
+    const clubs = s.clubs ?? { limit: 1, sharingEnabled: true };
+    setSharingCoaches(Boolean(coach.sharingEnabled));
+    setSharingTeams(Boolean(teams.sharingEnabled));
+    setSharingGroups(Boolean(groups.sharingEnabled));
+    setSharingOtherClubs(Boolean(clubs.sharingEnabled));
+    setSharingCoachesLimit(String(Number.isFinite(Number(coach.limit)) ? coach.limit : 1));
+    setSharingTeamsLimit(String(Number.isFinite(Number(teams.limit)) ? teams.limit : 1));
+    setSharingGroupsLimit(String(Number.isFinite(Number(groups.limit)) ? groups.limit : 10));
+    setSharingOtherClubsLimit(String(Number.isFinite(Number(clubs.limit)) ? clubs.limit : 1));
+  }, []);
+
+  const loadVersionSharingLimits = useCallback(async () => {
+    try {
+      const token = getAdminBearerToken();
+      if (!token) return;
+      const res = await fetch(
+        `/api/admin/registered-users/${encodeURIComponent(user.userId)}/version-settings`,
+        { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' },
+      );
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || !body.versionSettings?.data) return;
+      applySharingLimitsFromVersionSettings(body.versionSettings.data as SubscriptionEditData);
+    } catch {
+      /* keep form defaults */
+    }
+  }, [user.userId, applySharingLimitsFromVersionSettings]);
+
+  const saveVersionSharingLimits = useCallback(async () => {
+    const token = getAdminBearerToken();
+    if (!token) throw new Error('Admin session not found. Please log in as admin.');
+    let draft = versionSettingsDraftRef.current;
+    if (!draft) {
+      const res = await fetch(
+        `/api/admin/registered-users/${encodeURIComponent(user.userId)}/version-settings`,
+        { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' },
+      );
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || !body.versionSettings?.data) {
+        throw new Error(body.error || 'Could not load version settings');
+      }
+      draft = body.versionSettings.data as SubscriptionEditData;
+    }
+    const parseLimit = (raw: string, fallback: number) => {
+      const n = Number(String(raw).trim());
+      return Number.isFinite(n) ? n : fallback;
+    };
+    const next: SubscriptionEditData = {
+      ...draft,
+      settings: {
+        ...draft.settings,
+        coachSharing: {
+          limit: parseLimit(sharingCoachesLimit, 1),
+          sharingEnabled: sharingCoaches,
+        },
+        teams: {
+          limit: parseLimit(sharingTeamsLimit, 1),
+          sharingEnabled: sharingTeams,
+        },
+        groups: {
+          limit: parseLimit(sharingGroupsLimit, 10),
+          sharingEnabled: sharingGroups,
+        },
+        clubs: {
+          limit: parseLimit(sharingOtherClubsLimit, 1),
+          sharingEnabled: sharingOtherClubs,
+        },
+      },
+    };
+    const saveRes = await fetch(
+      `/api/admin/registered-users/${encodeURIComponent(user.userId)}/version-settings`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ data: next }),
+      },
+    );
+    const saveBody = await saveRes.json().catch(() => ({}));
+    if (!saveRes.ok) throw new Error(saveBody.error || 'Failed to save sharing limits');
+    if (saveBody.versionSettings?.data) {
+      versionSettingsDraftRef.current = saveBody.versionSettings.data as SubscriptionEditData;
+    }
+  }, [
+    user.userId,
+    sharingCoaches,
+    sharingTeams,
+    sharingGroups,
+    sharingOtherClubs,
+    sharingCoachesLimit,
+    sharingTeamsLimit,
+    sharingGroupsLimit,
+    sharingOtherClubsLimit,
+  ]);
+
   const saveFunctionsSettings = async () => {
     setFunctionsSaving(true);
     setFunctionsSaveError('');
@@ -1186,6 +1312,7 @@ export default function UserPcuControlPanel({
     try {
       const token = getAdminBearerToken();
       if (!token) throw new Error('Admin session not found. Please log in as admin.');
+      await saveVersionSharingLimits();
       const res = await fetch(pcuSettingsEndpoint(user.userId, pcuEntityId), {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
@@ -1647,7 +1774,13 @@ export default function UserPcuControlPanel({
     if (!initialPcuSettings || initialPcuHydratedRef.current) return;
     initialPcuHydratedRef.current = true;
     applyPcuSettingsToForm(initialPcuSettings);
-  }, [initialPcuSettings, applyPcuSettingsToForm]);
+    void loadVersionSharingLimits();
+  }, [initialPcuSettings, applyPcuSettingsToForm, loadVersionSharingLimits]);
+
+  useEffect(() => {
+    if (activeTab !== 'functions') return;
+    void loadVersionSharingLimits();
+  }, [activeTab, user.userId, loadVersionSharingLimits]);
 
   const buildAdminSettingsPayload = useCallback(
     (): PcuSettings => ({
@@ -3886,6 +4019,93 @@ export default function UserPcuControlPanel({
                   </button>
                 </div>
 
+                <div className="border-t border-gray-300">
+                  <div className="bg-red-900 text-white font-semibold px-4 py-2 text-sm">
+                    Available sharing
+                  </div>
+                  <div className="px-4 py-3 text-sm space-y-2">
+                    <p className="text-xs text-gray-600">
+                      Max sharings with each type (−1 = unlimited). Same limits as subscription
+                      version settings / Communities. Not the max companies creatable.
+                    </p>
+                    <ShareRow
+                      label="Coaches"
+                      checked={sharingCoaches}
+                      onChange={setSharingCoaches}
+                      limit={sharingCoachesLimit}
+                      onLimitChange={setSharingCoachesLimit}
+                    />
+                    <ShareRow
+                      label="Teams"
+                      checked={sharingTeams}
+                      onChange={setSharingTeams}
+                      limit={sharingTeamsLimit}
+                      onLimitChange={setSharingTeamsLimit}
+                    />
+                    <ShareRow
+                      label="Groups"
+                      checked={sharingGroups}
+                      onChange={setSharingGroups}
+                      limit={sharingGroupsLimit}
+                      onLimitChange={setSharingGroupsLimit}
+                    />
+                    <ShareRow
+                      label="Other Clubs"
+                      checked={sharingOtherClubs}
+                      onChange={setSharingOtherClubs}
+                      limit={sharingOtherClubsLimit}
+                      onLimitChange={setSharingOtherClubsLimit}
+                    />
+                    <div className="mt-3">
+                      <button
+                        type="button"
+                        disabled={functionsSaving}
+                        onClick={() => void saveFunctionsSettings()}
+                        className="px-6 py-1.5 bg-red-600 text-white font-semibold rounded disabled:opacity-60"
+                      >
+                        Proceed
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="border-t border-gray-300">
+                  <div className="bg-yellow-400 px-4 py-2 font-semibold text-sm">
+                    Terms of payment for the stock of Accounts
+                  </div>
+                  <div className="px-4 py-3 text-sm space-y-3">
+                    <div className="flex flex-wrap items-center gap-4">
+                      <div className="flex items-center gap-2">
+                        <span>Credit card</span>
+                        <label className="inline-flex items-center gap-1">
+                          <input type="radio" checked={termsCreditCard} onChange={() => setTermsCreditCard(true)} />
+                          Y
+                        </label>
+                        <label className="inline-flex items-center gap-1">
+                          <input type="radio" checked={!termsCreditCard} onChange={() => setTermsCreditCard(false)} />
+                          N
+                        </label>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span>Send money later and before of</span>
+                        <input
+                          value={termsSendMoneyDays}
+                          onChange={(e) => setTermsSendMoneyDays(e.target.value)}
+                          className="px-2 py-1 border border-gray-300 w-16"
+                        />
+                        <span>days</span>
+                        <label className="inline-flex items-center gap-1 ml-2">
+                          <input type="checkbox" checked={termsSendMoneyLater} onChange={(e) => setTermsSendMoneyLater(e.target.checked)} />
+                          Enable message
+                        </label>
+                      </div>
+                      <button type="button" className="ml-auto px-4 py-1.5 bg-gray-300 border border-gray-400 rounded">
+                        Upgrade
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
                 <div className="bg-slate-700 text-white font-semibold px-4 py-2 text-sm">
                   Permission for management section
                 </div>
@@ -4081,60 +4301,6 @@ export default function UserPcuControlPanel({
                         ))}
                       </tbody>
                     </table>
-                  </div>
-                </div>
-
-                <div className="border-t border-gray-300">
-                  <div className="bg-yellow-400 px-4 py-2 font-semibold text-sm">
-                    Terms of payment for the stock of Accounts
-                  </div>
-                  <div className="px-4 py-3 text-sm space-y-3">
-                    <div className="flex flex-wrap items-center gap-4">
-                      <div className="flex items-center gap-2">
-                        <span>Credit card</span>
-                        <label className="inline-flex items-center gap-1">
-                          <input type="radio" checked={termsCreditCard} onChange={() => setTermsCreditCard(true)} />
-                          Y
-                        </label>
-                        <label className="inline-flex items-center gap-1">
-                          <input type="radio" checked={!termsCreditCard} onChange={() => setTermsCreditCard(false)} />
-                          N
-                        </label>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span>Send money later and before of</span>
-                        <input
-                          value={termsSendMoneyDays}
-                          onChange={(e) => setTermsSendMoneyDays(e.target.value)}
-                          className="px-2 py-1 border border-gray-300 w-16"
-                        />
-                        <span>days</span>
-                        <label className="inline-flex items-center gap-1 ml-2">
-                          <input type="checkbox" checked={termsSendMoneyLater} onChange={(e) => setTermsSendMoneyLater(e.target.checked)} />
-                          Enable message
-                        </label>
-                      </div>
-                      <button type="button" className="ml-auto px-4 py-1.5 bg-gray-300 border border-gray-400 rounded">
-                        Upgrade
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="border-t border-gray-300">
-                  <div className="bg-red-900 text-white font-semibold px-4 py-2 text-sm">
-                    Available sharing
-                  </div>
-                  <div className="px-4 py-3 text-sm space-y-2">
-                    <ShareRow label="Coaches" checked={sharingCoaches} onChange={setSharingCoaches} />
-                    <ShareRow label="Teams" checked={sharingTeams} onChange={setSharingTeams} />
-                    <ShareRow label="Groups" checked={sharingGroups} onChange={setSharingGroups} />
-                    <ShareRow label="Other Clubs" checked={sharingOtherClubs} onChange={setSharingOtherClubs} />
-                    <div className="mt-3">
-                      <button type="button" className="px-6 py-1.5 bg-red-600 text-white font-semibold rounded">
-                        Proceed
-                      </button>
-                    </div>
                   </div>
                 </div>
 
@@ -5915,18 +6081,30 @@ function ShareRow({
   label,
   checked,
   onChange,
+  limit,
+  onLimitChange,
 }: {
   label: string;
   checked: boolean;
   onChange: (next: boolean) => void;
+  limit: string;
+  onLimitChange: (next: string) => void;
 }) {
   return (
-    <div className="flex items-center gap-3">
-      <div className="w-24">{label}</div>
+    <div className="flex flex-wrap items-center gap-3">
+      <div className="w-24 shrink-0">{label}</div>
       <label className="inline-flex items-center gap-2">
         <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
         Sharing with {label}
       </label>
+      <input
+        type="number"
+        value={limit}
+        onChange={(e) => onLimitChange(e.target.value)}
+        className="w-16 rounded border border-red-500 bg-white px-2 py-1 text-center text-sm"
+        title="Max sharings (−1 = unlimited)"
+        aria-label={`${label} sharing limit`}
+      />
     </div>
   );
 }

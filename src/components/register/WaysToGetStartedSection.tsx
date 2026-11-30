@@ -19,7 +19,9 @@ import {
   syncSubscriptionEditDataFromStorage,
 } from '@/lib/admin/subscriptionSettingsMock';
 import RegistrationPackageInfoModal from './RegistrationPackageInfoModal';
-import RegistrationSubscriptionPricingBlock from './RegistrationSubscriptionPricingBlock';
+import RegistrationSubscriptionPricingBlock, {
+  type RegistrationPricingChoice,
+} from './RegistrationSubscriptionPricingBlock';
 import RegistrationPaymentModalityBlock from './RegistrationPaymentModalityBlock';
 import {
   normalizePaymentModalities,
@@ -58,6 +60,9 @@ type WaysToGetStartedSectionProps = {
   /** Payment modality A–F (versions that have modalities set up). */
   paymentModality?: PaymentModeCode;
   onPaymentModalityChange?: (code: PaymentModeCode) => void;
+  /** First vs Triple subscription pricing choice. */
+  pricingChoice?: RegistrationPricingChoice;
+  onPricingChoiceChange?: (choice: RegistrationPricingChoice) => void;
 };
 
 export default function WaysToGetStartedSection({
@@ -74,6 +79,8 @@ export default function WaysToGetStartedSection({
   countryPrice = null,
   paymentModality = 'A',
   onPaymentModalityChange,
+  pricingChoice = 'first',
+  onPricingChoiceChange,
 }: WaysToGetStartedSectionProps) {
   const priceFactor = countryPrice?.factor ?? 1;
   const [expanded, setExpanded] = useState(true);
@@ -234,6 +241,7 @@ export default function WaysToGetStartedSection({
                         REGISTRATION_USER_TYPE_TABS.find((t) => t.key === userType)
                           ?.subscriptionType ?? 'athlete'
                       }
+                      lang={lang}
                     />
                     {selectedEditData.general.paymentModalities &&
                     !specialOfferConfirmed &&
@@ -251,6 +259,8 @@ export default function WaysToGetStartedSection({
                         general={selectedEditData.general}
                         scenario="first"
                         countryPrice={countryPrice}
+                        selectedChoice={pricingChoice}
+                        onChoiceChange={onPricingChoiceChange}
                       />
                     )}
                     <RegistrationVersionLastNewsBlock

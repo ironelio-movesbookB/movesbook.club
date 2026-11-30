@@ -33,6 +33,8 @@ import { usePcuAlert } from '@/contexts/PcuAlertContext';
 import { useLanguage } from '@/contexts/LanguageContext';
 import {
   fetchPcuAlert,
+  getActivePcuEntityId,
+  markPcuLoginAlertShown,
   shouldShowPcuAtLogin,
   storePendingPcuAlert,
 } from '@/lib/user/pcuAlertClient';
@@ -41,6 +43,7 @@ import { clearClubWorkspaceSessionOnLogout } from '@/lib/club/clearClubWorkspace
 import SuggestMovesbookLoginPrompt from '@/components/promocodes/SuggestMovesbookLoginPrompt';
 import { persistAdminLoginSession } from '@/lib/panelSession';
 import QuickMenuButton from '@/app/my-page/components/QuickMenuButton';
+import { resolvePublicImageUrl } from '@/lib/profileImageUrl';
 
 // Map language codes to flag file names
 const getFlagFileName = (code: string): string => {
@@ -195,6 +198,11 @@ export default function ModernNavbar({ onLoginClick, onAdminClick, hideContentNa
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  const userAvatarSrc = useMemo(
+    () => resolvePublicImageUrl(user?.image) ?? null,
+    [user?.image],
+  );
+
   /** CLUB accounts use their own dashboard; athlete URL would redirect them away from OGP/News. */
   const navNewsHref =
     user && isClubAccountUserType(user.userType)
@@ -254,7 +262,8 @@ export default function ModernNavbar({ onLoginClick, onAdminClick, hideContentNa
     setIsUserDropdownOpen(false);
     setIsMobileMenuOpen(false);
     const lang = user?.language || currentLanguage || 'en';
-    const alert = await fetchPcuAlert('logout', lang);
+    // Prefer the active company (e.g. Ale Club) Alert msg, not only account-level.
+    const alert = await fetchPcuAlert('logout', lang, getActivePcuEntityId());
     // Do not navigate here — useAuth.logout() waits for logout notices, then redirects.
     if (alert) {
       showAlert(alert, () => logout());
@@ -726,6 +735,7 @@ export default function ModernNavbar({ onLoginClick, onAdminClick, hideContentNa
             title: data.pcuAlert.title ?? '',
             bodyHtml: data.pcuAlert.bodyHtml ?? '',
           });
+          if (entityId) markPcuLoginAlertShown(entityId);
         }
         login(data.token, data.user, redirectTo, {
           entityAccessMode,
@@ -761,7 +771,7 @@ export default function ModernNavbar({ onLoginClick, onAdminClick, hideContentNa
       <nav className="bg-gradient-to-r from-slate-900 via-purple-900 to-slate-900 shadow-2xl border-b border-purple-600 sticky top-0 z-50" style={{ overflow: 'visible' }}>
         <div className="max-w-full px-4 sm:px-6 lg:px-8" style={{ overflow: 'visible' }}>
           {/* Top Bar with Contact Info & Language */}
-          <div className="flex justify-between items-center py-3 border-b border-cyan-500 border-opacity-30" style={{ overflow: 'visible' }}>
+          <div className="flex justify-between items-center border-b border-cyan-500 border-opacity-30 py-1.5" style={{ overflow: 'visible' }}>
             {/* Contact Information */}
             <div className="hidden md:flex items-center space-x-6 text-cyan-100">
               <div className="flex items-center space-x-2">
@@ -891,34 +901,39 @@ export default function ModernNavbar({ onLoginClick, onAdminClick, hideContentNa
             </div>
           </div>
 
-          {/* Main Navigation Bar */}
-          <div className="flex justify-between items-center h-20 relative" style={{ overflow: 'visible' }}>
+          {/* Main Navigation Bar — nav / search / login share one h-8 control line */}
+          <div
+            className={`relative flex items-center justify-between gap-2 py-2 ${
+              !isAuthenticated && !isAdmin && !hideContentNav ? 'pb-6' : ''
+            }`}
+            style={{ overflow: 'visible' }}
+          >
             {/* Logo */}
-            <div className="flex items-center space-x-2 sm:space-x-4 flex-shrink-0">
+            <div className="flex flex-shrink-0 items-center space-x-2 sm:space-x-3">
               <div className="relative">
-                <div className="w-12 h-12 sm:w-16 sm:h-16 flex items-center justify-center">
+                <div className="flex h-10 w-10 items-center justify-center sm:h-12 sm:w-12">
                   <Image
                     src="/sidelogo.png"
                     alt="Movesbook Logo"
-                    width={64}
-                    height={64}
-                    className="object-contain scale-x-[-1] w-full h-full"
+                    width={48}
+                    height={48}
+                    className="h-full w-full scale-x-[-1] object-contain"
                     priority
                   />
                 </div>
               </div>
               <div className="hidden sm:block">
-                <h1 className="text-xl sm:text-2xl font-bold bg-gradient-to-r from-cyan-400 via-purple-400 to-cyan-400 bg-clip-text text-transparent">
+                <h1 className="bg-gradient-to-r from-cyan-400 via-purple-400 to-cyan-400 bg-clip-text text-lg font-bold text-transparent sm:text-xl">
                   Movesbook
                 </h1>
-                <p className="text-cyan-200 text-xs font-light">Elite Training Platform</p>
+                <p className="text-[10px] font-light text-cyan-200">Elite Training Platform</p>
               </div>
             </div>
 
-            {/* Desktop: nav links + network search (legacy “Search in …”) */}
+            {/* Desktop: nav links + network search */}
             {!hideContentNav && (
-            <div className="hidden lg:flex min-w-0 flex-1 items-center gap-1.5 overflow-visible mx-1 lg:mx-2">
-              <div className="flex min-w-0 flex-1 items-center gap-0 overflow-x-auto scrollbar-hide">
+            <div className="mx-1 hidden min-w-0 flex-1 items-center gap-1.5 overflow-visible lg:mx-2 lg:flex">
+              <div className="flex h-8 min-w-0 flex-1 items-center gap-0 overflow-x-auto scrollbar-hide">
                 {menuItems.map((item) => {
                   const isActive = pathname === item.href;
                   const isHome = item.href === '/';
@@ -947,7 +962,7 @@ export default function ModernNavbar({ onLoginClick, onAdminClick, hideContentNa
                           handleProtectedLinkClick(item.href, e);
                         }
                       }}
-                      className={`shrink-0 px-1.5 lg:px-2 py-1.5 rounded-lg text-[11px] lg:text-xs font-semibold transition-all duration-200 whitespace-nowrap ${
+                      className={`flex h-8 shrink-0 items-center rounded-lg px-1.5 text-[11px] font-semibold whitespace-nowrap transition-all duration-200 lg:px-2 lg:text-xs ${
                         isActive
                           ? 'bg-gradient-to-r from-cyan-500 to-purple-500 text-white shadow-2xl'
                           : canAccess
@@ -965,11 +980,11 @@ export default function ModernNavbar({ onLoginClick, onAdminClick, hideContentNa
               <form
                 onSubmit={handleNetworkSearchSubmit}
                 data-search-anchor="desktop"
-                className="flex shrink-0 items-center gap-1"
+                className="flex h-8 shrink-0 items-center gap-1"
                 role="search"
                 aria-label={t('nav_search_network_form_aria')}
               >
-                <span className="hidden text-[11px] font-semibold text-white 2xl:inline">
+                <span className="hidden text-[11px] font-semibold leading-none text-white 2xl:inline">
                   {t('nav_search_in')}
                 </span>
                 <label htmlFor="navbar-network-search-scope" className="sr-only">
@@ -982,7 +997,7 @@ export default function ModernNavbar({ onLoginClick, onAdminClick, hideContentNa
                     onChange={(e) =>
                       setNetworkSearchScope(e.target.value as typeof networkSearchScope)
                     }
-                    className="h-8 w-full cursor-pointer border-0 bg-transparent px-1 py-0 text-center text-[11px] font-medium leading-8 text-zinc-900 focus:outline-none focus:ring-0"
+                    className="m-0 h-8 w-full cursor-pointer border-0 bg-transparent px-1 py-0 text-center text-[11px] font-medium leading-8 text-zinc-900 focus:outline-none focus:ring-0"
                   >
                     <option value="single_user">{t('nav_search_scope_single_user')}</option>
                     <option value="coach">{t('nav_search_scope_coach')}</option>
@@ -1004,12 +1019,12 @@ export default function ModernNavbar({ onLoginClick, onAdminClick, hideContentNa
                     onChange={(e) => setNetworkSearchQuery(e.target.value)}
                     placeholder={t('nav_search_placeholder')}
                     autoComplete="off"
-                    className="h-full min-h-0 w-full border-0 bg-transparent py-0 pl-2 pr-7 text-[11px] leading-none text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-0"
+                    className="m-0 h-full min-h-0 w-full border-0 bg-transparent py-0 pl-2 pr-7 text-[11px] leading-8 text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-0"
                   />
                   <button
                     type="button"
                     onClick={() => void runNetworkSearch('desktop')}
-                    className="absolute right-0.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800"
+                    className="absolute right-0.5 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800"
                     aria-label={t('nav_search_submit')}
                   >
                     <Search className="h-3.5 w-3.5" aria-hidden />
@@ -1021,22 +1036,25 @@ export default function ModernNavbar({ onLoginClick, onAdminClick, hideContentNa
 
             {/* User Actions */}
             {!hideContentNav && (
-            <div className="hidden lg:flex items-center gap-2 flex-shrink-0" style={{ overflow: 'visible', position: 'relative', zIndex: 100 }}>
+            <div
+              className="relative z-[100] hidden flex-shrink-0 items-center gap-2 lg:flex"
+              style={{ overflow: 'visible' }}
+            >
               {isAdmin ? (
                 /* Admin Logged In - Show Admin Button and Logout */
-                <div className="flex items-center space-x-3">
+                <div className="flex h-8 items-center space-x-3">
                   <button
                     onClick={handleAdminClick}
-                    className="flex items-center space-x-2 px-4 py-2 bg-red-500 bg-opacity-10 hover:bg-opacity-20 rounded-xl border border-red-500 border-opacity-30 transition-all duration-300 cursor-pointer"
+                    className="flex h-8 items-center space-x-2 rounded-xl border border-red-500 border-opacity-30 bg-red-500 bg-opacity-10 px-3 transition-all duration-300 hover:bg-opacity-20 cursor-pointer"
                   >
-                    <Shield className="w-5 h-5 text-red-400" />
-                    <span className="text-white font-medium">{adminUser?.name || 'Admin'}</span>
+                    <Shield className="h-4 w-4 text-red-400" />
+                    <span className="text-sm font-medium text-white">{adminUser?.name || 'Admin'}</span>
                   </button>
                   <button
                     onClick={handleAdminLogout}
-                    className="flex items-center space-x-2 px-4 py-3 bg-red-500 bg-opacity-20 hover:bg-opacity-30 text-white rounded-xl transition-all duration-300 font-semibold"
+                    className="flex h-8 items-center space-x-2 rounded-xl bg-red-500 bg-opacity-20 px-3 text-sm font-semibold text-white transition-all duration-300 hover:bg-opacity-30"
                   >
-                    <LogOut className="w-4 h-4" />
+                    <LogOut className="h-4 w-4" />
                     <span>{t('btn_logout')}</span>
                   </button>
                 </div>
@@ -1044,14 +1062,24 @@ export default function ModernNavbar({ onLoginClick, onAdminClick, hideContentNa
                 /* User Dropdown */
                 <div className="relative" ref={userDropdownRef} style={{ zIndex: 150 }}>
                   <button
+                    type="button"
                     onClick={() => setIsUserDropdownOpen(!isUserDropdownOpen)}
-                    className="flex items-center space-x-2 p-2 rounded-2xl hover:bg-white hover:bg-opacity-10 transition-all duration-300"
+                    className="flex items-center space-x-2 rounded-2xl p-0.5 transition-all duration-300 hover:bg-white hover:bg-opacity-10"
                   >
-                    <div className="w-10 h-10 bg-gradient-to-br from-cyan-400 to-purple-500 rounded-full flex items-center justify-center">
-                      <UserIcon className="w-5 h-5 text-white" />
-                    </div>
+                    {userAvatarSrc ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={userAvatarSrc}
+                        alt={user?.name || 'Profile'}
+                        className="h-11 w-11 shrink-0 rounded-full border-2 border-white/40 object-cover shadow-md"
+                      />
+                    ) : (
+                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border-2 border-white/40 bg-gradient-to-br from-cyan-400 to-purple-500 shadow-md">
+                        <UserIcon className="h-5 w-5 text-white" />
+                      </div>
+                    )}
                     <div className="text-left">
-                      <p className="text-sm font-semibold text-white truncate max-w-32">
+                      <p className="max-w-32 truncate text-sm font-semibold text-white">
                         {user?.name}
                       </p>
                     </div>
@@ -1059,24 +1087,38 @@ export default function ModernNavbar({ onLoginClick, onAdminClick, hideContentNa
 
                   {isUserDropdownOpen && (
                     <div 
-                      className="absolute right-0 top-full mt-2 w-64 bg-white dark:bg-gray-800 rounded-xl shadow-2xl border border-gray-200 dark:border-gray-700 transition-colors"
+                      className="absolute right-0 top-full mt-2 w-64 rounded-xl border border-gray-200 bg-white shadow-2xl transition-colors dark:border-gray-700 dark:bg-gray-800"
                       style={{ 
                         zIndex: 9999,
                         position: 'absolute',
                         overflow: 'visible'
                       }}
                     >
-                      <div className="p-4 border-b border-gray-100 dark:border-gray-700">
-                        <p className="font-semibold text-gray-900 dark:text-white">{user?.name}</p>
-                        <p className="text-sm text-gray-500 dark:text-gray-400">{user?.email}</p>
+                      <div className="flex items-center gap-3 border-b border-gray-100 p-4 dark:border-gray-700">
+                        {userAvatarSrc ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={userAvatarSrc}
+                            alt=""
+                            className="h-12 w-12 shrink-0 rounded-full object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-cyan-400 to-purple-500">
+                            <UserIcon className="h-6 w-6 text-white" />
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <p className="truncate font-semibold text-gray-900 dark:text-white">{user?.name}</p>
+                          <p className="truncate text-sm text-gray-500 dark:text-gray-400">{user?.email}</p>
+                        </div>
                       </div>
                       
                       <div className="p-2">
                         <button
                           onClick={handleDashboardClick}
-                          className="w-full flex items-center px-4 py-3 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 rounded-lg transition-colors"
+                          className="flex w-full items-center rounded-lg px-4 py-3 text-sm text-gray-700 transition-colors hover:bg-gray-50 dark:text-gray-200 dark:hover:bg-gray-700"
                         >
-                          <Home className="w-4 h-4 mr-3" />
+                          <Home className="mr-3 h-4 w-4" />
                           Dashboard
                         </button>
 
@@ -1085,17 +1127,17 @@ export default function ModernNavbar({ onLoginClick, onAdminClick, hideContentNa
                             router.push('/profile');
                             setIsUserDropdownOpen(false);
                           }}
-                          className="w-full flex items-center px-4 py-3 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 rounded-lg transition-colors"
+                          className="flex w-full items-center rounded-lg px-4 py-3 text-sm text-gray-700 transition-colors hover:bg-gray-50 dark:text-gray-200 dark:hover:bg-gray-700"
                         >
-                          <User className="w-4 h-4 mr-3" />
+                          <User className="mr-3 h-4 w-4" />
                           Profile
                         </button>
                         
                         <button
                           onClick={handleLogout}
-                          className="w-full flex items-center px-4 py-3 text-sm text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                          className="flex w-full items-center rounded-lg px-4 py-3 text-sm text-red-600 transition-colors hover:bg-red-50"
                         >
-                          <LogOut className="w-4 h-4 mr-3" />
+                          <LogOut className="mr-3 h-4 w-4" />
                           {t('nav_logout')}
                         </button>
                       </div>
@@ -1103,9 +1145,9 @@ export default function ModernNavbar({ onLoginClick, onAdminClick, hideContentNa
                   )}
                 </div>
               ) : (
-                /* Inline Login Form */
-                <div className="flex flex-col items-end gap-1">
-                  <form onSubmit={handleInlineLogin} className="flex items-center gap-2">
+                /* Inline Login — same h-8 line as nav + search; links sit under without shifting alignment */
+                <div className="relative flex h-8 items-center">
+                  <form onSubmit={handleInlineLogin} className="flex h-8 items-center gap-2">
                     <input
                       type="text"
                       placeholder="Username"
@@ -1114,7 +1156,7 @@ export default function ModernNavbar({ onLoginClick, onAdminClick, hideContentNa
                         setLoginUsername(e.target.value);
                         setLoginError('');
                       }}
-                      className="h-10 w-40 rounded-md border border-cyan-500 border-opacity-30 bg-white bg-opacity-10 px-3 text-sm text-white placeholder-cyan-200 transition-all focus:outline-none focus:ring-2 focus:ring-cyan-400"
+                      className="m-0 box-border h-8 w-36 rounded-md border border-cyan-500 border-opacity-30 bg-white bg-opacity-10 px-3 text-sm leading-8 text-white placeholder-cyan-200 transition-all focus:outline-none focus:ring-2 focus:ring-cyan-400"
                       disabled={isLoggingIn}
                     />
                     <input
@@ -1125,35 +1167,37 @@ export default function ModernNavbar({ onLoginClick, onAdminClick, hideContentNa
                         setLoginPassword(e.target.value);
                         setLoginError('');
                       }}
-                      className="h-10 w-40 rounded-md border border-cyan-500 border-opacity-30 bg-white bg-opacity-10 px-3 text-sm text-white placeholder-cyan-200 transition-all focus:outline-none focus:ring-2 focus:ring-cyan-400"
+                      className="m-0 box-border h-8 w-36 rounded-md border border-cyan-500 border-opacity-30 bg-white bg-opacity-10 px-3 text-sm leading-8 text-white placeholder-cyan-200 transition-all focus:outline-none focus:ring-2 focus:ring-cyan-400"
                       disabled={isLoggingIn}
                       onKeyDown={(e) => e.key === 'Enter' && handleInlineLogin()}
                     />
-                  <button
+                    <button
                       type="submit"
                       disabled={isLoggingIn}
-                      className="h-10 whitespace-nowrap rounded-md bg-cyan-600 px-6 text-sm font-semibold text-white transition-all duration-300 hover:bg-cyan-700 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
+                      className="m-0 box-border h-8 whitespace-nowrap rounded-md bg-cyan-600 px-5 text-sm font-semibold leading-8 text-white transition-all duration-300 hover:bg-cyan-700 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
                       {isLoggingIn ? '...' : 'Login'}
-                  </button>
+                    </button>
                   </form>
-                  {loginError && (
-                    <span className="text-xs text-red-300">{loginError}</span>
-                  )}
-                  <div className="flex items-center gap-3 pr-1">
+                  {loginError ? (
+                    <span className="absolute left-0 top-full mt-0.5 text-xs text-red-300">
+                      {loginError}
+                    </span>
+                  ) : null}
+                  <div className="absolute right-0 top-full mt-0.5 flex items-center gap-3 pr-0.5">
                     <Link
                       href="/register"
-                      className="text-xs text-green-300 hover:text-green-100 font-semibold underline transition-colors"
+                      className="text-xs font-semibold text-green-300 underline transition-colors hover:text-green-100"
                     >
                       Sign up Free
                     </Link>
                     <span className="text-gray-500">•</span>
-                  <button
+                    <button
                       onClick={handleForgotPasswordClick}
-                      className="text-xs text-cyan-200 hover:text-white underline transition-colors"
-                  >
+                      className="text-xs text-cyan-200 underline transition-colors hover:text-white"
+                    >
                       Forgot Password?
-                  </button>
+                    </button>
                   </div>
                 </div>
               )}
@@ -1308,9 +1352,23 @@ export default function ModernNavbar({ onLoginClick, onAdminClick, hideContentNa
                     </>
                   ) : isAuthenticated ? (
                     <>
-                      <div className="px-6 py-3 bg-white bg-opacity-10 rounded-2xl">
-                        <p className="text-white font-semibold text-sm">{user?.name}</p>
-                        <p className="text-cyan-200 text-xs">{user?.email}</p>
+                      <div className="flex items-center gap-3 px-6 py-3 bg-white bg-opacity-10 rounded-2xl">
+                        {userAvatarSrc ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={userAvatarSrc}
+                            alt=""
+                            className="h-12 w-12 shrink-0 rounded-full border-2 border-white/40 object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border-2 border-white/40 bg-gradient-to-br from-cyan-400 to-purple-500">
+                            <UserIcon className="h-6 w-6 text-white" />
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <p className="truncate text-white font-semibold text-sm">{user?.name}</p>
+                          <p className="truncate text-cyan-200 text-xs">{user?.email}</p>
+                        </div>
                       </div>
                       <button
                         onClick={handleDashboardClick}

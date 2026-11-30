@@ -15,7 +15,7 @@ import {
 } from '@/lib/club/clubStaffAdmin.constants';
 
 /**
- * Fixed texts of the club staff screens (List of the Staff / Instructors / Personal Trainers /
+ * Fixed texts of the club staff screens (List of the Staff / Instructors / Coaches / Personal Trainers /
  * Customer Care, Add and Edit club staff, Set password, the staff API messages). They are shown
  * through <AutoTranslate> / `translateSportLabel`, so every text must be listed here to get translated.
  */
@@ -24,6 +24,8 @@ export const STAFF_UI_LABELS = [
   ...CLUB_STAFF_TABS.map((tab) => tab.label),
   ...CLUB_STAFF_TYPES.map((type) => type.label),
   ...CLUB_STAFF_ROLES,
+  'Personal Trainers',
+  'Coaches',
   'Operator List',
   'Filter',
   'All types',
@@ -191,12 +193,15 @@ export const STAFF_UI_LABELS = [
   'No role',
   ...STAFF_COMPANY_ROLES,
   'Board member',
+  'Put in list of Staff',
   'Board',
   'Start of activity',
   'End of activity',
   'Volunteer',
+  'Set as not member',
   'Set as member',
   'Member no.',
+  'Parent of..',
   '+ Add no. automatically',
   'Store the member no. for the progressive counter',
   'Failed to load the next member number',
@@ -225,7 +230,10 @@ export const STAFF_UI_LABELS = [
   'Failed to load groups',
   'Something went wrong',
   // Contract and remunerations
+  'Contract',
+  'Remunerations',
   'Contract and remunerations',
+  'These are outgoing payments. They also appear in Archive of Payments → Cash Out and Cash (all movements).',
   'Hiring date',
   'Contract expiry date',
   'Has other social security coverage?',

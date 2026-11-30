@@ -1,9 +1,10 @@
 'use client';
 
-import { useEffect, useState, useCallback, type FormEvent } from 'react';
+import { Suspense, useEffect, useState, useCallback, useMemo, type FormEvent } from 'react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
-import { User, Mail, Calendar, Users, Award, Trophy, Settings as SettingsIcon } from 'lucide-react';
+import { useSearchParams } from 'next/navigation';
+import { User, Mail, Calendar, Users, Award, Trophy, Settings as SettingsIcon, Plus } from 'lucide-react';
 import { SUPPORTED_LANGUAGES } from '@/constants/tools.constants';
 import { ALL_COUNTRIES } from '@/constants/countries.constants';
 import ModernNavbar from '@/components/ModernNavbar';
@@ -17,7 +18,9 @@ import { resolvePublicImageUrl } from '@/lib/profileImageUrl';
 import { getDashboardPathForUserType, isClubAccountUserType } from '@/utils/dashboardRouting';
 import ClubAdminInfoForm from '@/components/profile/ClubAdminInfoForm';
 import MemberSelfProfilePanel from '@/components/profile/MemberSelfProfilePanel';
+import MemberRegistrationInfoPanel from '@/components/member/MemberRegistrationInfoPanel';
 import ClubReferencesDisplay from '@/components/club/ClubReferencesDisplay';
+import ClubStaffList from '@/components/club/staff/ClubStaffList';
 import {
   getClubReferencesHtmlForDisplay,
   parseClubDescriptionMeta,
@@ -89,10 +92,22 @@ type ProfileFormState = {
   mainSports: string[];
 };
 
-function readProfileHash(): 'member-info' | 'admin-info' | 'member-profile' | null {
+function readProfileHash():
+  | 'member-info'
+  | 'admin-info'
+  | 'member-profile'
+  | 'member-registration-info'
+  | null {
   if (typeof window === 'undefined') return null;
   const id = window.location.hash.replace(/^#/, '');
-  if (id === 'member-info' || id === 'admin-info' || id === 'member-profile') return id;
+  if (
+    id === 'member-info' ||
+    id === 'admin-info' ||
+    id === 'member-profile' ||
+    id === 'member-registration-info'
+  ) {
+    return id;
+  }
   return null;
 }
 
@@ -131,9 +146,14 @@ export default function UserProfile({
   embeddedVariant?: 'admin-profile';
 }) {
   const { t } = useLanguage();
+  const searchParams = useSearchParams();
+  const memberClubIdFromUrl = useMemo(() => {
+    const id = searchParams?.get('memberClubId')?.trim();
+    return id || undefined;
+  }, [searchParams]);
   const [profile, setProfile] = useState<UserProfileData | null>(null);
   const [profileHash, setProfileHash] = useState<
-    'member-info' | 'admin-info' | 'member-profile' | null
+    'member-info' | 'admin-info' | 'member-profile' | 'member-registration-info' | null
   >(null);
   const [form, setForm] = useState<ProfileFormState>({
     name: '',
@@ -452,8 +472,12 @@ export default function UserProfile({
             <span className="text-gray-300">|</span>
             {isClubAdmin ? (
               <>
-                <a href="#member-profile" className="text-gray-600 hover:text-gray-900 font-medium">
-                  User Profile
+                <a href="#member-info" className="text-gray-600 hover:text-gray-900 font-medium">
+                  Member info
+                </a>
+                <span className="text-gray-300">|</span>
+                <a href="#member-profile" className="text-gray-600 hover:text-gray-900">
+                  Club Admin profile
                 </a>
                 <span className="text-gray-300">|</span>
                 <a href={`#${infoSectionId}`} className="text-gray-600 hover:text-gray-900">
@@ -511,14 +535,25 @@ export default function UserProfile({
           </div>
         )}
 
-        {/* Member info (non-club accounts only; club Admin info appears after User Profile) */}
-        {!embedded && !isClubAdmin && (
+        {/* Registration info — purchased package for Single User / Coach / Team / Club / Group */}
+        {!embedded && (
         <section
-          id={infoSectionId}
+          id="member-registration-info"
+          className="scroll-mt-24 mb-6 min-w-0 overflow-visible bg-white rounded-lg shadow-lg p-4 md:p-6"
+        >
+          <MemberRegistrationInfoPanel embedded />
+        </section>
+        )}
+
+        {/* Member info — athletes and club owners who are also members (club-scoped dossier) */}
+        {!embedded && (
+        <section
+          id="member-info"
           className="scroll-mt-24 mb-6 min-w-0 overflow-visible bg-white rounded-lg shadow-lg p-4 md:p-6"
         >
           <MemberSelfProfilePanel
             userId={profile.id}
+            initialClubId={memberClubIdFromUrl}
             clubs={[
               ...(profile.clubMemberships || []).map((m) => ({
                 id: m.club.id,
@@ -816,6 +851,30 @@ export default function UserProfile({
         <section id={infoSectionId} className="scroll-mt-24 mb-6">
           <ClubAdminInfoForm profileYoutubeUrl={profile.youtubeChannelUrl} />
         </section>
+        )}
+
+        {/* Complete Staff list + Add — MY PAGE Club Admin entry point */}
+        {!embedded && isClubAdmin && (
+          <section id="staff-list" className="scroll-mt-24 mb-6">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-4 py-3 shadow-sm">
+              <div>
+                <h2 className="text-lg font-bold text-gray-900">Staff of the Club Admin</h2>
+                <p className="text-sm text-gray-600">
+                  Complete list of your staff. Add new employees from here.
+                </p>
+              </div>
+              <Link
+                href="/club/staff/new"
+                className="inline-flex items-center gap-1.5 rounded bg-teal-700 px-3 py-1.5 text-sm font-semibold text-white hover:bg-teal-800"
+              >
+                <Plus className="h-4 w-4" />
+                Add a staff
+              </Link>
+            </div>
+            <Suspense fallback={<p className="p-4 text-sm text-gray-500">Loading staff list…</p>}>
+              <ClubStaffList />
+            </Suspense>
+          </section>
         )}
 
         {/* Statistics */}

@@ -41,10 +41,26 @@ const UPLOAD_SUBDIR = 'club_sponsors';
 let tablesReady = false;
 
 async function ensureColumn(table: string, ddl: string): Promise<void> {
+  const colName = ddl.trim().split(/\s+/)[0]?.replace(/[`'"]/g, '') || '';
+  if (!colName) return;
   try {
+    const rows = await prisma.$queryRawUnsafe<Array<{ cnt: number | bigint }>>(
+      `SELECT COUNT(*) AS cnt
+         FROM INFORMATION_SCHEMA.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND TABLE_NAME = ?
+          AND COLUMN_NAME = ?`,
+      table,
+      colName,
+    );
+    const cnt = Number(rows?.[0]?.cnt ?? 0);
+    if (cnt > 0) return;
     await prisma.$executeRawUnsafe(`ALTER TABLE \`${table}\` ADD COLUMN ${ddl}`);
-  } catch {
-    /* column already exists */
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    // MySQL 1060 = duplicate column — safe if a concurrent request added it first.
+    if (/1060|Duplicate column/i.test(msg)) return;
+    throw err;
   }
 }
 

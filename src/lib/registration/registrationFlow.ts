@@ -22,6 +22,7 @@ import {
   createDeadlinesForPayment,
   ensureMovesbookDeadlinesTable,
   markFirstDeadlinePaid,
+  registrationTypologyForUser,
 } from '@/lib/movesbookDeadlines/movesbookDeadlines';
 import { completeRenewalPayment, settleDeadlinePayment } from '@/lib/movesbookDeadlines/subscriptionStatus';
 import { quickRegisterUser, type QuickRegisterPayload } from '@/lib/users/quickRegisterService';
@@ -215,9 +216,11 @@ async function syncPaidPaymentDeadlines(paymentId: string): Promise<void> {
     const fresh = await getRegistrationPayment(paymentId);
     if (!fresh) return;
     await ensureMovesbookDeadlinesTable();
+    const typology = await registrationTypologyForUser(fresh.userId);
     await createDeadlinesForPayment(prisma, fresh, {
       dateStart: fresh.createdAt.toISOString().slice(0, 10),
-      typology: 'A',
+      typology,
+      detail: { versionName: fresh.versionName },
     });
     await markFirstDeadlinePaid(fresh.id, fresh.provider);
   } catch (e) {

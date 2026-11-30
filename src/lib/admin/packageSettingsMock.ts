@@ -16,9 +16,9 @@ export const PACKAGE_TYPE_CONFIGS: PackageTypeConfig[] = [
   {
     id: 5,
     label: 'Athletes',
+    /** Single Trial column (old Trail Base / Trail Premium removed). */
     tiers: [
-      { key: 'trail_base', label: 'Trail Base' },
-      { key: 'trail_premium', label: 'Trail Premium' },
+      { key: 'trial', label: 'Trial' },
       { key: 'basic', label: 'Basic' },
       { key: 'prem', label: 'Prem' },
       { key: 'pro', label: 'Pro' },
@@ -28,6 +28,7 @@ export const PACKAGE_TYPE_CONFIGS: PackageTypeConfig[] = [
     id: 6,
     label: 'Coach',
     tiers: [
+      { key: 'trial', label: 'Trial' },
       { key: 'basic', label: 'Basic' },
       { key: 'prem', label: 'Prem' },
       { key: 'pro', label: 'Pro' },
@@ -37,6 +38,7 @@ export const PACKAGE_TYPE_CONFIGS: PackageTypeConfig[] = [
     id: 7,
     label: 'Team',
     tiers: [
+      { key: 'trial', label: 'Trial' },
       { key: 'basic', label: 'Basic' },
       { key: 'prem', label: 'Prem' },
       { key: 'pro', label: 'Pro' },
@@ -45,11 +47,12 @@ export const PACKAGE_TYPE_CONFIGS: PackageTypeConfig[] = [
   {
     id: 8,
     label: 'Club',
+    /** Trial moved before Base / Prem / Pro. */
     tiers: [
+      { key: 'trial', label: 'Trial' },
       { key: 'base', label: 'Base' },
       { key: 'prem', label: 'Prem' },
       { key: 'pro', label: 'Pro' },
-      { key: 'trial', label: 'Trial' },
     ],
   },
   {
@@ -58,6 +61,11 @@ export const PACKAGE_TYPE_CONFIGS: PackageTypeConfig[] = [
     tiers: [{ key: 'standard', label: 'Standard' }],
   },
 ];
+
+/** Team (7) and Club (8) only — Athlete / Coach / Group have no Account Packages. */
+export function userTypeHasAthleteAccountPackages(userTypeId: number): boolean {
+  return userTypeId === 7 || userTypeId === 8;
+}
 
 const GLOBAL_PACKAGE_NAMES = [
   'Online training diary',
@@ -101,7 +109,7 @@ function emptyTiersByUserType(): Record<PackageTypeId, Record<string, boolean>> 
 }
 
 function athleteTiers(index: number, name: string): Record<string, boolean> {
-  const keys = ['trail_base', 'trail_premium', 'basic', 'prem', 'pro'];
+  const keys = ['trial', 'basic', 'prem', 'pro'];
   if (name === 'Online training diary') return tierFlags(keys, []);
   if (name === 'Social Networking') return tierFlags(keys, ['prem', 'pro']);
   if (name === 'View totals') return tierFlags(keys, keys);
@@ -112,7 +120,7 @@ function athleteTiers(index: number, name: string): Record<string, boolean> {
 }
 
 function coachTeamTiers(index: number, name: string): Record<string, boolean> {
-  const keys = ['basic', 'prem', 'pro'];
+  const keys = ['trial', 'basic', 'prem', 'pro'];
   if (name === 'View totals') return tierFlags(keys, keys);
   if (name === 'E-newsletter') return tierFlags(keys, ['basic']);
   if (name === 'Online training diary' || name === 'Social Networking') return tierFlags(keys, []);
@@ -130,7 +138,7 @@ function sectionForName(name: string): PackageSection {
 }
 
 function clubTiers(index: number, name: string): Record<string, boolean> {
-  const keys = ['base', 'prem', 'pro', 'trial'];
+  const keys = ['trial', 'base', 'prem', 'pro'];
   if (name === 'Social Networking') return tierFlags(keys, ['prem', 'trial']);
   if (name === 'Week plan builder') return tierFlags(keys, ['base']);
   if (name === 'All advanced options available') return tierFlags(keys, ['prem', 'pro']);
@@ -181,6 +189,8 @@ function buildPackageItem(
     htmlByLang: emptyLangMap(''),
     pictures: ['', '', ''],
     published: true,
+    publishDisplay: 'check',
+    publishDisplayText: '',
     tiersByUserType,
   };
 }
@@ -199,7 +209,27 @@ function buildAthleteAccountPackages(): PackageItem[] {
   }));
 }
 
-const STORAGE_KEY = 'movesbook.packageSettings.v3';
+const STORAGE_KEY = 'movesbook.packageSettings.v4';
+
+/** Map legacy Trail Base / Trail Premium flags into the single Trial column. */
+export function migratePackageTiers(
+  userTypeId: PackageTypeId,
+  tiers: Record<string, boolean> | undefined,
+): Record<string, boolean> {
+  const config = getPackageTypeConfig(userTypeId);
+  const raw = { ...(tiers ?? {}) };
+  const hasTrialColumn = Boolean(config?.tiers.some((t) => t.key === 'trial'));
+  if (hasTrialColumn && ('trail_base' in raw || 'trail_premium' in raw)) {
+    raw.trial = Boolean(raw.trial || raw.trail_base || raw.trail_premium);
+    delete raw.trail_base;
+    delete raw.trail_premium;
+  }
+  const next: Record<string, boolean> = {};
+  for (const tier of config?.tiers ?? []) {
+    next[tier.key] = Boolean(raw[tier.key]);
+  }
+  return next;
+}
 
 export const PACKAGE_PURCHASE_TABS = [
   { key: 'versions_features', label: 'Versions and features' },
@@ -237,6 +267,11 @@ function blankItemFields(): Pick<
 
 function normalizeItem(raw: Partial<PackageItem> & { id: number }): PackageItem {
   const base = blankItemFields();
+  const tiersByUserType = emptyTiersByUserType();
+  const incoming = raw.tiersByUserType ?? emptyTiersByUserType();
+  for (const config of PACKAGE_TYPE_CONFIGS) {
+    tiersByUserType[config.id] = migratePackageTiers(config.id, incoming[config.id]);
+  }
   return {
     ...base,
     id: raw.id,
@@ -252,7 +287,9 @@ function normalizeItem(raw: Partial<PackageItem> & { id: number }): PackageItem 
     htmlByLang: raw.htmlByLang ?? emptyLangMap(''),
     pictures: raw.pictures ?? ['', '', ''],
     published: raw.published ?? true,
-    tiersByUserType: raw.tiersByUserType ?? emptyTiersByUserType(),
+    publishDisplay: raw.publishDisplay === 'text' ? 'text' : 'check',
+    publishDisplayText: String(raw.publishDisplayText ?? '').slice(0, 24),
+    tiersByUserType,
   };
 }
 
@@ -261,6 +298,24 @@ let athleteAccountPackages: PackageItem[] = buildAthleteAccountPackages();
 let packageViewMode: PackageViewMode = 'standard';
 let purchaseTabs: Record<PackagePurchaseTabKey, boolean> = defaultPurchaseTabs();
 let storageLoaded = false;
+const packageSettingsListeners = new Set<() => void>();
+
+function notifyPackageSettingsChanged(): void {
+  packageSettingsListeners.forEach((listener) => {
+    try {
+      listener();
+    } catch {
+      /* ignore listener errors */
+    }
+  });
+}
+
+export function subscribePackageSettingsChanged(listener: () => void): () => void {
+  packageSettingsListeners.add(listener);
+  return () => {
+    packageSettingsListeners.delete(listener);
+  };
+}
 
 function persistPackageSettings(): void {
   if (typeof window === 'undefined') return;
@@ -273,38 +328,68 @@ function persistPackageSettings(): void {
       purchaseTabs,
     }),
   );
+  notifyPackageSettingsChanged();
 }
 
-export function ensurePackageSettingsLoaded(): void {
-  if (storageLoaded || typeof window === 'undefined') return;
+function applyParsedPackageSettings(raw: string): void {
+  const parsed = JSON.parse(raw) as {
+    packages?: PackageItem[];
+    athletePackages?: PackageItem[];
+    viewMode?: PackageViewMode;
+    purchaseTabs?: Partial<Record<PackagePurchaseTabKey, boolean>>;
+  };
+  if (Array.isArray(parsed.packages) && parsed.packages.length > 0) {
+    globalPackages = parsed.packages.map((item) =>
+      normalizeItem({ ...item, catalog: 'packages' }),
+    );
+  } else if (!Array.isArray(parsed.packages) || parsed.packages.length === 0) {
+    // Empty/corrupt storage must not wipe the seed catalog used by Sign-up Product Review.
+    globalPackages = buildGlobalPackages();
+  }
+  if (Array.isArray(parsed.athletePackages)) {
+    athleteAccountPackages = parsed.athletePackages.map((item) =>
+      normalizeItem({ ...item, catalog: 'athlete_accounts' }),
+    );
+  }
+  if (parsed.viewMode === 'black' || parsed.viewMode === 'standard') {
+    packageViewMode = parsed.viewMode;
+  }
+  purchaseTabs = { ...defaultPurchaseTabs(), ...parsed.purchaseTabs };
+}
+
+/** Load Packages Infos from localStorage once (or force re-read). */
+export function ensurePackageSettingsLoaded(options?: { force?: boolean }): void {
+  if (typeof window === 'undefined') return;
+  if (storageLoaded && !options?.force) return;
   storageLoaded = true;
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw =
+      window.localStorage.getItem(STORAGE_KEY) ??
+      window.localStorage.getItem('movesbook.packageSettings.v3');
     if (!raw) return;
-    const parsed = JSON.parse(raw) as {
-      packages?: PackageItem[];
-      athletePackages?: PackageItem[];
-      viewMode?: PackageViewMode;
-      purchaseTabs?: Partial<Record<PackagePurchaseTabKey, boolean>>;
-    };
-    if (Array.isArray(parsed.packages) && parsed.packages.length > 0) {
-      globalPackages = parsed.packages.map((item) => normalizeItem(item));
-    }
-    if (Array.isArray(parsed.athletePackages)) {
-      athleteAccountPackages = parsed.athletePackages.map((item) =>
-        normalizeItem({ ...item, catalog: 'athlete_accounts' }),
-      );
-    }
-    if (parsed.viewMode === 'black' || parsed.viewMode === 'standard') {
-      packageViewMode = parsed.viewMode;
-    }
-    purchaseTabs = { ...defaultPurchaseTabs(), ...parsed.purchaseTabs };
+    applyParsedPackageSettings(raw);
+    // Persist normalized shape without notifying (avoid loops on first load).
+    window.localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        packages: globalPackages,
+        athletePackages: athleteAccountPackages,
+        viewMode: packageViewMode,
+        purchaseTabs,
+      }),
+    );
   } catch {
     storageLoaded = true;
   }
 }
 
+/** Always re-hydrate from localStorage (Sign-up / other tabs after delete or copy). */
+export function reloadPackageSettingsFromStorage(): void {
+  ensurePackageSettingsLoaded({ force: true });
+}
+
 function catalogList(catalog: PackageCatalog): PackageItem[] {
+  ensurePackageSettingsLoaded();
   return catalog === 'athlete_accounts' ? athleteAccountPackages : globalPackages;
 }
 
@@ -345,6 +430,7 @@ export function setPackageViewMode(mode: PackageViewMode): void {
 }
 
 export function getPurchaseTabVisibility(): Record<PackagePurchaseTabKey, boolean> {
+  ensurePackageSettingsLoaded();
   return { ...purchaseTabs };
 }
 
@@ -355,8 +441,31 @@ export function setPurchaseTabVisibility(
   persistPackageSettings();
 }
 
+/** Raw admin toggle (Other Settings). Does not force Versions on. */
 export function isPurchaseTabVisible(key: PackagePurchaseTabKey): boolean {
   return getPurchaseTabVisibility()[key] !== false;
+}
+
+/**
+ * Registration / Purchase flow visibility.
+ * Versions and features is always shown during registration even if OFF in Other Settings.
+ */
+export function isRegistrationPurchaseTabVisible(key: PackagePurchaseTabKey): boolean {
+  if (key === 'versions_features') return true;
+  return isPurchaseTabVisible(key);
+}
+
+/** Sidebar / landing tabs available when Club Purchase (or Club Pricelists) opens. */
+export function getVisibleRegistrationPurchaseTabs(): PackagePurchaseTabKey[] {
+  return PACKAGE_PURCHASE_TABS.map((tab) => tab.key).filter((key) =>
+    isRegistrationPurchaseTabVisible(key),
+  );
+}
+
+export function getDefaultRegistrationPurchaseTab(): PackagePurchaseTabKey {
+  const visible = getVisibleRegistrationPurchaseTabs();
+  if (visible.includes('versions_features')) return 'versions_features';
+  return visible[0] ?? 'versions_features';
 }
 
 export function getPackageTypeConfig(userTypeId: number): PackageTypeConfig | undefined {
@@ -375,7 +484,7 @@ export function getTiersForUserType(
   item: PackageItem,
   userTypeId: PackageTypeId,
 ): Record<string, boolean> {
-  return item.tiersByUserType[userTypeId] ?? {};
+  return migratePackageTiers(userTypeId, item.tiersByUserType[userTypeId]);
 }
 
 export function getPackageSettingsHref(userTypeId: PackageTypeId, lang: string): string {
@@ -466,6 +575,8 @@ export function addPackageItem(options: {
     htmlByLang: emptyLangMap(''),
     pictures: ['', '', ''],
     published: kind === 'separator',
+    publishDisplay: 'check',
+    publishDisplayText: '',
     tiersByUserType: emptyTiersByUserType(),
     icon: kind === 'separator' ? '•' : '',
     titleColor: '#111111',

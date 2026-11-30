@@ -391,7 +391,7 @@ export async function createShareRequest(params: {
   if (recipient.kind === 'user') {
     const target = await prisma.user.findUnique({ where: { id: recipient.id }, select: { userType: true } });
     if (!target || !isSingleUserType(target.userType)) {
-      throw new SharingError('Sharing friends must be single users', 400);
+      throw new SharingError('My Athletes shared must be single users', 400);
     }
   }
 
@@ -498,6 +498,8 @@ export type ShareAction =
   | { action: 'accept' }
   | { action: 'reject' }
   | { action: 'hide' }
+  /** Sender cancels a pending request (not yet replied). */
+  | { action: 'cancel' }
   | { action: 'remove'; password: unknown }
   | { action: 'update_sections'; sections: unknown; saveAsDefault?: boolean };
 
@@ -526,6 +528,28 @@ export async function updateShareRequest(userId: string, id: string, input: Shar
         id,
       );
       break;
+    }
+    case 'cancel': {
+      // Sender may withdraw only while the recipient has not answered yet.
+      if (side !== 'sender') throw new SharingError('Only the sender can remove this request', 403);
+      if (row.status !== 'pending') {
+        throw new SharingError('This request was already answered and cannot be removed', 409);
+      }
+      await prisma.$executeRawUnsafe(`DELETE FROM \`${REQUESTS}\` WHERE id = ? AND status = 'pending'`, id);
+      // Deleted — return a minimal view for the client (notification disappears on reload).
+      return {
+        id,
+        status: 'removed',
+        createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
+        respondedAt: null,
+        removedAt: new Date().toISOString(),
+        removedBy: 'sender',
+        senderSections: [],
+        recipientSections: [],
+        viewerSide: 'sender',
+        sender: { kind: row.sender_kind as SharePartyKind, id: row.sender_id, name: '', logo: null },
+        recipient: { kind: row.recipient_kind as SharePartyKind, id: row.recipient_id, name: '', logo: null },
+      };
     }
     case 'remove': {
       await checkPassword(userId, input.password);
@@ -612,10 +636,37 @@ export async function getSharingSummary(userId: string, userType: string): Promi
 /* Recipient search (network search filtered by list type)             */
 /* ------------------------------------------------------------------ */
 
+/** Recipient ids that already have a pending share from this sender (or any of the admin's parties). */
+async function pendingRecipientIdsForSender(
+  userId: string,
+  recipientKind: SharePartyKind,
+  sender?: { kind: SharePartyKind; id: string } | null,
+): Promise<Set<string>> {
+  await ensureTables();
+  const rows = sender
+    ? await prisma.$queryRawUnsafe<{ recipient_id: string }[]>(
+        `SELECT recipient_id FROM \`${REQUESTS}\`
+         WHERE sender_admin_id = ? AND sender_kind = ? AND sender_id = ?
+           AND recipient_kind = ? AND status = 'pending'`,
+        userId,
+        sender.kind,
+        sender.id,
+        recipientKind,
+      )
+    : await prisma.$queryRawUnsafe<{ recipient_id: string }[]>(
+        `SELECT recipient_id FROM \`${REQUESTS}\`
+         WHERE sender_admin_id = ? AND recipient_kind = ? AND status = 'pending'`,
+        userId,
+        recipientKind,
+      );
+  return new Set(rows.map((r) => r.recipient_id));
+}
+
 export async function searchShareRecipients(
   userId: string,
   kind: SharePartyKind,
   q: string,
+  sender?: { kind: SharePartyKind; id: string } | null,
 ): Promise<ShareSearchRow[]> {
   const query = q.trim().slice(0, 120);
   const take = 30;
@@ -623,12 +674,14 @@ export async function searchShareRecipients(
   const { parseClubDescriptionMeta } = await import('@/lib/club/clubSidebarLabel');
   /** Company usernames live in the description meta JSON. */
   const nameOrUsername = text ? { OR: [{ name: text }, { description: text }] } : {};
+  const pendingIds = await pendingRecipientIdsForSender(userId, kind, sender);
   const companyRow = (k: SharePartyKind) => (row: { id: string; name: string; description: string | null }, subtitle: string): ShareSearchRow => ({
     kind: k,
     id: row.id,
     name: row.name,
     logo: getLogoUrlFromEntityDescription(row.description),
     subtitle: [parseClubDescriptionMeta(row.description).username?.trim(), subtitle].filter(Boolean).join(' · '),
+    pendingShare: pendingIds.has(row.id),
   });
 
   switch (kind) {
@@ -649,6 +702,7 @@ export async function searchShareRecipients(
         name: u.name,
         logo: userLogo(u.image),
         subtitle: [u.username, u.country].filter(Boolean).join(' · '),
+        pendingShare: pendingIds.has(u.id),
       }));
     }
     case 'club': {

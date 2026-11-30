@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useLayoutEffect, useState } from 'react';
 import {
   X,
   Link as LinkIcon,
@@ -28,6 +28,16 @@ type ShareModalProps = {
    * (To + message via Ionos), not a local mailto: draft.
    */
   showEmail?: boolean;
+  /**
+   * Documents Share / Mail: hide WhatsApp, Telegram, Facebook, Get link / Post.
+   * Only the Email compose path remains.
+   */
+  emailOnly?: boolean;
+  /**
+   * When true (with showEmail / emailOnly), open the Send mail box immediately
+   * so the channel menu is not shown again.
+   */
+  openMailOnShow?: boolean;
   /** Prefill the Email "To" field (e.g. selected member addresses). */
   defaultMailTo?: string;
   /** Open the shared page with its archive grid only, without workspace chrome. */
@@ -45,6 +55,8 @@ export default function ShareModal({
   hidePost = false,
   hideFacebook = false,
   showEmail = false,
+  emailOnly = false,
+  openMailOnShow = false,
   defaultMailTo = '',
   gridOnly = false,
   onPostToMovesbook,
@@ -66,7 +78,20 @@ export default function ShareModal({
     return parsed.toString();
   })();
 
-  useEffect(() => {
+  const emailEnabled = showEmail || emailOnly;
+  const showChannelMenu = !emailOnly;
+  const channelCols =
+    2 + (hideFacebook ? 0 : 1) + (emailEnabled ? 1 : 0);
+  const channelGridClass =
+    channelCols <= 2
+      ? 'grid-cols-2'
+      : channelCols === 3
+        ? 'grid-cols-3'
+        : 'grid-cols-4';
+
+  // useLayoutEffect so emailOnly + openMailOnShow paints Send mail immediately
+  // (no empty backdrop / channel menu hop before the compose box).
+  useLayoutEffect(() => {
     if (!open) {
       setCopied(false);
       setMailOpen(false);
@@ -75,8 +100,28 @@ export default function ShareModal({
       setMailMessage('');
       setMailError('');
       setMailSending(false);
+      return;
     }
-  }, [open]);
+    if (emailEnabled && openMailOnShow) {
+      setMailError('');
+      setMailTo(defaultMailTo.trim());
+      setMailSubject(title);
+      setMailMessage(
+        description
+          ? `${description}\n\n${gridShareUrl}`
+          : `Here is the link:\n\n${gridShareUrl}`,
+      );
+      setMailOpen(true);
+    }
+  }, [
+    open,
+    emailEnabled,
+    openMailOnShow,
+    defaultMailTo,
+    title,
+    description,
+    gridShareUrl,
+  ]);
 
   if (!open) return null;
 
@@ -90,6 +135,11 @@ export default function ShareModal({
         : `Here is the link:\n\n${gridShareUrl}`,
     );
     setMailOpen(true);
+  };
+
+  const closeMail = () => {
+    setMailOpen(false);
+    if (emailOnly) onClose();
   };
 
   const handleCopy = async () => {
@@ -142,99 +192,97 @@ export default function ShareModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-      <div className="relative w-[90%] max-w-md rounded-xl bg-white p-6 shadow-xl">
-        <button
-          type="button"
-          onClick={onClose}
-          className="absolute right-3 top-3 text-gray-400 transition hover:text-black"
-        >
-          <X size={18} />
-        </button>
-
-        <h2 className={`text-lg font-semibold ${description ? 'mb-2' : 'mb-5'}`}>{title}</h2>
-        {description ? <p className="mb-5 text-sm text-gray-600">{description}</p> : null}
-
-        <div
-          className={`mb-5 grid gap-3 ${
-            ['', '', 'grid-cols-2', 'grid-cols-3', 'grid-cols-4'][2 + (hideFacebook ? 0 : 1) + (showEmail ? 1 : 0)]
-          }`}
-        >
-          <a
-            href={`https://wa.me/?text=${encodeURIComponent(gridShareUrl)}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex flex-col items-center justify-center rounded-lg border py-3 text-gray-700 transition hover:bg-gray-100"
+      {showChannelMenu ? (
+        <div className="relative w-[90%] max-w-md rounded-xl bg-white p-6 shadow-xl">
+          <button
+            type="button"
+            onClick={onClose}
+            className="absolute right-3 top-3 text-gray-400 transition hover:text-black"
           >
-            <MessageCircle size={22} className="text-green-500" />
-            <span className="mt-1 text-sm">WhatsApp</span>
-          </a>
+            <X size={18} />
+          </button>
 
-          <a
-            href={`https://t.me/share/url?url=${encodeURIComponent(gridShareUrl)}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex flex-col items-center justify-center rounded-lg border py-3 text-gray-700 transition hover:bg-gray-100"
-          >
-            <Send size={22} className="text-blue-500" />
-            <span className="mt-1 text-sm">Telegram</span>
-          </a>
+          <h2 className={`text-lg font-semibold ${description ? 'mb-2' : 'mb-5'}`}>{title}</h2>
+          {description ? <p className="mb-5 text-sm text-gray-600">{description}</p> : null}
 
-          {hideFacebook ? null : (
+          <div className={`mb-5 grid gap-3 ${channelGridClass}`}>
             <a
-              href={`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(gridShareUrl)}`}
+              href={`https://wa.me/?text=${encodeURIComponent(gridShareUrl)}`}
               target="_blank"
               rel="noopener noreferrer"
               className="flex flex-col items-center justify-center rounded-lg border py-3 text-gray-700 transition hover:bg-gray-100"
             >
-              <Facebook size={22} className="text-blue-600" />
-              <span className="mt-1 text-sm">Facebook</span>
+              <MessageCircle size={22} className="text-green-500" />
+              <span className="mt-1 text-sm">WhatsApp</span>
             </a>
-          )}
 
-          {showEmail ? (
-            <button
-              type="button"
-              onClick={openSendMail}
+            <a
+              href={`https://t.me/share/url?url=${encodeURIComponent(gridShareUrl)}`}
+              target="_blank"
+              rel="noopener noreferrer"
               className="flex flex-col items-center justify-center rounded-lg border py-3 text-gray-700 transition hover:bg-gray-100"
             >
-              <Mail size={22} className="text-gray-600" />
-              <span className="mt-1 text-sm">Email</span>
-            </button>
-          ) : null}
-        </div>
+              <Send size={22} className="text-blue-500" />
+              <span className="mt-1 text-sm">Telegram</span>
+            </a>
 
-        <button
-          type="button"
-          onClick={() => void handleCopy()}
-          className={`flex w-full items-center gap-2 rounded-lg border px-3 py-2 text-gray-700 transition hover:bg-gray-100 ${
-            hidePost ? '' : 'mb-3'
-          }`}
-        >
-          <LinkIcon size={16} />
-          <span>{copied ? 'Link copied!' : 'Get link'}</span>
-        </button>
+            {hideFacebook ? null : (
+              <a
+                href={`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(gridShareUrl)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex flex-col items-center justify-center rounded-lg border py-3 text-gray-700 transition hover:bg-gray-100"
+              >
+                <Facebook size={22} className="text-blue-600" />
+                <span className="mt-1 text-sm">Facebook</span>
+              </a>
+            )}
 
-        {hidePost ? null : (
+            {emailEnabled ? (
+              <button
+                type="button"
+                onClick={openSendMail}
+                className="flex flex-col items-center justify-center rounded-lg border py-3 text-gray-700 transition hover:bg-gray-100"
+              >
+                <Mail size={22} className="text-gray-600" />
+                <span className="mt-1 text-sm">Email</span>
+              </button>
+            ) : null}
+          </div>
+
           <button
             type="button"
-            onClick={() => {
-              onClose();
-              onPostToMovesbook?.();
-            }}
-            className="flex w-full items-center gap-2 rounded-lg border px-3 py-2 text-gray-700 transition hover:bg-gray-100"
+            onClick={() => void handleCopy()}
+            className={`flex w-full items-center gap-2 rounded-lg border px-3 py-2 text-gray-700 transition hover:bg-gray-100 ${
+              hidePost ? '' : 'mb-3'
+            }`}
           >
-            <PenSquare size={16} />
-            <span>Post on Movesbook</span>
+            <LinkIcon size={16} />
+            <span>{copied ? 'Link copied!' : 'Get link'}</span>
           </button>
-        )}
-      </div>
+
+          {hidePost ? null : (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onPostToMovesbook?.();
+              }}
+              className="flex w-full items-center gap-2 rounded-lg border px-3 py-2 text-gray-700 transition hover:bg-gray-100"
+            >
+              <PenSquare size={16} />
+              <span>Post on Movesbook</span>
+            </button>
+          )}
+        </div>
+      ) : null}
 
       {mailOpen ? (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4">
           <div className="relative w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
             <button
               type="button"
-              onClick={() => setMailOpen(false)}
+              onClick={closeMail}
               disabled={mailSending}
               className="absolute right-3 top-3 text-gray-400 hover:text-black disabled:opacity-50"
               aria-label="Close"
@@ -276,7 +324,7 @@ export default function ShareModal({
             <div className="flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setMailOpen(false)}
+                onClick={closeMail}
                 disabled={mailSending}
                 className="rounded border border-gray-400 px-4 py-2 text-sm hover:bg-gray-50 disabled:opacity-50"
               >

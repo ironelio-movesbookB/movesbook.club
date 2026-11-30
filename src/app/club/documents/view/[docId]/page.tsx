@@ -8,6 +8,7 @@ type PublicDoc = {
   error?: string;
   clubName?: string;
   logoUrl?: string | null;
+  bannerUrl?: string | null;
   title?: string;
   type?: string;
   contentHtml?: string;
@@ -98,12 +99,12 @@ function ClubDocumentViewContent() {
             className="h-[75vh] w-full rounded border border-gray-300 bg-white"
           />
           {data.type === 'generated' && data.contentHtml?.trim() ? (
-            <details className="rounded border border-gray-200 bg-white p-4">
-              <summary className="cursor-pointer text-sm font-semibold text-gray-800">
+            <details className="overflow-hidden rounded border border-amber-200/80 bg-white">
+              <summary className="mb-html-preview-flash cursor-pointer px-4 py-3 text-sm font-semibold text-slate-800">
                 HTML preview
               </summary>
               <article
-                className="prose prose-base mt-3 max-w-none md:prose-lg"
+                className="prose prose-base border-t border-amber-100 bg-white p-4 max-w-none md:prose-lg"
                 dangerouslySetInnerHTML={{ __html: data.contentHtml }}
               />
             </details>

@@ -1,8 +1,7 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import ClubArchivePage from '@/components/club/archives/ClubArchivePage';
-import MemberProfileSettingsTab from '@/components/club/memberProfile/MemberProfileSettingsTab';
 import {
   MEMBER_OVERVIEW_ADMIN_DEFAULT_LABEL,
   MEMBER_OVERVIEW_MNGMNT_LINKS,
@@ -10,12 +9,7 @@ import {
 import type { ArchiveType } from '@/lib/club/archives/clubArchiveClient';
 import type { MemberProfileBundle } from '@/lib/club/memberProfileTypes';
 import { fetchPurchases } from '@/lib/club/serviceSaleClient';
-import {
-  formatDate,
-  formatEuro,
-  getAuthHeaders,
-  withSelectedClubId,
-} from '@/lib/club/servicePurchasesClient';
+import { formatDate, formatEuro } from '@/lib/club/servicePurchasesClient';
 import type { Column } from '@/types/clubTable';
 
 type MgmtSelection =
@@ -52,60 +46,18 @@ function defaultSelection(): MgmtSelection {
 
 type Props = {
   data: MemberProfileBundle;
-  onChange: (next: MemberProfileBundle) => void;
-  onReload: () => void;
+  onChange?: (next: MemberProfileBundle) => void;
+  onReload?: () => void;
   readOnly?: boolean;
 };
 
 /**
  * Club Admin → Administration: archive buttons (Subscriptions default),
- * compact filters + 5-row scroll grid, then Current subscription form.
+ * compact filters + 5-row scroll grid.
+ * Current subscription / Payments live on the Subscriptions tab.
  */
-export default function MemberAdministrationPanel({
-  data,
-  onChange,
-  onReload,
-  readOnly = false,
-}: Props) {
+export default function MemberAdministrationPanel({ data }: Props) {
   const [mgmt, setMgmt] = useState<MgmtSelection>(() => defaultSelection());
-  const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState('');
-
-  const club = data.club;
-  const setClub = (next: typeof club | ((prev: typeof club) => typeof club)) => {
-    onChange({
-      ...data,
-      club: typeof next === 'function' ? next(club) : next,
-    });
-  };
-
-  const clubRef = useRef(club);
-  clubRef.current = club;
-
-  const saveClubSettings = async () => {
-    setSaving(true);
-    setMessage('');
-    try {
-      const path = withSelectedClubId(
-        `/api/clubs/${encodeURIComponent(data.clubId)}/members/${encodeURIComponent(data.memberId)}/profile`,
-      );
-      const res = await fetch(path, {
-        method: 'PATCH',
-        headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ club: clubRef.current }),
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(typeof json.error === 'string' ? json.error : 'Save failed');
-      }
-      setMessage('Saved.');
-      onReload();
-    } catch (e) {
-      setMessage(e instanceof Error ? e.message : 'Save failed');
-    } finally {
-      setSaving(false);
-    }
-  };
 
   return (
     <div className="space-y-0">
@@ -160,26 +112,6 @@ export default function MemberAdministrationPanel({
       ) : null}
 
       {mgmt.kind === 'services' ? <MemberServicesGrid memberId={data.memberId} /> : null}
-
-      <div className="border-t border-gray-200 bg-white p-4">
-        <MemberProfileSettingsTab
-          clubId={data.clubId}
-          memberUserId={data.memberId}
-          entitySportDefault={data.entitySportDefault || 'Football'}
-          workspaceKind={data.workspaceKind === 'team' ? 'team' : 'club'}
-          ownerAdministrative={data.owner?.administrative}
-          club={club}
-          setClub={setClub}
-          readOnlyClub={readOnly || !data.viewer.canEditClubScoped}
-          showVisibility={data.viewer.isClubAdmin}
-          canEditPaymentDefaults={data.viewer.isClubAdmin}
-          saving={saving}
-          message={message}
-          onSave={() => void saveClubSettings()}
-          variant="subscription"
-          memberLanguage={data.owner?.otherReferences?.language}
-        />
-      </div>
     </div>
   );
 }

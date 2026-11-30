@@ -20,6 +20,7 @@ type PopupRow = {
   title: string;
   body: string;
   clubName: string;
+  entityId: string;
   enableFrom: Date | string | null;
   enableTo: Date | string | null;
   showAtLogin: number | boolean;
@@ -40,6 +41,14 @@ type PopupItem = {
   enableTo: string;
   imageUrls: string[];
   dismissKey?: string;
+  /** Club or team id for posting a member reply (coach notes only). */
+  entityId?: string;
+  /** Whether entityId is a club or team workspace. */
+  workspaceKind?: 'club' | 'team';
+  /** Signed-in member user id (same for all items in this response). */
+  memberUserId?: string;
+  /** True when the member may reply to this coach reflection. */
+  canReply?: boolean;
 };
 
 type Schedule = {
@@ -182,6 +191,8 @@ export async function GET(request: NextRequest) {
 
   const staffScheduleByMember = new Map<string, Schedule>();
   const staffVisibleByMember = new Map<string, boolean>();
+  /** Coach notes tab + comments both enabled → member can reply from the popup. */
+  const coachReplyByMember = new Map<string, boolean>();
   const staffDocCandidates: {
     clubMemberId: string;
     clubName: string;
@@ -204,6 +215,10 @@ export async function GET(request: NextRequest) {
             : undefined,
         );
         staffVisibleByMember.set(row.clubMemberId, Boolean(scoped.visibility.messagesStaff));
+        coachReplyByMember.set(
+          row.clubMemberId,
+          Boolean(scoped.visibility.notesCoach && scoped.visibility.notesCoachComments),
+        );
         const sm = scoped.staffMessage;
         const schedule: Schedule = {
           enableFrom: sm.enableFrom || null,
@@ -238,7 +253,7 @@ export async function GET(request: NextRequest) {
       await ensureNotesTable(source.store);
       // COLLATE avoids utf8mb4_unicode_ci vs utf8mb4_general_ci join failures across tables.
       const noteRows = await prisma.$queryRawUnsafe<PopupRow[]>(
-        `SELECT n.id, n.clubMemberId, n.title, n.body, c.name AS clubName, n.kind,
+        `SELECT n.id, n.clubMemberId, n.title, n.body, c.name AS clubName, c.id AS entityId, n.kind,
               n.enableFrom, n.enableTo, n.showAtLogin, n.showAtLogout, n.visibleToMember,
               n.imageUrlsJson
        ${source.notesFromSql}
@@ -276,9 +291,10 @@ export async function GET(request: NextRequest) {
         if (!inRange(schedule.enableFrom, schedule.enableTo, today)) continue;
         const body = String(row.body || '').trim();
         if (!body) continue;
+        const isCoach = row.kind === 'coach';
         pushItem({
           id: String(row.id),
-          kind: row.kind === 'coach' ? 'coach' : 'staff',
+          kind: isCoach ? 'coach' : 'staff',
           title: row.title || (row.kind === 'staff' ? 'Staff message' : 'Coach note'),
           body,
           bodyIsHtml: /<\/?[a-z][\s\S]*>/i.test(body),
@@ -286,6 +302,13 @@ export async function GET(request: NextRequest) {
           enableFrom: dateYmd(schedule.enableFrom) || '',
           enableTo: dateYmd(schedule.enableTo) || '',
           imageUrls: parseSupportImageUrlsJson(row.imageUrlsJson),
+          entityId: String(row.entityId || ''),
+          workspaceKind: source.store,
+          memberUserId: String(userId),
+          canReply:
+            isCoach &&
+            Boolean(row.entityId) &&
+            Boolean(coachReplyByMember.get(String(row.clubMemberId))),
         });
         if (row.kind === 'staff') {
           staffNotesShownForMember.add(String(row.clubMemberId));

@@ -1,3 +1,10 @@
+import {
+  formatMovesbookDeadlineDetail,
+  typologyFromProductLetter,
+  type MovesbookDetailInput,
+  type MovesbookTypology,
+} from '@/lib/movesbookDeadlines/movesbookDeadlines.shared';
+
 /** Product types a club can buy from Movesbook. Descriptions are filled from the purchase. */
 
 export const PURCHASE_PRODUCTS = [
@@ -50,4 +57,21 @@ export function subscriptionPurchaseDescription(
 ): string {
   const qty = Number.isFinite(quantity) && quantity > 0 ? Math.round(quantity) : 1;
   return `${buyerTypeLabel(userType)} - ${versionTierLabel(version)} - Qty ${qty}`;
+}
+
+/** Typology letter for a purchase product code (desk → A, …). */
+export function typologyForPurchaseProduct(code: PurchaseProductCode): MovesbookTypology {
+  const letter = PURCHASE_PRODUCTS.find((item) => item.code === code)?.letter ?? 'A';
+  return typologyFromProductLetter(letter) ?? 'A';
+}
+
+/**
+ * Detail column text for Archive of Deadlines (Fed rules A–G).
+ * C module · D qty · E version+qty · F qty+card type · G product+model · A/B version.
+ */
+export function purchaseDeadlineDetail(
+  code: PurchaseProductCode,
+  input: MovesbookDetailInput = {},
+): string {
+  return formatMovesbookDeadlineDetail(typologyForPurchaseProduct(code), input);
 }
