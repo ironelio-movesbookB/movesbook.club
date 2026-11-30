@@ -103,6 +103,19 @@ export type Member = {
   isDuplicate?: boolean;
   /** Archive of Payments: stored as "To be verified" and not confirmed yet (grey row). */
   toBeVerified?: boolean;
+  /** Real procedure_payments.id when the archive row id is prefixed (cash movements). */
+  paymentId?: string;
+  /** Money Transfer module summary (no photo) — click violet Pay mode to open full details. */
+  moneyTransfer?: {
+    senderName: string;
+    beneficiaryName: string;
+    iban: string;
+    bankName: string;
+    paymentDate: string;
+    croTrn: string;
+    causal: string;
+    hasPhoto: boolean;
+  };
   /** Later instances generated from a recurrent expense schedule (grey row). */
   isRecurringOccurrence?: boolean;
   /** Recurrent expense still planned and awaiting activation. */
@@ -134,6 +147,8 @@ export type Member = {
   hour?: string;
   direction?: string;
   source?: string;
+  /** Product lines behind a selling row. Clicking the count opens this list. */
+  purchaseLines?: { name: string; quantity: number; productId?: string; price?: number }[];
 };
 
 export type Column = {

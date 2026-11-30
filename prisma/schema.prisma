@@ -4678,25 +4678,28 @@ model ShopSettings {
 }
 
 model ShopProduct {
-  id                   String   @id @default(cuid())
-  workspaceKind        String   @db.VarChar(16)
-  workspaceId          String   @db.VarChar(191)
-  name                 String   @db.VarChar(160)
-  description          String   @db.Text
-  price                Decimal  @db.Decimal(10, 2)
-  vatRate              Decimal  @default(0) @db.Decimal(5, 2)
-  quantity             Int      @default(0)
-  imageUrl             String?  @db.VarChar(500)
-  isVisible            Boolean  @default(true)
-  hideFromShop         Boolean  @default(false)
-  allowMultipleUnits   Boolean  @default(true)
-  allowNonMembers      Boolean  @default(false)
-  sector               String   @default("Shop") @db.VarChar(32)
-  /// Legacy shop flags kept for existing DBs.
-  movesbookCompatible  Boolean  @default(false)
-  uponRequest          Boolean  @default(false)
-  createdAt            DateTime @default(now())
-  updatedAt            DateTime @updatedAt
+  id                    String   @id @default(cuid())
+  workspaceKind         String   @db.VarChar(16)
+  workspaceId           String   @db.VarChar(191)
+  name                  String   @db.VarChar(160)
+  description           String   @db.Text
+  price                 Decimal  @db.Decimal(10, 2)
+  vatRate               Decimal  @default(0) @db.Decimal(5, 2)
+  quantity              Int      @default(0)
+  /// When true, stock is shown as "Upon request" instead of a number.
+  uponRequest           Boolean  @default(false)
+  /// Optional URL shown as "Link to other info" on the product form / public card.
+  infoLink              String?  @db.VarChar(500)
+  /// Hardware: "" | "compatible" | "not_yet"
+  movesbookCompatible   String   @default("") @db.VarChar(32)
+  imageUrl              String?  @db.VarChar(500)
+  isVisible             Boolean  @default(true)
+  hideFromShop          Boolean  @default(false)
+  allowMultipleUnits    Boolean  @default(true)
+  allowNonMembers       Boolean  @default(false)
+  sector                String   @default("Shop") @db.VarChar(32)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
 
   @@index([workspaceKind, workspaceId])
   @@map("shop_products")

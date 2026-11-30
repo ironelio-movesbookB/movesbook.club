@@ -604,7 +604,24 @@ export class ProcedureService {
     if (!record) throw new Error("Record not found");
 
     const currentBalance = decimalToNumber(record.balanceAmount);
-    if (amount > currentBalance)
+    // Other to-be-verified payments on this record already reserve part of the balance.
+    let reservedPending = 0;
+    if (input.deferSettlement) {
+      const { ensurePaymentVerificationColumn } = await import(
+        "@/lib/procedures/paymentVerification"
+      );
+      await ensurePaymentVerificationColumn();
+      const pending = await prisma.$queryRawUnsafe<
+        Array<{ total: bigint | number | null }>
+      >(
+        `SELECT COALESCE(SUM(amount), 0) AS total FROM procedure_payments
+         WHERE procedureRecordId = ? AND toBeVerified = 1`,
+        record.id,
+      );
+      reservedPending = Number(pending[0]?.total ?? 0);
+    }
+    const available = roundMoney(currentBalance - reservedPending);
+    if (amount > available)
       throw new Error("Payment exceeds remaining balance");
 
     const operatorId = input.operatorId ?? ctx.userId;
@@ -629,6 +646,27 @@ export class ProcedureService {
       ...(input.taxDoc != null ? { taxDoc: input.taxDoc } : {}),
       ...(input.taxDocument ? { taxDocument: input.taxDocument } : {}),
     });
+
+    // Deferred path: store the payment only; balances and receipt wait for confirm.
+    if (input.deferSettlement) {
+      const payment = await prisma.procedurePayment.create({
+        data: buildPaymentCreateData({
+          procedureRecordId: record.id,
+          amount,
+          balanceAfter: newBalance,
+          paymentDate,
+          operatorId,
+          payMode: input.payMode ?? null,
+          notes: input.notes ?? null,
+        }),
+      });
+      return {
+        paymentId: payment.id,
+        receiptId: null,
+        balanceAmount: currentBalance,
+        deferred: true as const,
+      };
+    }
 
     // Commit payment first so a receipt failure cannot roll back the tracked payment.
     const paymentResult = await prisma.$transaction(async (tx) => {
@@ -726,6 +764,147 @@ export class ProcedureService {
       receiptId,
       balanceAmount: paymentResult.balanceAmount,
     };
+  }
+
+  /**
+   * Apply deferred settlement: update balances/installments and create the
+   * pending receipt after the operator confirms a to-be-verified payment.
+   */
+  async applyDeferredPaymentSettlement(paymentId: string) {
+    const payment = await prisma.procedurePayment.findUnique({
+      where: { id: paymentId },
+      include: {
+        procedureRecord: {
+          select: {
+            id: true,
+            clubId: true,
+            memberId: true,
+            paidAmount: true,
+            balanceAmount: true,
+            totalAmount: true,
+            status: true,
+          },
+        },
+      },
+    });
+    if (!payment?.procedureRecord) throw new Error("Payment not found");
+    const record = payment.procedureRecord;
+    if (record.status !== ProcedureRecordStatus.ACTIVE) {
+      throw new Error("Record not found");
+    }
+
+    const {
+      ensurePaymentVerificationColumn,
+      loadToBeVerifiedPaymentIds,
+    } = await import("@/lib/procedures/paymentVerification");
+    await ensurePaymentVerificationColumn();
+    const pending = await loadToBeVerifiedPaymentIds([payment.id]);
+    if (!pending.has(payment.id)) {
+      return { paymentId: payment.id, receiptId: null, alreadyApplied: true };
+    }
+
+    const {
+      loadMoneyTransferEnvelope,
+      clearDeferredMoneyTransferFlags,
+    } = await import("@/lib/procedures/moneyTransferStorage");
+    const envelope = await loadMoneyTransferEnvelope(payment.id);
+
+    // Non-MT "to be verified" rows (e.g. cheque) already settled balances at create time.
+    if (!envelope?.deferredSettlement) {
+      return { paymentId: payment.id, receiptId: null, alreadyApplied: true };
+    }
+
+    const amount = roundMoney(decimalToNumber(payment.amount));
+    const currentBalance = decimalToNumber(record.balanceAmount);
+    if (amount > currentBalance + 0.001) {
+      throw new Error("Payment exceeds remaining balance");
+    }
+    const newPaid = roundMoney(decimalToNumber(record.paidAmount) + amount);
+    const newBalance = roundMoney(currentBalance - amount);
+    const operatorId = payment.operatorId;
+
+    const { setPaymentToBeVerified } = await import(
+      "@/lib/procedures/paymentVerification"
+    );
+
+    await prisma.$transaction(async (tx) => {
+      await tx.procedureRecord.update({
+        where: { id: record.id },
+        data: {
+          paidAmount: newPaid,
+          balanceAmount: newBalance,
+          operatorId: operatorId ?? undefined,
+        },
+      });
+      await tx.procedurePayment.update({
+        where: { id: payment.id },
+        data: { balanceAfter: newBalance },
+      });
+      await applyPaymentToInstallments(record.id, amount, tx);
+      // Clear grey flag in the same commit so a retry cannot double-apply balances.
+      await setPaymentToBeVerified(payment.id, false, tx);
+      if (payment.payMode === "card" && operatorId) {
+        await applyCardCreditPayment(
+          record.clubId,
+          record.memberId,
+          amount,
+          operatorId,
+        );
+      }
+    });
+
+    let receiptId: string | null = null;
+    const pendingReceipt = envelope.pendingReceipt;
+    if (pendingReceipt) {
+      try {
+        const paymentDate = payment.paymentDate;
+        const documentType = pendingReceipt.documentType || "Invoice";
+        const documentNumber =
+          pendingReceipt.documentNumber ||
+          `${paymentDate.getUTCFullYear()}-${String(payment.id).slice(-6)}`;
+        const receipt = await prisma.procedureReceipt.create({
+          data: {
+            procedureRecordId: record.id,
+            procedurePaymentId: payment.id,
+            clubId: record.clubId,
+            memberId: record.memberId,
+            operatorId: operatorId ?? record.memberId,
+            documentType,
+            documentNumber,
+            amount: decimalToNumber(record.totalAmount),
+            paymentAmount: amount,
+            annotations: pendingReceipt.annotations ?? payment.notes ?? null,
+            serviceName: pendingReceipt.serviceName ?? null,
+            receiptDate: paymentDate,
+          },
+        });
+        receiptId = receipt.id;
+        try {
+          await updateTaxDocumentCounter(
+            {
+              userId: operatorId ?? record.memberId,
+              clubId: record.clubId,
+            },
+            documentType,
+            documentNumber,
+          );
+        } catch (counterError) {
+          console.error(
+            "applyDeferredPaymentSettlement: tax counter update failed:",
+            counterError,
+          );
+        }
+      } catch (receiptError) {
+        console.error(
+          "applyDeferredPaymentSettlement: receipt create failed:",
+          receiptError,
+        );
+      }
+    }
+    mailReceiptPdfInBackground(receiptId);
+    await clearDeferredMoneyTransferFlags(payment.id);
+
+    return { paymentId: payment.id, receiptId, alreadyApplied: false };
   }
 
   async softDeleteRecord(

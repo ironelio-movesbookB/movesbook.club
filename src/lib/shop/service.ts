@@ -7,17 +7,31 @@ import { PROCEDURE_TYPE_CODES } from '@/lib/procedures/types';
 import { fetchProcedureCustomerOptions, fetchSingleUserOptions } from '@/lib/procedures/clubMembers';
 import type { ShopWorkspace } from './auth';
 import { personName } from './auth';
-import { formatProductSectors, productSectors, sellingArchiveSector, sellingPerformedBy } from './sectors';
+import {
+  formatProductSectors,
+  productInSector,
+  productSectors,
+  sellingArchiveSector,
+  sellingPerformedBy,
+} from './sectors';
 import { nextSellingNumber } from './nextSellingNumber';
 import { findPublicOrg, publicOrgCard } from '@/lib/club/publicOrg';
 import { resolvePublicImageUrl } from '@/lib/profileImageUrl';
+import { toMediaApiPath } from '@/lib/uploadMediaUrl';
 import { createMemberOnlinePayment, type MemberOnlineProvider } from '@/lib/club/memberOnlinePayments';
 import { memberGatewayReady } from '@/lib/club/memberPaymentMethods';
 import { loadStoredMemberPaymentMethods } from '@/lib/club/memberPaymentMethodsStore';
 import { getMemberPaymentMode } from '@/lib/payments/paymentSettings';
-import { normalizePaymentTypeValue, payModeLabel, RECURRING_ONLY_PAY_MODES } from '@/lib/procedures/payModes';
+import {
+  normalizePaymentTypeValue,
+  payModeLabel,
+  payModeTone,
+  RECURRING_ONLY_PAY_MODES,
+} from '@/lib/procedures/payModes';
 import { ensurePaymentVerificationColumn, setPaymentToBeVerified } from '@/lib/procedures/paymentVerification';
 import { sendIonosEmail } from '@/lib/ionosEmail';
+import { invoiceMailCopy } from '@/lib/procedures/invoiceMailI18n';
+import { resolveInvoiceSenderLanguage } from '@/lib/procedures/receiptPdfMail';
 
 export type ShopHeaderMode = 'logo' | 'banner';
 
@@ -99,6 +113,43 @@ function statusIn(status: string): SaleStatus {
   return 'PENDING';
 }
 
+let shopProductExtraColumnsReady: Promise<void> | null = null;
+
+/** Ensure hardware product columns exist when Prisma push has not run yet. */
+export function ensureShopProductExtraColumns(): Promise<void> {
+  shopProductExtraColumnsReady ??= (async () => {
+    const needed = [
+      { name: 'uponRequest', sql: 'ADD COLUMN `uponRequest` BOOLEAN NOT NULL DEFAULT false' },
+      { name: 'infoLink', sql: 'ADD COLUMN `infoLink` VARCHAR(500) NULL' },
+      {
+        name: 'movesbookCompatible',
+        sql: "ADD COLUMN `movesbookCompatible` VARCHAR(32) NOT NULL DEFAULT ''",
+      },
+    ] as const;
+    for (const col of needed) {
+      const rows = await prisma.$queryRawUnsafe<{ n: bigint | number }[]>(
+        `SELECT COUNT(*) AS n FROM information_schema.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'shop_products' AND COLUMN_NAME = ?`,
+        col.name,
+      );
+      if (Number(rows[0]?.n ?? 0) === 0) {
+        await prisma.$executeRawUnsafe(`ALTER TABLE \`shop_products\` ${col.sql}`);
+      }
+    }
+  })().catch((error) => {
+    shopProductExtraColumnsReady = null;
+    throw error;
+  });
+  return shopProductExtraColumnsReady;
+}
+
+function movesbookCompatibleOf(value: unknown): '' | 'compatible' | 'not_yet' {
+  const raw = String(value ?? '').trim().toLowerCase();
+  if (raw === 'compatible' || raw === 'yes' || raw === 'true' || raw === '1') return 'compatible';
+  if (raw === 'not_yet' || raw === 'not-yet' || raw === 'no' || raw === 'false') return 'not_yet';
+  return '';
+}
+
 export function productDto(row: {
   id: string;
   workspaceId: string;
@@ -107,6 +158,9 @@ export function productDto(row: {
   price: Prisma.Decimal;
   vatRate: Prisma.Decimal;
   quantity: number;
+  uponRequest?: boolean | null;
+  infoLink?: string | null;
+  movesbookCompatible?: string | null;
   imageUrl: string | null;
   isVisible: boolean;
   hideFromShop: boolean;
@@ -124,6 +178,9 @@ export function productDto(row: {
     price: money(row.price),
     vatRate: money(row.vatRate),
     quantity: row.quantity,
+    uponRequest: Boolean(row.uponRequest),
+    infoLink: row.infoLink?.trim() || '',
+    movesbookCompatible: movesbookCompatibleOf(row.movesbookCompatible),
     imageUrl: row.imageUrl ?? '',
     isVisible: row.isVisible,
     hideFromShop: row.hideFromShop,
@@ -300,6 +357,7 @@ export function settingsDto(
 }
 
 export async function listProducts(workspace: ShopWorkspace) {
+  await ensureShopProductExtraColumns();
   const rows = await prisma.shopProduct.findMany({
     where: { workspaceKind: workspace.kind, workspaceId: workspace.id },
     orderBy: { name: 'asc' },
@@ -322,6 +380,9 @@ export async function saveProduct(
     price: number;
     vatRate: number;
     quantity: number;
+    uponRequest?: boolean;
+    infoLink?: string;
+    movesbookCompatible?: string;
     imageUrl?: string;
     isVisible?: boolean;
     hideFromShop?: boolean;
@@ -330,13 +391,18 @@ export async function saveProduct(
     sector?: string;
   },
 ) {
+  await ensureShopProductExtraColumns();
   const hideFromShop = input.hideFromShop ?? input.isVisible === false;
+  const uponRequest = Boolean(input.uponRequest);
   const data = {
     name: input.name.trim(),
     description: (input.description ?? '').trim(),
     price: money(input.price),
     vatRate: money(input.vatRate),
-    quantity: Math.max(0, Math.floor(input.quantity)),
+    quantity: uponRequest ? 0 : Math.max(0, Math.floor(input.quantity)),
+    uponRequest,
+    infoLink: input.infoLink?.trim() || null,
+    movesbookCompatible: movesbookCompatibleOf(input.movesbookCompatible),
     imageUrl: input.imageUrl?.trim() || null,
     hideFromShop,
     isVisible: !hideFromShop,
@@ -362,6 +428,7 @@ export async function saveProduct(
 }
 
 export async function duplicateProduct(workspace: ShopWorkspace, id: string) {
+  await ensureShopProductExtraColumns();
   const existing = await prisma.shopProduct.findFirst({
     where: { id, workspaceKind: workspace.kind, workspaceId: workspace.id },
   });
@@ -375,6 +442,9 @@ export async function duplicateProduct(workspace: ShopWorkspace, id: string) {
       price: existing.price,
       vatRate: existing.vatRate,
       quantity: existing.quantity,
+      uponRequest: existing.uponRequest,
+      infoLink: existing.infoLink,
+      movesbookCompatible: existing.movesbookCompatible,
       imageUrl: existing.imageUrl,
       isVisible: existing.isVisible,
       hideFromShop: existing.hideFromShop,
@@ -428,18 +498,125 @@ function normalizeTaxCode(value: string) {
   return value.trim().toLowerCase().replace(/\s+/g, '');
 }
 
-async function ownerTaxCodesByUser(userIds: string[]) {
-  if (!userIds.length) return new Map<string, string[]>();
+type OwnerExtrasBundle = { ownerJson: string; contactsJson: string };
+
+async function ownerExtrasByUser(userIds: string[]) {
+  if (!userIds.length) return new Map<string, OwnerExtrasBundle>();
   const extras = await prisma.userProfileExtras.findMany({
     where: { userId: { in: userIds } },
-    select: { userId: true, ownerJson: true },
+    select: { userId: true, ownerJson: true, contactsJson: true },
   });
   return new Map(
-    extras.map((row) => [row.userId, extractTaxCodes(row.ownerJson).map(normalizeTaxCode)]),
+    extras.map((row) => [
+      row.userId,
+      { ownerJson: row.ownerJson, contactsJson: row.contactsJson },
+    ]),
   );
 }
 
-export async function findMemberByTaxCode(workspace: ShopWorkspace, taxCode: string) {
+function ownerJsonOf(extras: OwnerExtrasBundle | undefined) {
+  return extras?.ownerJson ?? '';
+}
+
+function phoneFromContactsJson(raw: string | null | undefined) {
+  try {
+    const parsed = JSON.parse(String(raw || '{}')) as Record<string, unknown>;
+    const prefix = typeof parsed.phonePrefix === 'string' ? parsed.phonePrefix.trim() : '';
+    const number = typeof parsed.phoneNumber === 'string' ? parsed.phoneNumber.trim() : '';
+    if (!number) return '';
+    return prefix ? `${prefix} ${number}`.trim() : number;
+  } catch {
+    return '';
+  }
+}
+
+function formatBirthdate(value: Date | string | null | undefined) {
+  if (!value) return '';
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toISOString().slice(0, 10);
+}
+
+async function ownerTaxCodesByUser(userIds: string[]) {
+  const extras = await ownerExtrasByUser(userIds);
+  return new Map(
+    [...extras.entries()].map(([userId, bundle]) => [
+      userId,
+      extractTaxCodes(bundle.ownerJson).map(normalizeTaxCode),
+    ]),
+  );
+}
+
+export type RecognizedShopMember = {
+  userId: string;
+  name: string;
+  firstName: string;
+  surname: string;
+  email: string;
+  photoUrl: string | null;
+  memberType: string;
+  taxCode: string;
+  phone?: string;
+  residenceAddress?: string;
+  city?: string;
+  province?: string;
+  cap?: string;
+  dateOfBirth?: string;
+};
+
+function contactFromOwnerJson(raw: string | null | undefined) {
+  try {
+    const parsed = JSON.parse(String(raw || '{}')) as Record<string, unknown>;
+    const address =
+      parsed.address && typeof parsed.address === 'object' && !Array.isArray(parsed.address)
+        ? (parsed.address as Record<string, unknown>)
+        : {};
+    const personal =
+      parsed.personal && typeof parsed.personal === 'object' && !Array.isArray(parsed.personal)
+        ? (parsed.personal as Record<string, unknown>)
+        : {};
+    const login =
+      parsed.login && typeof parsed.login === 'object' && !Array.isArray(parsed.login)
+        ? (parsed.login as Record<string, unknown>)
+        : {};
+    const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
+    return {
+      firstName: text(login.firstName),
+      surname: text(login.lastName),
+      email: text(login.email),
+      phone: text(address.mobile1) || text(address.phone) || text(address.mobile2),
+      residenceAddress: text(address.address),
+      city: text(address.city),
+      province: text(address.province),
+      cap: text(address.zipCode),
+      dateOfBirth: text(personal.dateOfBirth),
+      photoUrl: text(parsed.photoUrl),
+    };
+  } catch {
+    return {
+      firstName: '',
+      surname: '',
+      email: '',
+      phone: '',
+      residenceAddress: '',
+      city: '',
+      province: '',
+      cap: '',
+      dateOfBirth: '',
+      photoUrl: '',
+    };
+  }
+}
+
+function memberTypeFromRole(role: string | null | undefined) {
+  const value = String(role ?? '').trim();
+  return value || 'Member';
+}
+
+export async function findMemberByTaxCode(
+  workspace: ShopWorkspace,
+  taxCode: string,
+): Promise<RecognizedShopMember | null> {
   const needle = normalizeTaxCode(taxCode);
   if (!needle) return null;
 
@@ -448,23 +625,55 @@ export async function findMemberByTaxCode(workspace: ShopWorkspace, taxCode: str
       where: { clubId: workspace.id },
       include: {
         member: {
-          select: { id: true, email: true, name: true, firstName: true, surname: true },
+          select: {
+            id: true,
+            email: true,
+            name: true,
+            firstName: true,
+            surname: true,
+            image: true,
+            birthdate: true,
+          },
         },
         profile: { select: { profileJson: true } },
       },
       take: 2000,
     });
-    const ownerCodes = await ownerTaxCodesByUser(members.map((row) => row.member.id));
+    const extrasByUser = await ownerExtrasByUser(members.map((row) => row.member.id));
     for (const row of members) {
+      const extras = extrasByUser.get(row.member.id);
+      const owner = contactFromOwnerJson(ownerJsonOf(extras));
       const codes = [
         ...extractTaxCodes(row.profile?.profileJson).map(normalizeTaxCode),
-        ...(ownerCodes.get(row.member.id) ?? []),
+        ...extractTaxCodes(ownerJsonOf(extras)).map(normalizeTaxCode),
       ];
       if (codes.includes(needle)) {
         return {
           userId: row.member.id,
           name: personName(row.member),
-          email: row.member.email,
+          firstName:
+            row.member.firstName?.trim() ||
+            owner.firstName ||
+            personName(row.member).split(/\s+/)[0] ||
+            '',
+          surname:
+            row.member.surname?.trim() ||
+            owner.surname ||
+            personName(row.member).split(/\s+/).slice(1).join(' ') ||
+            '',
+          email: row.member.email || owner.email,
+          photoUrl:
+            resolvePublicImageUrl(row.member.image) ||
+            resolvePublicImageUrl(owner.photoUrl) ||
+            null,
+          memberType: memberTypeFromRole(row.role),
+          taxCode: needle,
+          phone: owner.phone || phoneFromContactsJson(extras?.contactsJson),
+          residenceAddress: owner.residenceAddress,
+          city: owner.city,
+          province: owner.province,
+          cap: owner.cap,
+          dateOfBirth: owner.dateOfBirth || formatBirthdate(row.member.birthdate),
         };
       }
     }
@@ -475,27 +684,201 @@ export async function findMemberByTaxCode(workspace: ShopWorkspace, taxCode: str
     where: { teamId: workspace.id },
     include: {
       athlete: {
-        select: { id: true, email: true, name: true, firstName: true, surname: true },
+        select: {
+          id: true,
+          email: true,
+          name: true,
+          firstName: true,
+          surname: true,
+          image: true,
+          birthdate: true,
+        },
       },
       profile: { select: { profileJson: true } },
     },
     take: 2000,
   });
-  const ownerCodes = await ownerTaxCodesByUser(members.map((row) => row.athlete.id));
+  const extrasByUser = await ownerExtrasByUser(members.map((row) => row.athlete.id));
   for (const row of members) {
+    const extras = extrasByUser.get(row.athlete.id);
+    const owner = contactFromOwnerJson(ownerJsonOf(extras));
     const codes = [
       ...extractTaxCodes(row.profile?.profileJson).map(normalizeTaxCode),
-      ...(ownerCodes.get(row.athlete.id) ?? []),
+      ...extractTaxCodes(ownerJsonOf(extras)).map(normalizeTaxCode),
     ];
     if (codes.includes(needle)) {
       return {
         userId: row.athlete.id,
         name: personName(row.athlete),
-        email: row.athlete.email,
+        firstName:
+          row.athlete.firstName?.trim() ||
+          owner.firstName ||
+          personName(row.athlete).split(/\s+/)[0] ||
+          '',
+        surname:
+          row.athlete.surname?.trim() ||
+          owner.surname ||
+          personName(row.athlete).split(/\s+/).slice(1).join(' ') ||
+          '',
+        email: row.athlete.email || owner.email,
+        photoUrl:
+          resolvePublicImageUrl(row.athlete.image) ||
+          resolvePublicImageUrl(owner.photoUrl) ||
+          null,
+        memberType: memberTypeFromRole(row.role),
+        taxCode: needle,
+        phone: owner.phone || phoneFromContactsJson(extras?.contactsJson),
+        residenceAddress: owner.residenceAddress,
+        city: owner.city,
+        province: owner.province,
+        cap: owner.cap,
+        dateOfBirth: owner.dateOfBirth || formatBirthdate(row.athlete.birthdate),
       };
     }
   }
   return null;
+}
+
+async function publicShopWorkspace(slug: string): Promise<ShopWorkspace | null> {
+  const settings = await prisma.shopSettings.findUnique({ where: { slug } });
+  if (!settings || !settings.shopActive) return null;
+  const org = await loadOrg(settings.workspaceKind, settings.workspaceId);
+  if (!org) return null;
+  return {
+    userId: org.adminId,
+    userType: settings.workspaceKind === 'team' ? 'TEAM' : 'CLUB',
+    kind: settings.workspaceKind === 'team' ? 'team' : 'club',
+    id: org.id,
+    name: org.name,
+    adminId: org.adminId,
+    canManage: true,
+  };
+}
+
+function recognizedFromUser(args: {
+  user: {
+    id: string;
+    email: string;
+    name: string | null;
+    firstName: string | null;
+    surname: string | null;
+    image: string | null;
+    birthdate?: Date | string | null;
+  };
+  role: string | null | undefined;
+  ownerJson: string | null | undefined;
+  contactsJson?: string | null | undefined;
+  profileJson: string | null | undefined;
+}): RecognizedShopMember {
+  const owner = contactFromOwnerJson(args.ownerJson);
+  const codes = [
+    ...extractTaxCodes(args.profileJson).map(normalizeTaxCode),
+    ...extractTaxCodes(args.ownerJson).map(normalizeTaxCode),
+  ].filter(Boolean);
+  return {
+    userId: args.user.id,
+    name: personName(args.user),
+    firstName:
+      args.user.firstName?.trim() ||
+      owner.firstName ||
+      personName(args.user).split(/\s+/)[0] ||
+      '',
+    surname:
+      args.user.surname?.trim() ||
+      owner.surname ||
+      personName(args.user).split(/\s+/).slice(1).join(' ') ||
+      '',
+    email: args.user.email || owner.email,
+    photoUrl:
+      resolvePublicImageUrl(args.user.image) ||
+      resolvePublicImageUrl(owner.photoUrl) ||
+      null,
+    memberType: memberTypeFromRole(args.role),
+    taxCode: codes[0] || '',
+    phone: owner.phone || phoneFromContactsJson(args.contactsJson),
+    residenceAddress: owner.residenceAddress,
+    city: owner.city,
+    province: owner.province,
+    cap: owner.cap,
+    dateOfBirth: owner.dateOfBirth || formatBirthdate(args.user.birthdate),
+  };
+}
+
+/** Public checkout: resolve username/email + password to a current shop member. */
+export async function findMemberByCredentials(
+  workspace: ShopWorkspace,
+  username: string,
+  password: string,
+): Promise<RecognizedShopMember | null> {
+  const ident = username.trim();
+  const pass = String(password || '');
+  if (!ident || !pass) return null;
+
+  const { verifyPassword } = await import('@/lib/auth');
+  const user = await prisma.user.findFirst({
+    where: {
+      OR: [{ email: ident }, { username: ident }, { name: ident }],
+    },
+    select: {
+      id: true,
+      email: true,
+      name: true,
+      firstName: true,
+      surname: true,
+      image: true,
+      birthdate: true,
+      password: true,
+    },
+  });
+  if (!user?.password || !(await verifyPassword(pass, user.password))) return null;
+
+  if (workspace.kind === 'club') {
+    const row = await prisma.clubMember.findFirst({
+      where: { clubId: workspace.id, memberId: user.id },
+      include: { profile: { select: { profileJson: true } } },
+    });
+    if (!row) return null;
+    const extras = (await ownerExtrasByUser([user.id])).get(user.id);
+    return recognizedFromUser({
+      user,
+      role: row.role,
+      ownerJson: extras?.ownerJson,
+      contactsJson: extras?.contactsJson,
+      profileJson: row.profile?.profileJson,
+    });
+  }
+
+  const row = await prisma.teamMember.findFirst({
+    where: { teamId: workspace.id, athleteId: user.id },
+    include: { profile: { select: { profileJson: true } } },
+  });
+  if (!row) return null;
+  const extras = (await ownerExtrasByUser([user.id])).get(user.id);
+  return recognizedFromUser({
+    user,
+    role: row.role,
+    ownerJson: extras?.ownerJson,
+    contactsJson: extras?.contactsJson,
+    profileJson: row.profile?.profileJson,
+  });
+}
+
+/** Public checkout: resolve a tax code to the member card without placing an order. */
+export async function recognizePublicShopMember(slug: string, taxCode: string) {
+  const workspace = await publicShopWorkspace(slug);
+  if (!workspace) return null;
+  return findMemberByTaxCode(workspace, taxCode);
+}
+
+/** Public checkout: resolve username/password to the member card without placing an order. */
+export async function recognizePublicShopMemberByCredentials(
+  slug: string,
+  username: string,
+  password: string,
+) {
+  const workspace = await publicShopWorkspace(slug);
+  if (!workspace) return null;
+  return findMemberByCredentials(workspace, username, password);
 }
 
 async function customerNameOf(input: ShopBuyerInput, memberName?: string) {
@@ -586,6 +969,7 @@ async function writeDeadline(
     discount?: number;
     source?: string;
     paymentMethod?: string;
+    customer?: Partial<SaleParty> | null;
   },
   memberUserId: string | null,
   customerName: string,
@@ -596,6 +980,21 @@ async function writeDeadline(
   const productName = lines.map((line) => line.product.name).join(', ').slice(0, 180) || 'Shop';
   const sectorName = [...new Set(lines.flatMap((line) => productSectors(line.product.sector)))].join(' - ') || 'Shop';
   const id = randomUUID();
+  const customer = order.customer
+    ? {
+        firstName: order.customer.firstName ?? '',
+        surname: order.customer.surname ?? '',
+        email: order.customer.email ?? order.customerEmail ?? '',
+        phone: order.customer.phone ?? '',
+        taxCode: order.customer.taxCode ?? '',
+        address: order.customer.address ?? '',
+        city: order.customer.city ?? '',
+        province: order.customer.province ?? '',
+        postalCode: order.customer.postalCode ?? '',
+        dateOfBirth: order.customer.dateOfBirth ?? '',
+        photoUrl: order.customer.photoUrl ?? '',
+      }
+    : null;
   const metadata = {
     productName,
     shopOrderId: id,
@@ -614,6 +1013,7 @@ async function writeDeadline(
     discount: money(order.discount ?? 0),
     source: order.source ?? 'staff',
     paymentMethod: order.paymentMethod ?? 'pickup',
+    ...(customer ? { customer } : {}),
     ...(memberUserId ? {} : { shopCustomerName: customerName }),
   };
   return writeDeadlineDirect(workspace, { ...order, id }, memberId, total, productName, metadata);
@@ -661,12 +1061,36 @@ async function createOneOrder(
   workspace: ShopWorkspace,
   lines: Awaited<ReturnType<typeof pricedLines>>,
   buyer: Awaited<ReturnType<typeof resolveBuyer>>,
-  options: { paid: boolean; source: string; paymentMethod: string; discount?: number },
+  options: {
+    paid: boolean;
+    source: string;
+    paymentMethod: string;
+    discount?: number;
+    customer?: Partial<SaleParty> | null;
+  },
 ) {
   const subtotal = money(lines.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0));
   const discount = Math.min(subtotal, money(options.discount ?? 0));
   const total = money(subtotal - discount);
   const orderNumber = await nextOrderNumber(workspace);
+  const customerParty: SaleParty = {
+    firstName: options.customer?.firstName ?? '',
+    surname: options.customer?.surname ?? '',
+    email: options.customer?.email ?? buyer.email ?? '',
+    phone: options.customer?.phone ?? '',
+    taxCode: options.customer?.taxCode ?? '',
+    address: options.customer?.address ?? '',
+    city: options.customer?.city ?? '',
+    province: options.customer?.province ?? '',
+    postalCode: options.customer?.postalCode ?? '',
+    dateOfBirth: options.customer?.dateOfBirth ?? '',
+    photoUrl: options.customer?.photoUrl ?? '',
+  };
+  if (!customerParty.firstName && !customerParty.surname) {
+    const parts = buyer.name.trim().split(/\s+/).filter(Boolean);
+    customerParty.firstName = parts[0] || '';
+    customerParty.surname = parts.slice(1).join(' ');
+  }
 
   await prisma.$transaction(async (tx) => {
     for (const line of lines) {
@@ -687,6 +1111,7 @@ async function createOneOrder(
       discount,
       source: options.source,
       paymentMethod: options.paymentMethod,
+      customer: customerParty,
     },
     buyer.memberUserId,
     buyer.name,
@@ -731,7 +1156,7 @@ async function createOneOrder(
       unitPrice: line.unitPrice,
       quantity: line.quantity,
     })),
-    customer: partyOf({}, buyer.name, buyer.email),
+    customer: customerParty,
   };
   return sale;
 }
@@ -788,6 +1213,8 @@ export async function createPublicOrder(
       cap?: string;
       dateOfBirth?: string;
     };
+    /** Affiliated checkout via username/password (re-checked on order). */
+    credentials?: { username?: string; password?: string } | null;
     items: ShopLineInput[];
     paymentMethod?: ShopPaymentMethod;
   },
@@ -820,12 +1247,39 @@ export async function createPublicOrder(
   };
 
   let buyer: Awaited<ReturnType<typeof resolveBuyer>>;
+  let customer: Partial<SaleParty>;
   if (input.userType === 'affiliated') {
+    const username = input.credentials?.username?.trim() ?? '';
+    const password = input.credentials?.password ?? '';
     const taxCode = input.customerDetails.taxCode?.trim() ?? '';
-    if (!taxCode) throw new Error('Enter your tax code.');
-    const member = await findMemberByTaxCode(workspace, taxCode);
-    if (!member) throw new Error('No member matches this tax code.');
+    const member = username
+      ? await findMemberByCredentials(workspace, username, password)
+      : taxCode
+        ? await findMemberByTaxCode(workspace, taxCode)
+        : null;
+    if (!member) {
+      throw new Error(
+        username
+          ? 'Could not recognize this member with the username and password.'
+          : taxCode
+            ? 'No member matches this tax code.'
+            : 'Recognize the affiliated member before placing the order.',
+      );
+    }
     buyer = { memberUserId: member.userId, customerId: null, name: member.name, email: member.email };
+    customer = {
+      firstName: input.customerDetails.name?.trim() || member.firstName,
+      surname: input.customerDetails.surname?.trim() || member.surname,
+      email: input.customerDetails.email?.trim() || member.email,
+      phone: input.customerDetails.telephone?.trim() || '',
+      taxCode: member.taxCode || taxCode,
+      address: input.customerDetails.residenceAddress?.trim() || '',
+      city: input.customerDetails.city?.trim() || '',
+      province: input.customerDetails.province?.trim() || '',
+      postalCode: input.customerDetails.cap?.trim() || '',
+      dateOfBirth: input.customerDetails.dateOfBirth?.trim() || '',
+      photoUrl: member.photoUrl || '',
+    };
   } else {
     buyer = await resolveBuyer(workspace, {
       firstName: input.customerDetails.name,
@@ -834,6 +1288,19 @@ export async function createPublicOrder(
       phone: input.customerDetails.telephone,
       taxCode: input.customerDetails.taxCode,
     });
+    customer = {
+      firstName: input.customerDetails.name?.trim() || '',
+      surname: input.customerDetails.surname?.trim() || '',
+      email: input.customerDetails.email?.trim() || '',
+      phone: input.customerDetails.telephone?.trim() || '',
+      taxCode: input.customerDetails.taxCode?.trim() || '',
+      address: input.customerDetails.residenceAddress?.trim() || '',
+      city: input.customerDetails.city?.trim() || '',
+      province: input.customerDetails.province?.trim() || '',
+      postalCode: input.customerDetails.cap?.trim() || '',
+      dateOfBirth: input.customerDetails.dateOfBirth?.trim() || '',
+      photoUrl: '',
+    };
   }
 
   const lines = await pricedLines(workspace, input.items, input.userType !== 'affiliated');
@@ -841,6 +1308,7 @@ export async function createPublicOrder(
     paid: false,
     source: 'online',
     paymentMethod: paymentMethod === 'onsite' ? 'pickup' : paymentMethod,
+    customer,
   });
   const shopName = settings.displayName || org.name;
   const total = money(order.subtotal - order.discount);
@@ -916,7 +1384,11 @@ async function viewerIsMember(kind: string, workspaceId: string, userId: string)
   return club?.adminId === userId || Boolean(staff) || Boolean(member);
 }
 
-export async function getPublicShop(slug: string, viewerUserId?: string | null) {
+export async function getPublicShop(
+  slug: string,
+  viewerUserId?: string | null,
+  sectorFilter?: string | null,
+) {
   const settings = await prisma.shopSettings.findUnique({ where: { slug } });
   if (!settings) return null;
   const org = await loadOrg(settings.workspaceKind, settings.workspaceId);
@@ -934,8 +1406,32 @@ export async function getPublicShop(slug: string, viewerUserId?: string | null) 
     },
     orderBy: { name: 'asc' },
   });
+  const sector = String(sectorFilter ?? '').trim();
+  const listed = sector
+    ? products.filter((product) => productInSector(product.sector, sector))
+    : products.filter((product) => !productSectors(product.sector).includes('Hardware'));
   const publicOrg = await findPublicOrg(org.id);
   const card = publicOrg ? publicOrgCard(publicOrg) : null;
+  let bannerUrl = card?.bannerUrl ?? null;
+  try {
+    const rows = await prisma.$queryRawUnsafe<Array<{ cover_path: string | null }>>(
+      `SELECT cover_path FROM org_websites WHERE workspace_id = ? LIMIT 1`,
+      org.id,
+    );
+    const cover = rows[0]?.cover_path?.trim();
+    if (cover) bannerUrl = toMediaApiPath(cover) || bannerUrl;
+  } catch {
+    /* Website cover table may not exist yet for every club. */
+  }
+  if (!bannerUrl && org.adminId) {
+    const admin = await prisma.user
+      .findUnique({ where: { id: org.adminId }, select: { profileBanner: true } })
+      .catch(() => null);
+    const profileBanner = admin?.profileBanner?.trim();
+    if (profileBanner) {
+      bannerUrl = resolvePublicImageUrl(profileBanner) || toMediaApiPath(profileBanner) || bannerUrl;
+    }
+  }
   return {
     club: {
       id: org.id,
@@ -943,7 +1439,7 @@ export async function getPublicShop(slug: string, viewerUserId?: string | null) 
       name: settings.displayName?.trim() || org.name,
       description: settings.shopDescription ?? '',
       logoUrl: card?.logoUrl ?? null,
-      bannerUrl: card?.bannerUrl ?? null,
+      bannerUrl,
       headerMode: shopHeaderMode(settings.headerMode),
     },
     alert: settings.shopAlert ?? '',
@@ -954,8 +1450,9 @@ export async function getPublicShop(slug: string, viewerUserId?: string | null) 
       settings.onlinePaymentEnabled && Boolean(await shopOnlineProvider(org.id).catch(() => null)),
     ),
     shopActive: settings.shopActive,
+    sector: sector || null,
     viewer: { isMember },
-    products: products.map(productDto),
+    products: listed.map(productDto),
   };
 }
 
@@ -1034,11 +1531,15 @@ async function loadSales(workspace: ShopWorkspace): Promise<SaleRow[]> {
     const user = usersById.get(record.memberId);
     const operator = record.operatorId ? usersById.get(record.operatorId) : undefined;
     const guestName = textOf(meta.shopCustomerName) || textOf(meta.customerName);
-    const ownMember = user && user.id !== workspace.adminId;
+    const ownMember = Boolean(user && user.id !== workspace.adminId);
+    // Guest online orders park the row on the club admin; staff/member sales keep the real member id.
+    const guestSale = Boolean(guestName) && !ownMember && textOf(meta.source) === 'online';
     const fallbackName = guestName || (user ? personName(user) : 'Customer');
     const fallbackEmail = textOf(meta.customerEmail) || user?.email || '';
     const party = partyOf(meta, fallbackName, fallbackEmail);
-    if (!party.photoUrl && ownMember) party.photoUrl = resolvePublicImageUrl(user.image) || '';
+    if (!party.photoUrl && ownMember && user) {
+      party.photoUrl = resolvePublicImageUrl(user.image) || '';
+    }
     const editedName = meta.customer
       ? [party.surname, party.firstName].filter(Boolean).join(' ').trim()
       : '';
@@ -1049,7 +1550,7 @@ async function loadSales(workspace: ShopWorkspace): Promise<SaleRow[]> {
       orderNumber: textOf(meta.sellingNumber) || record.id.slice(-6),
       workspaceId: workspace.id,
       customerId: null,
-      memberUserId: ownMember ? user.id : null,
+      memberUserId: guestSale ? null : user?.id ?? null,
       customerName: editedName || fallbackName,
       customerEmail: party.email || fallbackEmail,
       status:
@@ -1328,8 +1829,8 @@ export async function issueOrderDocument(
   return { documentNumber: number, documentType: kind };
 }
 
-/** Money taken at the desk: the invoice can go out at once. Other methods wait for confirmation. */
-const INSTANT_INVOICE_PAY_MODES = ['cash', 'credit_card', 'debit_card', 'prepaid_card', 'cheque'];
+/** Black desk methods: payment archives now and the invoice can go out at once. */
+const INSTANT_INVOICE_PAY_MODES = ['cash', 'cheque'];
 
 function escapeHtml(value: string) {
   return value
@@ -1358,6 +1859,12 @@ async function sendOrderInvoice(workspace: ShopWorkspace, orderId: string, payMo
   const seller = settings.displayName || workspace.name;
   const total = money(order.subtotal) - money(order.discount);
   const euro = (value: number) => `€${money(value).toFixed(2)}`;
+  const lang = await resolveInvoiceSenderLanguage({
+    operatorUserId: workspace.userId || workspace.adminId,
+    clubId: workspace.id,
+  });
+  const t = invoiceMailCopy(lang);
+  const invoiceLabel = t.localizeDocumentType('Invoice');
   const rows = order.items
     .map(
       (item) =>
@@ -1366,37 +1873,48 @@ async function sendOrderInvoice(workspace: ShopWorkspace, orderId: string, payMo
     .join('');
   await sendIonosEmail({
     to,
-    subject: `Invoice ${documentNumber} from ${seller}`,
+    subject: t.invoiceFrom(documentNumber, seller),
     text: [
-      `Invoice ${documentNumber} - ${seller}`,
-      `Order ${order.orderNumber}, ${todayIso()}`,
+      `${invoiceLabel} ${documentNumber} - ${seller}`,
+      `${t.order} ${order.orderNumber}, ${todayIso()}`,
       ...order.items.map((item) => `${item.name} x ${item.quantity}: ${euro(item.unitPrice * item.quantity)}`),
-      money(order.discount) > 0 ? `Discount: -${euro(order.discount)}` : '',
-      `Total paid: ${euro(total)} (${payModeLabel(payMode)})`,
+      money(order.discount) > 0 ? `${t.discount}: -${euro(order.discount)}` : '',
+      `${t.totalPaid}: ${euro(total)} (${payModeLabel(payMode)})`,
     ]
       .filter(Boolean)
       .join('\n'),
-    html: `<h2>Invoice ${escapeHtml(documentNumber)}</h2>
-<p><strong>${escapeHtml(seller)}</strong><br>Order ${escapeHtml(order.orderNumber)} · ${todayIso()}<br>Customer: ${escapeHtml(order.customerName)}</p>
+    html: `<h2>${escapeHtml(t.invoiceTitle(documentNumber))}</h2>
+<p><strong>${escapeHtml(seller)}</strong><br>${escapeHtml(t.order)} ${escapeHtml(order.orderNumber)} · ${todayIso()}<br>${escapeHtml(t.customer)}: ${escapeHtml(order.customerName)}</p>
 <table cellpadding="6" cellspacing="0" border="1" style="border-collapse:collapse">
-<tr><th align="left">Product</th><th>Qty</th><th align="right">Unit price</th><th align="right">Total</th></tr>
+<tr><th align="left">${escapeHtml(t.product)}</th><th>${escapeHtml(t.qty)}</th><th align="right">${escapeHtml(t.unitPrice)}</th><th align="right">${escapeHtml(t.total)}</th></tr>
 ${rows}
 </table>
-${money(order.discount) > 0 ? `<p>Discount: -${euro(order.discount)}</p>` : ''}
-<p><strong>Total paid: ${euro(total)}</strong> (${escapeHtml(payModeLabel(payMode))})</p>`,
+${money(order.discount) > 0 ? `<p>${escapeHtml(t.discount)}: -${euro(order.discount)}</p>` : ''}
+<p><strong>${escapeHtml(t.totalPaid)}: ${euro(total)}</strong> (${escapeHtml(payModeLabel(payMode))})</p>`,
   });
   return { invoiceNumber: documentNumber, emailedTo: to };
 }
 
 /**
- * Pays the whole rest of the order with its payment method. Cash, card and cheque get the
- * invoice by mail now; any other method is stored "To be verified" and invoiced on confirmation.
+ * Pays the whole rest of the order for black desk methods only (Cash / Cheque / POS…).
+ * Red (PayPal, STRIPE, SATISPAY…) and blue (Bank transfer…) must use the send-link
+ * module — payment is archived only after the member pays / is verified.
  */
 export async function payOrderInFull(workspace: ShopWorkspace, orderId: string, paymentMethod: string) {
-  const payMode = normalizePaymentTypeValue(paymentMethod.replace(/-/g, '_'));
+  const raw = paymentMethod.replace(/-/g, '_').trim();
+  const payMode =
+    raw === 'pos' || raw === 'credit_voucher' || raw === 'pay_with_link' || raw === 'stripe'
+      ? raw
+      : normalizePaymentTypeValue(raw);
   if (!payMode) throw new Error('Select the payment method used before paying.');
-  if (RECURRING_ONLY_PAY_MODES.includes(payMode)) {
+  if (RECURRING_ONLY_PAY_MODES.includes(payMode as (typeof RECURRING_ONLY_PAY_MODES)[number])) {
     throw new Error(`${payModeLabel(payMode)} cannot be used to pay a purchase of products.`);
+  }
+  const tone = payModeTone(payMode);
+  if (tone === 'link' || tone === 'external') {
+    throw new Error(
+      `${payModeLabel(payMode)} is a ${tone === 'link' ? 'red' : 'blue'} method. Use Pay ALL to open the send-link module — do not archive the payment until the member pays.`,
+    );
   }
   const order = (await loadSales(workspace)).find((sale) => sale.id === orderId);
   if (!order) throw new Error('This order could not be found.');
@@ -1405,16 +1923,19 @@ export async function payOrderInFull(workspace: ShopWorkspace, orderId: string, 
   const rest = money(order.restAmount);
   if (rest <= 0) throw new Error('Nothing is left to pay on this order.');
 
-  const instant = INSTANT_INVOICE_PAY_MODES.includes(payMode);
-  if (!instant) await ensurePaymentVerificationColumn();
-  const { paymentId } = await procedureService.addPayment(
+  // POS / voucher / pay-with-link are black desk actions archived as cash for the ledger.
+  const archiveMode =
+    payMode === 'pos' || payMode === 'credit_voucher' || payMode === 'pay_with_link'
+      ? 'cash'
+      : payMode;
+  await procedureService.addPayment(
     { userId: workspace.userId, club: { id: workspace.id, name: workspace.name } },
     PROCEDURE_TYPE_CODES.PRODUCT_SALE,
     order.procedureRecordId,
     {
       amount: rest,
       paymentDate: todayIso(),
-      payMode,
+      payMode: archiveMode,
       operatorId: workspace.userId,
       notes: `Shop order ${order.orderNumber}`,
       skipOperatorPassword: true,
@@ -1428,22 +1949,18 @@ export async function payOrderInFull(workspace: ShopWorkspace, orderId: string, 
       data: {
         metadata: {
           ...metaOf(record.metadata),
-          paymentMethod: payMode,
-          invoiceOnConfirmPaymentId: instant ? null : paymentId,
+          paymentMethod: archiveMode,
+          invoiceOnConfirmPaymentId: null,
         } as Prisma.InputJsonValue,
       },
     });
   }
 
-  if (!instant) {
-    await setPaymentToBeVerified(paymentId, true);
-    return { paid: rest, payMode, invoice: 'on_confirm' as const, invoiceNumber: null, emailedTo: '' };
-  }
-  const sent = await sendOrderInvoice(workspace, orderId, payMode).catch((error) => {
+  const sent = await sendOrderInvoice(workspace, orderId, archiveMode).catch((error) => {
     console.error('Shop order paid, but the invoice email failed:', error);
     return { invoiceNumber: null, emailedTo: '' };
   });
-  return { paid: rest, payMode, invoice: 'sent' as const, ...sent };
+  return { paid: rest, payMode: archiveMode, invoice: 'sent' as const, ...sent };
 }
 
 /** After a "To be verified" payment is confirmed: invoice and mail the shop order it paid, once. */

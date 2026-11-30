@@ -1,10 +1,15 @@
 import { prisma } from '@/lib/prisma';
 import { sendIonosEmail } from '@/lib/ionosEmail';
-import { findPublicOrg } from '@/lib/club/publicOrg';
+import { findPublicOrg, resolvePublicLanguage } from '@/lib/club/publicOrg';
 import { payModeLabel } from '@/lib/procedures/payModes';
 import { procedureSubscriber } from '@/lib/procedures/subscriberOverride';
-import { clubAdminLanguage } from '@/lib/club/clubAdminLanguage';
-import type { PayLanguage } from '@/lib/payments/paymentErrorCodes';
+import {
+  invoiceMailCopy,
+  invoiceMoneyLocale,
+  invoicePdfLang,
+  normalizeInvoiceMailLang,
+  type InvoiceMailLang,
+} from '@/lib/procedures/invoiceMailI18n';
 
 function recordCurrency(metadata: unknown): string {
   if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return 'EUR';
@@ -29,38 +34,9 @@ export type ReceiptPdfData = {
   residual: number;
   payMode: string;
   operatorName: string;
-  /** Club admin language: the PDF and the mail are written in it. */
-  language: PayLanguage;
+  /** Language of the sender (operator → club/team admin): the PDF and the mail are written in it. */
+  language: InvoiceMailLang;
 };
-
-const RECEIPT_TEXT = {
-  en: {
-    date: 'Date',
-    member: 'Member',
-    detail: 'Detail',
-    total: 'Total',
-    paid: 'Paid',
-    residual: 'Residual',
-    payMode: 'Pay mode',
-    operator: 'Operator',
-    annotations: 'Annotations',
-    sends: (club: string) => `${club} sends you the attached document.`,
-    many: (count: number) => `${count} receipts`,
-  },
-  it: {
-    date: 'Data',
-    member: 'Membro',
-    detail: 'Dettaglio',
-    total: 'Totale',
-    paid: 'Pagato',
-    residual: 'Residuo',
-    payMode: 'Modalità di pagamento',
-    operator: 'Operatore',
-    annotations: 'Annotazioni',
-    sends: (club: string) => `${club} ti invia il documento allegato.`,
-    many: (count: number) => `${count} ricevute`,
-  },
-} as const;
 
 const IT_DOCUMENT_TYPES: Record<string, string> = {
   'simple receipt': 'Ricevuta semplice',
@@ -81,12 +57,16 @@ const IT_PAY_MODES: Record<string, string> = {
   'MAV payment slip **': 'Bollettino MAV **',
 };
 
-function documentTypeText(type: string, language: PayLanguage): string {
-  if (language !== 'it') return type;
-  return IT_DOCUMENT_TYPES[type.trim().toLowerCase()] ?? type;
+/** Italian keeps the specific receipt kinds; every other language uses the shared copy. */
+function documentTypeText(type: string, language: InvoiceMailLang): string {
+  if (language === 'it') {
+    const italian = IT_DOCUMENT_TYPES[type.trim().toLowerCase()];
+    if (italian) return italian;
+  }
+  return invoiceMailCopy(language).localizeDocumentType(type);
 }
 
-function payModeText(label: string, language: PayLanguage): string {
+function payModeText(label: string, language: InvoiceMailLang): string {
   return language === 'it' ? IT_PAY_MODES[label] ?? label : label;
 }
 
@@ -108,8 +88,11 @@ function personName(user: { firstName?: string | null; surname?: string | null; 
   return full || (user.name ?? '').trim();
 }
 
-function money(value: number, currency = 'EUR'): string {
-  return `${currency || 'EUR'} ${value.toLocaleString('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+function money(value: number, currency = 'EUR', lang: InvoiceMailLang = 'en'): string {
+  return `${currency || 'EUR'} ${value.toLocaleString(invoiceMoneyLocale(lang), {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
 }
 
 function recordDetail(metadata: unknown): string {
@@ -122,21 +105,37 @@ function recordDetail(metadata: unknown): string {
   return '';
 }
 
+/** Language of who sent the invoice: operator first, then club/team admin. */
+export async function resolveInvoiceSenderLanguage(input: {
+  operatorUserId?: string | null;
+  clubId: string;
+}): Promise<InvoiceMailLang> {
+  if (input.operatorUserId) {
+    const settings = await prisma.userSettings
+      .findUnique({ where: { userId: input.operatorUserId }, select: { language: true } })
+      .catch(() => null);
+    if (settings?.language) return normalizeInvoiceMailLang(settings.language);
+  }
+  const org = await findPublicOrg(input.clubId).catch(() => null);
+  if (org?.ownerId) {
+    const lang = await resolvePublicLanguage(null, org.ownerId);
+    return normalizeInvoiceMailLang(lang);
+  }
+  return 'en';
+}
+
 export async function loadReceiptPdfData(receiptId: string, clubId?: string): Promise<ReceiptPdfData | null> {
   const receipt = await prisma.procedureReceipt.findFirst({
     where: { id: receiptId, ...(clubId ? { clubId } : {}) },
     include: {
       member: { select: { firstName: true, surname: true, name: true, email: true } },
-      operator: { select: { firstName: true, surname: true, name: true } },
+      operator: { select: { id: true, firstName: true, surname: true, name: true } },
       procedureRecord: { select: { totalAmount: true, balanceAmount: true, metadata: true } },
       procedurePayment: { select: { payMode: true, balanceAfter: true } },
     },
   });
   if (!receipt) return null;
-  const [org, language] = await Promise.all([
-    findPublicOrg(receipt.clubId).catch(() => null),
-    clubAdminLanguage(receipt.clubId).catch((): PayLanguage => 'en'),
-  ]);
+  const org = await findPublicOrg(receipt.clubId).catch(() => null);
   const total = Number(receipt.amount) || Number(receipt.procedureRecord?.totalAmount ?? 0);
   const paid = Number(receipt.paymentAmount) || 0;
   const residual =
@@ -145,6 +144,10 @@ export async function loadReceiptPdfData(receiptId: string, clubId?: string): Pr
       : Math.max(0, Number(receipt.procedureRecord?.balanceAmount ?? total - paid));
   const payMode = receipt.procedurePayment?.payMode ?? '';
   const subscriber = procedureSubscriber(receipt.procedureRecord?.metadata);
+  const language = await resolveInvoiceSenderLanguage({
+    operatorUserId: receipt.operator?.id ?? receipt.operatorId,
+    clubId: receipt.clubId,
+  });
   return {
     id: receipt.id,
     clubId: receipt.clubId,
@@ -168,11 +171,16 @@ export async function loadReceiptPdfData(receiptId: string, clubId?: string): Pr
 }
 
 export function receiptPdfFilename(data: ReceiptPdfData): string {
-  const base = `${data.documentType}-${data.documentNumber || data.id}`.replace(/[^A-Za-z0-9._-]+/g, '_');
+  const typed = documentTypeText(data.documentType, invoicePdfLang(data.language));
+  const base = `${typed}-${data.documentNumber || data.id}`.replace(/[^A-Za-z0-9._-]+/g, '_');
   return `${base}.pdf`;
 }
 
 export async function buildReceiptPdf(data: ReceiptPdfData): Promise<Buffer> {
+  // PDF uses Helvetica: non-Latin scripts fall back to English labels (email stays full language).
+  const pdfLang = invoicePdfLang(data.language);
+  const t = invoiceMailCopy(pdfLang);
+  const documentType = documentTypeText(data.documentType, pdfLang);
   const { jsPDF } = await import('jspdf');
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const left = 18;
@@ -181,11 +189,8 @@ export async function buildReceiptPdf(data: ReceiptPdfData): Promise<Buffer> {
   doc.setFontSize(18);
   doc.text(pdfSafeText(data.clubName), left, y);
   y += 10;
-  const t = RECEIPT_TEXT[data.language];
-  const documentType = documentTypeText(data.documentType, data.language);
   doc.setFontSize(14);
-  const title = data.documentNumber ? `${documentType} n. ${data.documentNumber}` : documentType;
-  doc.text(pdfSafeText(title), left, y);
+  doc.text(pdfSafeText(t.documentTitle(documentType, data.documentNumber)), left, y);
   y += 7;
   doc.setFontSize(10);
   doc.text(pdfSafeText(`${t.date}: ${data.receiptDate}`), left, y);
@@ -194,9 +199,9 @@ export async function buildReceiptPdf(data: ReceiptPdfData): Promise<Buffer> {
   const rows: Array<[string, string]> = [
     [t.member, data.memberName],
     [t.detail, data.detail],
-    [t.total, money(data.total, data.currency)],
-    [t.paid, money(data.paid, data.currency)],
-    [t.residual, money(data.residual, data.currency)],
+    [t.total, money(data.total, data.currency, data.language)],
+    [t.paid, money(data.paid, data.currency, data.language)],
+    [t.residual, money(data.residual, data.currency, data.language)],
   ];
   if (data.payMode) rows.push([t.payMode, payModeText(data.payMode, data.language)]);
   if (data.operatorName) rows.push([t.operator, data.operatorName]);
@@ -247,24 +252,24 @@ export async function emailReceiptPdfs(input: {
     })),
   );
   const first = receipts[0]!;
-  const t = RECEIPT_TEXT[first.language];
+  const t = invoiceMailCopy(first.language);
   const typeOf = (r: ReceiptPdfData) => documentTypeText(r.documentType, r.language);
   const subject =
     receipts.length === 1
       ? `${typeOf(first)}${first.documentNumber ? ` n. ${first.documentNumber}` : ''} - ${first.clubName}`
-      : `${t.many(receipts.length)} - ${first.clubName}`;
+      : t.receiptsSubject(receipts.length, first.clubName);
   const listText = receipts
-    .map((r) => `${typeOf(r)} ${r.documentNumber} (${r.receiptDate}): ${money(r.paid, r.currency)}`)
+    .map((r) => `${typeOf(r)} ${r.documentNumber} (${r.receiptDate}): ${money(r.paid, r.currency, r.language)}`)
     .join('\n');
   await sendIonosEmail({
     to,
     subject,
-    text: `${t.sends(first.clubName)}\n\n${listText}`,
-    html: `<p>${escapeHtml(t.sends(first.clubName))}</p><ul>${receipts
+    text: `${first.clubName} ${t.attachedDocument}\n\n${listText}`,
+    html: `<p>${escapeHtml(first.clubName)} ${escapeHtml(t.attachedDocument)}</p><ul>${receipts
       .map(
         (r) =>
           `<li>${escapeHtml(typeOf(r))} ${escapeHtml(r.documentNumber)} (${escapeHtml(r.receiptDate)}): ${escapeHtml(
-            money(r.paid, r.currency),
+            money(r.paid, r.currency, r.language),
           )}</li>`,
       )
       .join('')}</ul>`,

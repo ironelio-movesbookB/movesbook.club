@@ -18,7 +18,7 @@ import {
   Search,
 } from 'lucide-react';
 
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { CartNotice } from '@/components/our-shop/CartNotice';
 import { shopFetch } from '@/lib/shop/browser';
 import { cartAddBlockReason } from '@/lib/shop/cartRules';
@@ -83,14 +83,18 @@ const [cartOpen, setCartOpen] = useState(false);
   const [cartNotice, setCartNotice] = useState('');
 
   
+  const searchParams = useSearchParams();
+  const sectorFilter = (searchParams?.get('sector') || '').trim();
+
   const loadShop = useCallback(async () => {
     setLoading(true);
     setError('');
     setCartReady(false);
 
     try {
+      const query = sectorFilter ? `?sector=${encodeURIComponent(sectorFilter)}` : '';
       const response = await shopFetch(
-        `/api/public/shop/${encodeURIComponent(slug)}`,
+        `/api/public/shop/${encodeURIComponent(slug)}${query}`,
       );
 
       const data = await response.json();
@@ -183,7 +187,7 @@ const [cartOpen, setCartOpen] = useState(false);
     } finally {
       setLoading(false);
     }
-  }, [slug]);
+  }, [slug, sectorFilter]);
 
 
   useEffect(() => {

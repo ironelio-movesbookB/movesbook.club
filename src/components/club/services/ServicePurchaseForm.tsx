@@ -20,7 +20,12 @@ import PaymentLinkChannelModal, {
 } from '@/components/club/PaymentLinkChannelModal';
 import { useClubDefaultPaymentMethods } from '@/hooks/useClubDefaultPaymentMethods';
 import { clubApiFetch } from '@/lib/club/servicePurchasesClient';
-import { PAY_LINK_METHODS } from '@/lib/procedures/payModes';
+import {
+  EXTERNAL_VERIFY_METHODS,
+  PAY_BY_LINK_METHOD,
+  PAY_LINK_METHODS,
+  payModeTone,
+} from '@/lib/procedures/payModes';
 import {
   createPurchase,
   fetchFormOptions,
@@ -220,6 +225,20 @@ export default function ServicePurchaseForm({ initialMemberId }: Props) {
       return setError('The expiration date cannot be earlier than the date of the movement.');
     if (!operatorId) return setError('Please select an operator.');
     if (isPasswordEnabled && !operatorPassword.trim()) return setError('Operator password is required.');
+
+    // Red link methods + blue Bank transfer (Money Transfer): send link, do not archive cash yet.
+    if (
+      paid > 0 &&
+      (PAY_LINK_METHODS.includes(payMode) ||
+        EXTERNAL_VERIFY_METHODS.includes(payMode) ||
+        payModeTone(payMode) === 'link' ||
+        payModeTone(payMode) === 'external' ||
+        payMode === 'stripe' ||
+        payMode === PAY_BY_LINK_METHOD)
+    ) {
+      setLinkOpen(true);
+      return;
+    }
 
     setSaving(true);
     try {
@@ -466,6 +485,7 @@ export default function ServicePurchaseForm({ initialMemberId }: Props) {
                 value={payMode}
                 onChange={setPayMode}
                 defaultPaymentMethods={defaultPaymentMethods}
+                deskCatalog
                 allowEmpty={false}
                 payByLink
               />

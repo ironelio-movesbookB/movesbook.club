@@ -24,13 +24,16 @@ export function getSiteOrigin(): string {
     return origin;
   }
 
-  return 'https://movesbook.com';
+  return 'https://movesbook.it';
 }
 
-/** Never use localhost in public links (emails, invites, confirmations). */
+/** Prefer a real public host; keep localhost in development so local pay/share links work. */
 export function coercePublicOrigin(origin?: string | null): string {
   const trimmed = origin?.trim().replace(/\/$/, '');
   if (trimmed && !isLocalOrigin(trimmed)) {
+    return trimmed;
+  }
+  if (trimmed && isLocalOrigin(trimmed) && process.env.NODE_ENV !== 'production') {
     return trimmed;
   }
   return getSiteOrigin();

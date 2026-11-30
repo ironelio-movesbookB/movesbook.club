@@ -39,6 +39,9 @@ type Product = {
   price: number;
   vatRate: number;
   quantity: number;
+  uponRequest?: boolean;
+  infoLink?: string;
+  movesbookCompatible?: '' | 'compatible' | 'not_yet';
   imageUrl: string;
   isVisible: boolean;
   hideFromShop?: boolean;
@@ -256,6 +259,11 @@ export default function ProductForm({ productId }: Props) {
   const [price, setPrice] = useState('0.00');
   const [vatRate, setVatRate] = useState('21');
   const [quantity, setQuantity] = useState('0');
+  const [uponRequest, setUponRequest] = useState(false);
+  const [infoLink, setInfoLink] = useState('');
+  const [movesbookCompatible, setMovesbookCompatible] = useState<
+    '' | 'compatible' | 'not_yet'
+  >('');
   const [imageUrl, setImageUrl] = useState('');
   const [isVisible, setIsVisible] = useState(true);
 
@@ -263,6 +271,7 @@ export default function ProductForm({ productId }: Props) {
   const [hideFromShop, setHideFromShop] = useState(false);
   const [allowMultipleUnits, setAllowMultipleUnits] = useState(false);
   const [allowNonMembers, setAllowNonMembers] = useState(false);
+  const isHardwareForm = isHardwareProductSector(sector) || isHardwareProductSector(savedSector);
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState('');
@@ -312,7 +321,10 @@ export default function ProductForm({ productId }: Props) {
         setDescription(product.description ?? '');
         setPrice(String(product.price ?? 0));
         setVatRate(String(product.vatRate ?? 21));
-        setQuantity(String(product.quantity ?? 0));
+        setUponRequest(Boolean(product.uponRequest));
+        setQuantity(String(product.uponRequest ? 0 : product.quantity ?? 0));
+        setInfoLink(product.infoLink ?? '');
+        setMovesbookCompatible(product.movesbookCompatible ?? '');
         setImageUrl(product.imageUrl ?? '');
         setPreviewUrl(product.imageUrl ?? '');
         setIsVisible(product.isVisible ?? true);
@@ -449,8 +461,8 @@ export default function ProductForm({ productId }: Props) {
       return;
     }
 
-    if (!Number.isSafeInteger(parsedQuantity) || parsedQuantity < 0) {
-      setError('Stock must be a non-negative whole number.');
+    if (!uponRequest && (!Number.isSafeInteger(parsedQuantity) || parsedQuantity < 0)) {
+      setError('Stock must be a non-negative whole number, or select Upon request.');
       return;
     }
 
@@ -468,7 +480,10 @@ export default function ProductForm({ productId }: Props) {
         description: description.trim(),
         price: parsedPrice,
         vatRate: parsedVat,
-        quantity: parsedQuantity,
+        quantity: uponRequest ? 0 : parsedQuantity,
+        uponRequest,
+        infoLink: infoLink.trim(),
+        movesbookCompatible: isHardwareForm ? movesbookCompatible : '',
         imageUrl: uploadedImageUrl,
         isVisible: !hideFromShop,
         hideFromShop,
@@ -723,17 +738,40 @@ export default function ProductForm({ productId }: Props) {
                 </select>
               </Field>
 
-              <Field label="Quantity in stock" required>
-                <input
-                  type="number"
-                  value={quantity}
-                  onChange={(event) => setQuantity(event.target.value)}
-                  min="0"
-                  step="1"
-                  required
-                  className={inputClass}
-                />
-              </Field>
+              <div>
+                <Field label="Quantity in stock" required={!uponRequest}>
+                  <input
+                    type="number"
+                    value={uponRequest ? '' : quantity}
+                    onChange={(event) => {
+                      setUponRequest(false);
+                      setQuantity(event.target.value);
+                    }}
+                    min="0"
+                    step="1"
+                    required={!uponRequest}
+                    disabled={uponRequest}
+                    placeholder={uponRequest ? 'Upon request' : '0'}
+                    className={inputClass}
+                  />
+                </Field>
+                <label className="mt-2 flex items-center gap-2 text-sm text-gray-700">
+                  <input
+                    type="checkbox"
+                    checked={uponRequest}
+                    onChange={(event) => {
+                      const on = event.target.checked;
+                      setUponRequest(on);
+                      if (on) setQuantity('0');
+                    }}
+                    className="h-4 w-4 accent-purple-600"
+                  />
+                  Upon request
+                </label>
+                <p className="mt-1 text-xs text-gray-500">
+                  You can type a Quantity stock or select &apos;Upon request&apos;
+                </p>
+              </div>
             </div>
 
             <Field label="Description">
@@ -746,6 +784,47 @@ export default function ProductForm({ productId }: Props) {
                 className={`${inputClass} min-h-32 resize-y`}
               />
             </Field>
+
+            <Field label="Link to other info">
+              <input
+                type="url"
+                value={infoLink}
+                onChange={(event) => setInfoLink(event.target.value)}
+                placeholder="https://…"
+                maxLength={500}
+                className={inputClass}
+              />
+            </Field>
+
+            {isHardwareForm ? (
+              <fieldset className="min-w-0">
+                <legend className="mb-2 block text-sm font-medium text-gray-700">
+                  Movesbook compatibility
+                </legend>
+                <div className="flex flex-col gap-2 sm:flex-row sm:gap-6">
+                  <label className="inline-flex items-center gap-2 text-sm text-gray-800">
+                    <input
+                      type="radio"
+                      name="movesbookCompatible"
+                      checked={movesbookCompatible === 'compatible'}
+                      onChange={() => setMovesbookCompatible('compatible')}
+                      className="h-4 w-4 accent-purple-600"
+                    />
+                    Compatible Movesbook
+                  </label>
+                  <label className="inline-flex items-center gap-2 text-sm text-gray-800">
+                    <input
+                      type="radio"
+                      name="movesbookCompatible"
+                      checked={movesbookCompatible === 'not_yet'}
+                      onChange={() => setMovesbookCompatible('not_yet')}
+                      className="h-4 w-4 accent-purple-600"
+                    />
+                    Not yet compatible Movesbook
+                  </label>
+                </div>
+              </fieldset>
+            ) : null}
 
             <Field label="Product image">
               <input

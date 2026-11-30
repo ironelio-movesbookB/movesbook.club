@@ -9,6 +9,7 @@ import {
 import { getProcedureDirection, procedureTypologyFor } from '@/lib/procedures/registry';
 import { procedureSubscriber } from '@/lib/procedures/subscriberOverride';
 import { loadToBeVerifiedPaymentIds } from '@/lib/procedures/paymentVerification';
+import { loadMoneyTransferSummaries } from '@/lib/procedures/moneyTransferStorage';
 import { PROCEDURE_TYPE_CODES } from '@/lib/procedures/types';
 import type { ClubAuthContext } from '@/lib/procedures/types';
 import { fetchClubStaffOperators } from '@/lib/procedures/clubOperators';
@@ -952,9 +953,13 @@ export async function listUnifiedProductSales(
             name,
             quantity: quantity > 0 ? quantity : 1,
             productId: text(item.productId) || undefined,
+            price: num(item.price),
           };
         })
-        .filter((line): line is { name: string; quantity: number; productId?: string } => Boolean(line));
+        .filter(
+          (line): line is { name: string; quantity: number; productId?: string; price: number } =>
+            Boolean(line),
+        );
       const productCount = num(meta.productCount) || purchaseLines.reduce((sum, line) => sum + line.quantity, 0);
       const online = text(meta.source).toLowerCase() === 'online';
       items.push({
@@ -1091,8 +1096,15 @@ export async function listProductSaleLines(
         lines.push({ productId: text(meta.productId), name: text(meta.productName) || '-', quantity: 1, price: row.totalAmount });
       }
       const subtotal = lines.reduce((sum, line) => sum + line.price * line.quantity, 0);
-      const paidRatio = subtotal > 0 ? row.totalAmount / subtotal : 1;
+      const orderTotal = row.totalAmount > 0 ? row.totalAmount : subtotal;
+      const paidRatio = orderTotal > 0 ? row.paidAmount / orderTotal : 0;
+      const restRatio = orderTotal > 0 ? row.balanceAmount / orderTotal : 0;
       const saleSector = text(meta.sector) || text(meta.sectorName);
+      const customerMeta =
+        meta.customer && typeof meta.customer === 'object' && !Array.isArray(meta.customer)
+          ? (meta.customer as Record<string, unknown>)
+          : null;
+      const customerPhoto = customerMeta ? text(customerMeta.photoUrl) : '';
 
       lines.forEach((line, index) => {
         if (productId && line.productId !== productId) return;
@@ -1104,7 +1116,7 @@ export async function listProductSaleLines(
           memberId: row.memberId,
           userId: row.memberId,
           name: row.memberName,
-          image: row.memberImage,
+          image: customerPhoto || row.memberImage,
           description: product?.imageUrl || '',
           course: line.quantity > 1 ? `${line.name} × ${line.quantity}` : line.name,
           insertDate: row.recordDate,
@@ -1115,7 +1127,7 @@ export async function listProductSaleLines(
           category: displaySellingNumber(meta.sellingNumber) || '-',
           service: invoiceByRecord.get(row.id) || text(meta.invoiceNumber) || '-',
           operator: online ? 'Online shop' : row.operatorName || '-',
-          rest: row.balanceAmount,
+          rest: Math.round(value * restRatio * 100) / 100,
           status: sellingListStatus(row),
           source: 'procedure',
         });
@@ -1493,6 +1505,30 @@ export async function listCashMovements(
   await pushPayments(PROCEDURE_TYPE_CODES.EVENT_SUBSCRIPTION, 'evin-');
   await pushPayments(PROCEDURE_TYPE_CODES.EXPENSE, 'out-');
 
+  // To-be-verified payments stay out of Cash movements
+  // until confirmed (Archive of Payments still lists them).
+  const cashPaymentIds = items
+    .map((row) => String(row.paymentId ?? ''))
+    .filter(Boolean);
+  const unverifiedCash = await loadToBeVerifiedPaymentIds(cashPaymentIds);
+  if (unverifiedCash.size > 0) {
+    for (let i = items.length - 1; i >= 0; i -= 1) {
+      const pid = String(items[i]?.paymentId ?? '');
+      if (pid && unverifiedCash.has(pid)) items.splice(i, 1);
+    }
+  }
+
+  // Attach money-transfer summary; show bank name in the Operator column when present.
+  const cashMt = await loadMoneyTransferSummaries(
+    items.map((row) => String(row.paymentId ?? '')).filter(Boolean),
+  );
+  for (const row of items) {
+    const mt = cashMt.get(String(row.paymentId ?? ''));
+    if (!mt) continue;
+    row.moneyTransfer = mt;
+    if (mt.bankName) row.operator = mt.bankName;
+  }
+
   if (direction === 'all' || direction === 'OUT') {
     try {
       const { listStaffArchiveCash } =
@@ -1677,12 +1713,35 @@ function deadlineRecordRow(
   r: UnifiedDeadlineRecord,
 ): Record<string, unknown> {
   const meta = r.metadata ?? {};
+  // Product deadlines: show selling number — not the long product-name list.
   const primary =
-    String(
-      meta.serviceName ?? meta.productName ?? meta.expenseName ?? meta.debtLabel ?? meta.eventName ?? ''
-    ).trim() || '-';
+    procedureType === PROCEDURE_TYPE_CODES.PRODUCT_SALE
+      ? displaySellingNumber(meta.sellingNumber) || '-'
+      : String(
+          meta.serviceName ??
+            meta.productName ??
+            meta.expenseName ??
+            meta.debtLabel ??
+            meta.eventName ??
+            '',
+        ).trim() || '-';
   const subscriber = procedureSubscriber(meta);
   const secondary = String(meta.sectorName ?? meta.typologyName ?? '').trim() || '';
+  const purchaseLines = Array.isArray(meta.products)
+    ? meta.products.flatMap((entry) => {
+        if (!entry || typeof entry !== 'object') return [];
+        const line = entry as Record<string, unknown>;
+        const name = String(line.name ?? '').trim();
+        if (!name) return [];
+        return [
+          {
+            name,
+            quantity: Math.max(1, Math.floor(Number(line.quantity) || 1)),
+            price: Number.isFinite(Number(line.price)) ? Number(line.price) : undefined,
+          },
+        ];
+      })
+    : [];
   const recurrence = meta.expenseRecurrence;
   const isScheduledExpense =
     recurrence !== null &&
@@ -1721,6 +1780,10 @@ function deadlineRecordRow(
       (meta.isRecurringOccurrence === true || isScheduledExpense),
     procedureRecordId: r.id,
     service: primary,
+    category:
+      procedureType === PROCEDURE_TYPE_CODES.PRODUCT_SALE ? primary : undefined,
+    purchaseLines:
+      procedureType === PROCEDURE_TYPE_CODES.PRODUCT_SALE ? purchaseLines : undefined,
     course: secondary || undefined,
     insertDate: r.recordDate,
     expirationDate: r.dueDate ?? r.recordDate,
@@ -1934,10 +1997,20 @@ export async function listUnifiedPayments(
     }
   }
 
-  const unverified = await loadToBeVerifiedPaymentIds(
-    items.map((row) => String(row.id)),
-  );
-  for (const row of items) row.toBeVerified = unverified.has(String(row.id));
+  const paymentIds = items.map((row) => String(row.id));
+  const [unverified, moneyTransfers] = await Promise.all([
+    loadToBeVerifiedPaymentIds(paymentIds),
+    loadMoneyTransferSummaries(paymentIds),
+  ]);
+  for (const row of items) {
+    const id = String(row.id);
+    row.toBeVerified = unverified.has(id);
+    const mt = moneyTransfers.get(id);
+    if (!mt) continue;
+    row.moneyTransfer = mt;
+    // Operator column shows the bank name from money-transfer details when present.
+    if (mt.bankName) row.operator = mt.bankName;
+  }
   const listed = params.toBeVerified
     ? items.filter((row) => row.toBeVerified)
     : items;
