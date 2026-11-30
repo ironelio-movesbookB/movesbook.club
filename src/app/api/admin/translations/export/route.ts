@@ -50,8 +50,8 @@ export async function POST(request: NextRequest) {
     i18nContent += `    const englishStrings: LanguageStrings = {\n`;
     
     for (const key of englishKeys) {
-      const value = englishData[key].replace(/'/g, "\\'");
-      i18nContent += `        '${key}': '${value}',\n`;
+      // JSON.stringify → valid JS string literals (newlines, quotes, backslashes).
+      i18nContent += `        ${JSON.stringify(key)}: ${JSON.stringify(englishData[key] ?? '')},\n`;
     }
     
     i18nContent += `    };\n\n`;
@@ -102,8 +102,7 @@ export async function POST(request: NextRequest) {
       translationsContent += `  return {\n`;
       
       for (const key of englishKeys) {
-        const value = (langData[key] || '').replace(/'/g, "\\'");
-        translationsContent += `    '${key}': '${value}',\n`;
+        translationsContent += `    ${JSON.stringify(key)}: ${JSON.stringify(langData[key] ?? '')},\n`;
       }
       
       translationsContent += `  };\n`;
