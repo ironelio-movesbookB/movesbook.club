@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useState, type ReactNode } from 'react';
-import { Pencil, X } from 'lucide-react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
+import { BookOpen, Check, Copy, Pencil, X } from 'lucide-react';
 import FaqMetaForm, { type FaqMetaValues } from '@/components/faqs/admin/FaqMetaForm';
 import { faqAdminFetch } from '@/lib/faqs/faqClient';
 import { FAQ_CHAPTER_COLORS, type FaqAdminRowDto } from '@/lib/faqs/faqConstants';
@@ -9,12 +9,15 @@ import type { FaqDetailDto } from '@/lib/faqs/faqService';
 
 export function FaqModal({
   title,
+  titleExtra,
   onClose,
   children,
   width = 'max-w-lg',
   headerClass = 'bg-white text-[#2b54c5] text-center',
 }: {
   title: string;
+  /** Second header line (e.g. the FAQ title + sub-title). */
+  titleExtra?: ReactNode;
   onClose: () => void;
   children: ReactNode;
   width?: string;
@@ -32,8 +35,9 @@ export function FaqModal({
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
       <div role="dialog" aria-modal="true" aria-label={title} className={`w-full ${width} overflow-hidden rounded-lg bg-[#e6e6e6] shadow-2xl`}>
-        <div className={`relative px-4 py-3 text-lg ${headerClass}`}>
+        <div className={`relative px-10 py-3 text-lg ${headerClass}`}>
           {title}
+          {titleExtra}
           <button
             type="button"
             onClick={onClose}
@@ -148,18 +152,76 @@ export function FaqEditModal({
   );
 }
 
+type LinkedFaq = { id: string; code: string; title: string; subtitle: string };
+
+/** 📖 under a URL: the FAQs linked to that page; each opens its full-page display in a new tab. */
+function LinkedFaqsList({ url, currentFaqId }: { url: string; currentFaqId: string }) {
+  const [faqs, setFaqs] = useState<LinkedFaq[] | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    faqAdminFetch<{ faqs: LinkedFaq[] }>(`/api/admin/faqs/linked?${new URLSearchParams({ url })}`)
+      .then((d) => setFaqs(d.faqs))
+      .catch((e) => setError(e.message));
+  }, [url]);
+
+  if (!faqs) return <p className="px-2 py-1 text-xs text-gray-500">{error || 'Loading…'}</p>;
+  if (!faqs.length) {
+    return <p className="px-2 py-1 text-xs text-gray-500">No FAQs saved for this page yet (press Save first).</p>;
+  }
+  return (
+    <ul className="space-y-0.5 px-2 py-1">
+      {faqs.map((f) => (
+        <li key={f.id}>
+          <a
+            href={`/faqs/view/${encodeURIComponent(f.id)}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-xs text-blue-700 hover:underline"
+          >
+            <strong>{f.title || f.code}</strong>
+            {f.subtitle ? ` - ${f.subtitle}` : ''}
+          </a>
+          {f.id === currentFaqId ? <span className="ml-1 text-[11px] text-gray-500">(this FAQ)</span> : null}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** "Movesbook FAQ-related pages": the pages where this FAQ is shown by "FAQs of the Page". */
 export function FaqPagesModal({ faqId, onClose }: { faqId: string; onClose: () => void }) {
   const [pages, setPages] = useState<string[] | null>(null);
+  const [heading, setHeading] = useState<{ title: string; subtitle: string } | null>(null);
   const [editing, setEditing] = useState<number | null>(null);
+  const [openList, setOpenList] = useState<number | null>(null);
+  const [copied, setCopied] = useState<number | null>(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     faqAdminFetch<{ faq: FaqDetailDto }>(`/api/admin/faqs/items/${encodeURIComponent(faqId)}`)
-      .then((d) => setPages(d.faq.pages.map((p) => p.url)))
+      .then((d) => {
+        setPages(d.faq.pages.map((p) => p.url));
+        setHeading({ title: d.faq.title || d.faq.code, subtitle: d.faq.subtitle });
+      })
       .catch((e) => setError(e.message));
   }, [faqId]);
+
+  const copy = async (url: string, i: number) => {
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      // Fallback for http:// pages where the Clipboard API is unavailable.
+      const ta = document.createElement('textarea');
+      ta.value = url;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    setCopied(i);
+    setTimeout(() => setCopied((c) => (c === i ? null : c)), 1500);
+  };
 
   const save = async () => {
     if (!pages) return;
@@ -180,8 +242,16 @@ export function FaqPagesModal({ faqId, onClose }: { faqId: string; onClose: () =
   return (
     <FaqModal
       title="Movesbook FAQ-related pages"
+      titleExtra={
+        heading ? (
+          <span className="block text-sm font-normal">
+            <strong>{heading.title}</strong>
+            {heading.subtitle ? ` - ${heading.subtitle}` : ''}
+          </span>
+        ) : null
+      }
       onClose={onClose}
-      width="max-w-2xl"
+      width="max-w-3xl"
       headerClass="bg-[#0ea5e9] text-white text-center font-bold"
     >
       <div className="rounded bg-white p-3">
@@ -192,7 +262,7 @@ export function FaqPagesModal({ faqId, onClose }: { faqId: string; onClose: () =
             <thead>
               <tr className="bg-gray-300 text-gray-800">
                 <th className="px-2 py-2 text-center">URL</th>
-                <th className="w-24 px-2 py-2 text-center">Actions</th>
+                <th className="w-40 px-2 py-2 text-center">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -202,7 +272,8 @@ export function FaqPagesModal({ faqId, onClose }: { faqId: string; onClose: () =
                 </tr>
               ) : null}
               {pages.map((url, i) => (
-                <tr key={i} className="border-b border-gray-200">
+                <Fragment key={i}>
+                <tr className="border-b border-gray-200">
                   <td className="px-2 py-1.5">
                     {editing === i ? (
                       <input
@@ -218,21 +289,45 @@ export function FaqPagesModal({ faqId, onClose }: { faqId: string; onClose: () =
                       <span className="break-all">{url || <em className="text-gray-400">empty</em>}</span>
                     )}
                   </td>
-                  <td className="px-2 py-1.5 text-center">
+                  <td className="whitespace-nowrap px-2 py-1.5 text-center">
+                    <button
+                      type="button"
+                      aria-label="FAQs linked to this URL"
+                      title="FAQs linked to this URL"
+                      aria-expanded={openList === i}
+                      disabled={!url.trim()}
+                      onClick={() => setOpenList((o) => (o === i ? null : i))}
+                      className={`mr-1 rounded p-1 hover:bg-gray-100 disabled:opacity-40 ${openList === i ? 'bg-gray-200' : ''}`}
+                    >
+                      <BookOpen className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Copy url"
+                      title={copied === i ? 'Copied!' : 'Copy URL'}
+                      disabled={!url.trim()}
+                      onClick={() => copy(url, i)}
+                      className="mr-1 rounded p-1 hover:bg-gray-100 disabled:opacity-40"
+                    >
+                      {copied === i ? <Check className="h-4 w-4 text-green-700" /> : <Copy className="h-4 w-4" />}
+                    </button>
                     <button
                       type="button"
                       aria-label="Edit url"
+                      title="Edit URL"
                       onClick={() => setEditing(i)}
-                      className="mr-2 rounded p-1 hover:bg-gray-100"
+                      className="mr-1 rounded p-1 hover:bg-gray-100"
                     >
                       <Pencil className="h-4 w-4" />
                     </button>
                     <button
                       type="button"
                       aria-label="Remove url"
+                      title="Remove URL"
                       onClick={() => {
                         setPages((p) => p!.filter((_, j) => j !== i));
                         setEditing(null);
+                        setOpenList(null);
                       }}
                       className="rounded bg-red-700 p-1 text-white hover:bg-red-800"
                     >
@@ -240,6 +335,14 @@ export function FaqPagesModal({ faqId, onClose }: { faqId: string; onClose: () =
                     </button>
                   </td>
                 </tr>
+                {openList === i && url.trim() ? (
+                  <tr className="border-b border-gray-200 bg-gray-50">
+                    <td colSpan={2}>
+                      <LinkedFaqsList url={url} currentFaqId={faqId} />
+                    </td>
+                  </tr>
+                ) : null}
+                </Fragment>
               ))}
             </tbody>
           </table>

@@ -74,7 +74,7 @@ export default function FaqFullPageClient({ id }: { id: string }) {
             <strong>Code:</strong> {faq.code}
           </p>
           <p className={row}>
-            <strong>Document Type:</strong>{' '}
+            <strong>Page linked:</strong>{' '}
             {faq.url ? (
               <a
                 href={faq.url}

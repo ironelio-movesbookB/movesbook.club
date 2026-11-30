@@ -208,6 +208,8 @@ export default function ManagedEntityDashboardBanner({
               </button>
               <button
                 type="button"
+                onClick={() => window.open('/faqs', '_blank', 'noopener')}
+                title="Open the FAQs"
                 className="text-gray-300 hover:text-white transition-colors whitespace-nowrap shrink-0"
               >
                 FAQ

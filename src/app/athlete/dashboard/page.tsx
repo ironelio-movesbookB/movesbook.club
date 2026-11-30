@@ -801,6 +801,8 @@ function AthleteDashboardContent() {
                   </button>
                   <button
                     type="button"
+                    onClick={() => window.open('/faqs', '_blank', 'noopener')}
+                    title="Open the FAQs"
                     className="bg-transparent border-0 text-sm font-sans text-yellow-400 hover:text-yellow-300 whitespace-nowrap shrink-0 font-medium cursor-pointer rounded px-1 py-0.5 -mx-1 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-yellow-400/70 focus-visible:ring-offset-2 focus-visible:ring-offset-gray-800"
                   >
                     FAQ
