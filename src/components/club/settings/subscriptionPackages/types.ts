@@ -14,11 +14,26 @@ export type PackageService = {
   orderPosition: number;
 };
 
+/** The list price a package is built on ("Subscription of reference"). */
+export type SubscriptionReference = {
+  subscriptionName: string;
+  /** Cost with the discount applied (while the discount is valid). */
+  cost: number;
+  durationMonths: number | null;
+  accesses: number | null;
+  relatedDays: number | null;
+  maxAccesses: number | null;
+};
+
 export type ListpriceSummary = {
   id: string;
   typologyId: string;
   typologyName: string;
   subscriptionName: string;
+  cost: string;
+  discount: string;
+  expiryDate: string;
+  reference: SubscriptionReference;
 };
 
 export type PackageDetail = {
@@ -28,6 +43,7 @@ export type PackageDetail = {
   putTable: boolean;
   serviceIds: string[];
   packageFeature: string;
+  packageCost: string;
 };
 
 export type PackageDetailResponse = {
@@ -44,9 +60,17 @@ export type PackageTableRow = {
   typologyName: string;
   subscriptionName: string;
   packageFeature: string;
-  totalCost: number;
+  /** Package cost typed by the operator; null when not set yet. */
+  totalCost: number | null;
+  reference: SubscriptionReference;
   serviceIds: string[];
 };
+
+/** "81" / "81.50" followed by "€" (EUR) or the currency code. */
+export function formatMoney(value: number, currency: string): string {
+  const amount = Number.isInteger(value) ? String(value) : value.toFixed(2);
+  return currency === 'EUR' ? `${amount}€` : `${amount} ${currency}`;
+}
 
 export async function authFetch<T>(url: string, init: RequestInit = {}): Promise<T> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;

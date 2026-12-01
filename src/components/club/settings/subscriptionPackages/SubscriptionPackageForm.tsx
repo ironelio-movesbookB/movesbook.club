@@ -8,11 +8,12 @@ import { CSS } from '@dnd-kit/utilities';
 import { ArrowLeft, GripVertical, Loader2, RotateCcw, Save } from 'lucide-react';
 import ClubSettingsTypologyTabs from '@/components/club/settings/ClubSettingsTypologyTabs';
 import ListpriceEditSubTabs, { PRICELIST_PATH } from './ListpriceEditSubTabs';
-import { authFetch, type PackageDetailResponse, type PackageService } from './types';
+import { authFetch, formatMoney, type PackageDetailResponse, type PackageService } from './types';
 import StatusToast, { type Toast } from './StatusToast';
 
 type Draft = {
   packageName: string;
+  packageCost: string;
   putTable: boolean;
   selected: Set<string>;
   order: string[];
@@ -21,6 +22,7 @@ type Draft = {
 function draftFrom(data: PackageDetailResponse): Draft {
   return {
     packageName: data.package.packageName,
+    packageCost: data.package.packageCost ?? '',
     putTable: data.package.putTable,
     selected: new Set(data.package.serviceIds),
     order: data.services.map((s) => s.id)
@@ -66,6 +68,7 @@ export default function SubscriptionPackageForm({ listpriceId }: { listpriceId: 
           body: JSON.stringify({
             listpriceId,
             packageName: next.packageName,
+            packageCost: next.packageCost,
             putTable: next.putTable,
             serviceIds: next.order.filter((id) => next.selected.has(id)),
             viewOrder: next.order
@@ -99,6 +102,10 @@ export default function SubscriptionPackageForm({ listpriceId }: { listpriceId: 
     );
   }
 
+  const currency = data.services.find((s) => s.currencyCode)?.currencyCode || 'EUR';
+  const subscriptionCost = data.listprice.reference?.cost ?? (Number(data.listprice.cost) || 0);
+  const baseCost = Number(data.listprice.cost) || 0;
+  const discountApplied = subscriptionCost !== baseCost;
   const servicesById = new Map(data.services.map((s) => [s.id, s]));
   const orderedServices = draft.order.map((id) => servicesById.get(id)).filter(Boolean) as PackageService[];
 
@@ -140,7 +147,7 @@ export default function SubscriptionPackageForm({ listpriceId }: { listpriceId: 
         <div className="space-y-4 p-4">
           <div className="rounded-md border border-gray-200 p-4">
             <h2 className="text-sm font-semibold uppercase text-gray-600">Select Price List</h2>
-            <div className="mt-3 grid gap-2 md:grid-cols-[180px_1fr] md:items-center">
+            <div className="mt-3 grid gap-2 md:grid-cols-[180px_1fr_auto] md:items-center">
               <label htmlFor="pricelist-selector" className="text-sm font-medium text-gray-700">
                 Price List
               </label>
@@ -156,6 +163,16 @@ export default function SubscriptionPackageForm({ listpriceId }: { listpriceId: 
                   </option>
                 ))}
               </select>
+              <div
+                className="flex h-10 min-w-[9rem] items-center justify-center gap-2 rounded-md border border-gray-300 bg-gray-50 px-3 text-sm"
+                title="Cost of the related subscription (with its discount)"
+              >
+                <span className="text-gray-500">Cost</span>
+                <span className="font-bold text-gray-900">{formatMoney(subscriptionCost, currency)}</span>
+                {discountApplied && (
+                  <span className="text-xs text-gray-500 line-through">{formatMoney(baseCost, currency)}</span>
+                )}
+              </div>
             </div>
           </div>
         </div>
@@ -170,8 +187,21 @@ export default function SubscriptionPackageForm({ listpriceId }: { listpriceId: 
                 value={draft.packageName}
                 maxLength={255}
                 onChange={(e) => setDraft({ ...draft, packageName: e.target.value })}
-                className="h-9 w-56 rounded-md border border-gray-300 px-3 text-sm"
+                placeholder="Type here your package name and save"
+                className="h-9 w-72 rounded-md border border-gray-300 px-3 text-sm placeholder:text-gray-400"
               />
+            </label>
+            <label className="flex items-center gap-2 font-medium text-gray-700" title="Total cost of the package shown in the Subscription packages table">
+              Package cost :
+              <input
+                value={draft.packageCost}
+                inputMode="decimal"
+                maxLength={12}
+                onChange={(e) => setDraft({ ...draft, packageCost: e.target.value.replace(/[^\d.,]/g, '') })}
+                placeholder="0.00"
+                className="h-9 w-24 rounded-md border border-gray-300 px-3 text-right text-sm placeholder:text-gray-400"
+              />
+              <span className="text-gray-500">{currency}</span>
             </label>
             <label className="flex items-center gap-2 text-gray-700">
               <input

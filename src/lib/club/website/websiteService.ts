@@ -314,6 +314,60 @@ export type PublicSiteData = {
   socials: Partial<Record<WebsiteSocialKey, string>>;
 };
 
+/** Hero banner of the club website, reused on other public pages (e.g. the shared subscription packages). */
+export type PublicSiteBanner = {
+  name: string;
+  logoUrl: string | null;
+  coverUrl: string | null;
+  location: string;
+  sports: string[];
+  foundedYear: number;
+  members: number;
+  staff: number;
+  /** "/site/<slug>": the website address saved by the club, or the suggested one when not set up yet. */
+  sitePath: string;
+  /** The club has saved and published its website (otherwise /site/<slug> shows "not available"). */
+  siteAvailable: boolean;
+  labels: { members: string; staff: string; since: string };
+};
+
+export async function getPublicSiteBanner(orgId: string): Promise<PublicSiteBanner | null> {
+  const org = await findPublicOrg(orgId);
+  if (!org) return null;
+  await ensureWebsiteTable();
+  const ws: WebsiteWorkspace = { kind: org.kind, id: org.id };
+  const meta = parseClubDescriptionMeta(org.description);
+  const language = await resolvePublicLanguage(null, org.ownerId);
+  const [{ settings, saved }, texts, members, staff] = await Promise.all([
+    getWebsiteSettings(ws),
+    loadPublicTexts(WEBSITE_PUBLIC_TEXTS, WEBSITE_TEXTS_CATEGORY, language),
+    org.kind === 'club'
+      ? prisma.clubMember.count({ where: { clubId: org.id } })
+      : prisma.teamMember.count({ where: { teamId: org.id } }),
+    org.kind === 'club'
+      ? prisma.clubStaff.count({ where: { clubId: org.id } })
+      : prisma.teamStaff.count({ where: { teamId: org.id } }),
+  ]);
+  const card = publicOrgCard(org);
+  return {
+    name: org.name,
+    logoUrl: card.logoUrl,
+    coverUrl: settings.coverUrl || card.bannerUrl,
+    location: [org.location, meta.province, meta.country].map((v) => (v ?? '').trim()).filter(Boolean).join(', '),
+    sports: Array.isArray(meta.sports) ? meta.sports.filter((s) => typeof s === 'string' && s.trim()) : [],
+    foundedYear: org.createdAt.getFullYear(),
+    members,
+    staff,
+    sitePath: `/site/${encodeURIComponent(settings.slug)}`,
+    siteAvailable: saved && settings.enabled,
+    labels: {
+      members: texts.web_members || 'Members',
+      staff: texts.web_staff || 'Staff and coaches',
+      since: texts.web_since || 'Since',
+    },
+  };
+}
+
 async function tableColumns(table: string): Promise<Map<string, string>> {
   const rows = await prisma.$queryRawUnsafe<Array<{ COLUMN_NAME: string; DATA_TYPE: string }>>(
     `SELECT COLUMN_NAME, DATA_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`,

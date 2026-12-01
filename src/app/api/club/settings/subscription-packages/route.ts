@@ -4,6 +4,7 @@ import {
   fetchPackagesTable,
   getAuthorizedContext,
   text,
+  updatePackageOrder,
   updateServiceOrder
 } from '@/lib/clubSubscriptionPackages.server';
 
@@ -22,12 +23,23 @@ export async function GET(request: NextRequest) {
   }
 }
 
-/** Column drag & drop: persist service order_position. Legacy: update_special_service_order. */
+/**
+ * Column drag & drop: persist service order_position (legacy update_special_service_order).
+ * Row drag & drop: `packageOrders` = package ids top to bottom.
+ */
 export async function PUT(request: NextRequest) {
   try {
     const context = await getAuthorizedContext(request);
     if ('error' in context) return context.error;
     const body = await request.json().catch(() => ({}));
+    if (Array.isArray(body.packageOrders)) {
+      const ids = body.packageOrders.map((id: unknown) => text(id)).filter(Boolean);
+      if (ids.length === 0) {
+        return NextResponse.json({ success: false, error: 'No order data provided' }, { status: 400 });
+      }
+      const count = await updatePackageOrder(context, ids);
+      return NextResponse.json({ success: true, count });
+    }
     if (!Array.isArray(body.serviceOrders) || body.serviceOrders.length === 0) {
       return NextResponse.json({ success: false, error: 'No order data provided' }, { status: 400 });
     }

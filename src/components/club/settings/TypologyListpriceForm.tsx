@@ -111,6 +111,8 @@ export default function TypologyListpriceForm({ mode, listpriceId, initialTypolo
   const [loading, setLoading] = useState(mode === 'edit');
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // Typology the page was opened with: Back returns to its list prices even if the dropdown is changed without saving.
+  const [backTypologyId, setBackTypologyId] = useState(initialTypologyId);
 
   useEffect(() => {
     let cancelled = false;
@@ -131,6 +133,7 @@ export default function TypologyListpriceForm({ mode, listpriceId, initialTypolo
         setTypologies(Array.isArray(data.typologies) ? data.typologies : []);
         if (mode === 'edit' && data.listprice) {
           setForm({ ...createEmptyListpriceForm(), ...data.listprice });
+          setBackTypologyId(String(data.listprice.typologyId ?? ''));
         } else if (initialTypologyId) {
           setForm((c) => ({ ...c, typologyId: initialTypologyId }));
         }
@@ -206,6 +209,9 @@ export default function TypologyListpriceForm({ mode, listpriceId, initialTypolo
     );
   }
 
+  // Back to the list prices of the typology being edited (not the first typology).
+  const backHref = backTypologyId ? `${LIST_PATH}?typologyId=${encodeURIComponent(backTypologyId)}` : LIST_PATH;
+
   return (
     <div className="p-4 lg:p-6">
       <section className="rounded-md border border-gray-200 bg-white shadow-sm">
@@ -218,7 +224,7 @@ export default function TypologyListpriceForm({ mode, listpriceId, initialTypolo
             </h1>
             <button
               type="button"
-              onClick={() => router.push(LIST_PATH)}
+              onClick={() => router.push(backHref)}
               className="inline-flex items-center gap-2 rounded-md border border-gray-300 px-3 py-2 text-sm font-semibold"
             >
               <ArrowLeft className="h-4 w-4" />
@@ -423,7 +429,7 @@ export default function TypologyListpriceForm({ mode, listpriceId, initialTypolo
           </div>
 
           <div className="flex justify-end gap-2 bg-gray-50 px-4 py-4">
-            <button type="button" onClick={() => router.push(LIST_PATH)} className="rounded-md border px-4 py-2 text-sm font-semibold">
+            <button type="button" onClick={() => router.push(backHref)} className="rounded-md border px-4 py-2 text-sm font-semibold">
               Cancel
             </button>
             <button
