@@ -3,13 +3,34 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { closestCenter, DndContext, DragEndEvent, PointerSensor, useSensor, useSensors } from '@dnd-kit/core';
-import { arrayMove, horizontalListSortingStrategy, SortableContext, useSortable } from '@dnd-kit/sortable';
+import {
+  arrayMove,
+  horizontalListSortingStrategy,
+  SortableContext,
+  useSortable,
+  verticalListSortingStrategy
+} from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { Check, Copy, Loader2, MoveHorizontal, X } from 'lucide-react';
-import { authFetch, type PackageService, type PackageTableRow } from './types';
+import { Check, Copy, Flag, GripVertical, Loader2, MapPin, MoveHorizontal, Trophy, UserCog, Users, X } from 'lucide-react';
+import { authFetch, formatMoney, type PackageService, type PackageTableRow, type SubscriptionReference } from './types';
 import StatusToast, { type Toast } from './StatusToast';
 
-type TableResponse = { services: PackageService[]; packages: PackageTableRow[] };
+/** Club banner of the shared view (same as the hero of the club website). */
+type ClubBanner = {
+  name: string;
+  logoUrl: string | null;
+  coverUrl: string | null;
+  location: string;
+  sports: string[];
+  foundedYear: number;
+  members: number;
+  staff: number;
+  sitePath: string;
+  siteAvailable: boolean;
+  labels: { members: string; staff: string; since: string };
+};
+
+type TableResponse = { services: PackageService[]; packages: PackageTableRow[]; banner?: ClubBanner | null };
 
 type Props = {
   /** Authenticated club view (editable column order + Get link) or public shared view. */
@@ -33,6 +54,7 @@ export default function SubscriptionPackagesTable({ mode, fromPricelistId, share
   const [shareLink, setShareLink] = useState<string | null>(null);
   const [reordering, setReordering] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
+  const [banner, setBanner] = useState<ClubBanner | null>(null);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
 
   useEffect(() => {
@@ -52,6 +74,7 @@ export default function SubscriptionPackagesTable({ mode, fromPricelistId, share
         if (cancelled) return;
         setServices(data.services ?? []);
         setPackages(data.packages ?? []);
+        setBanner(data.banner ?? null);
       })
       .catch((e) => !cancelled && setLoadError(e instanceof Error ? e.message : 'Unable to load.'))
       .finally(() => !cancelled && setLoading(false));
@@ -102,6 +125,32 @@ export default function SubscriptionPackagesTable({ mode, fromPricelistId, share
     }
   };
 
+  /** Row drag & drop: vertical order of the packages, saved for the club. */
+  const handleRowDragEnd = async (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    const previous = packages;
+    const next = arrayMove(
+      packages,
+      packages.findIndex((p) => p.id === active.id),
+      packages.findIndex((p) => p.id === over.id)
+    );
+    setPackages(next);
+    setReordering(true);
+    try {
+      await authFetch('/api/club/settings/subscription-packages', {
+        method: 'PUT',
+        body: JSON.stringify({ packageOrders: next.map((p) => p.id) })
+      });
+      setToast({ type: 'success', message: 'Package order updated successfully' });
+    } catch {
+      setPackages(previous);
+      setToast({ type: 'error', message: 'Failed to update order. Changes reverted.' });
+    } finally {
+      setReordering(false);
+    }
+  };
+
   const generateLink = async () => {
     setToast({ type: 'info', message: 'Generating shareable link...' });
     try {
@@ -128,6 +177,7 @@ export default function SubscriptionPackagesTable({ mode, fromPricelistId, share
   return (
     <div className="p-4 lg:p-6">
       <StatusToast toast={toast} onClose={() => setToast(null)} />
+      {mode === 'shared' && banner && <ClubBannerHeader banner={banner} />}
       <section className="rounded-md border border-gray-200 bg-white shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-md bg-[#0060c0] px-4 py-2 text-sm font-bold text-white">
           <span>Subscription Packages</span>
@@ -158,17 +208,24 @@ export default function SubscriptionPackagesTable({ mode, fromPricelistId, share
           ) : services.length === 0 ? (
             <p className="py-10 text-center text-gray-500">No special services available.</p>
           ) : (
-            <div className={`overflow-x-auto ${reordering ? 'pointer-events-none opacity-70' : ''}`}>
-              <div className="max-h-[700px] overflow-y-auto">
-                <table className="w-full border-collapse text-sm">
+            // One scroll area for both directions: the header row stays on top and the
+            // "Special Packages" column stays on the left while scrolling (many services / packages).
+            <div className={`max-h-[700px] overflow-auto rounded border border-gray-200 ${reordering ? 'pointer-events-none opacity-70' : ''}`}>
+              <div>
+                <table className="w-full border-separate border-spacing-0 text-sm [&_td]:border-b [&_td]:border-r [&_td]:border-gray-300 [&_th]:border-b [&_th]:border-r [&_th]:border-gray-300">
                   <thead>
                     <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleColumnDragEnd}>
                       <SortableContext items={services.map((s) => s.id)} strategy={horizontalListSortingStrategy}>
                         <tr className="bg-gray-100">
-                          <th className="min-w-[150px] border border-gray-300 px-3 py-3 text-center font-bold text-red-600">
-                            Services
+                          <th className="sticky left-0 top-0 z-30 min-w-[170px] bg-gray-100 px-3 py-3 text-center font-bold text-red-600 shadow-[2px_0_4px_-2px_rgba(0,0,0,0.25)]">
+                            Special Packages
                           </th>
-                          <th className="min-w-[110px] border border-gray-300 px-3 py-3 text-center font-bold text-red-600">
+                          <th className="sticky top-0 z-20 min-w-[150px] bg-gray-100 px-3 py-3 text-center font-bold text-red-600">
+                            Subscription
+                            <br />
+                            of reference
+                          </th>
+                          <th className="sticky top-0 z-20 min-w-[110px] bg-gray-100 px-3 py-3 text-center font-bold text-red-600">
                             Total cost
                           </th>
                           {services.map((service) => (
@@ -183,54 +240,31 @@ export default function SubscriptionPackagesTable({ mode, fromPricelistId, share
                       </SortableContext>
                     </DndContext>
                   </thead>
-                  <tbody>
-                    {packages.length === 0 ? (
-                      <tr>
-                        <td colSpan={services.length + 2} className="px-4 py-8 text-center text-gray-500">
-                          No subscription packages found with &quot;put_table&quot; enabled.
-                        </td>
-                      </tr>
-                    ) : (
-                      packages.map((pkg) => {
-                        const selected = new Set(pkg.serviceIds);
-                        const active = pkg.id === activePackageId;
-                        return (
-                          <tr key={pkg.id} className="hover:bg-gray-50">
-                            <td
-                              onClick={() => setActivePackageId(pkg.id)}
-                              className={`cursor-pointer border border-gray-300 px-3 py-5 text-center text-base font-bold transition ${
-                                active ? 'bg-blue-50 text-blue-600' : 'hover:bg-blue-50 hover:text-blue-600'
-                              }`}
-                            >
-                              {pkg.packageName || pkg.subscriptionName}
+                  <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleRowDragEnd}>
+                    <SortableContext items={packages.map((p) => p.id)} strategy={verticalListSortingStrategy}>
+                      <tbody>
+                        {packages.length === 0 ? (
+                          <tr>
+                            <td colSpan={services.length + 3} className="px-4 py-8 text-center text-gray-500">
+                              No subscription packages found with &quot;put_table&quot; enabled.
                             </td>
-                            <td className="border border-gray-300 px-3 py-5 text-center text-lg font-bold text-[#52a962]">
-                              {pkg.totalCost.toFixed(2)} {currency}
-                            </td>
-                            {services.map((service) => (
-                              <td key={service.id} className="border border-gray-300 bg-white px-3 py-4 text-center">
-                                {selected.has(service.id) ? (
-                                  <div className="flex flex-col items-center gap-1">
-                                    <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#2ebd6b] text-white">
-                                      <Check className="h-5 w-5" strokeWidth={3} />
-                                    </span>
-                                    <span className="text-xs text-gray-800">{service.serviceName}</span>
-                                  </div>
-                                ) : (
-                                  <span
-                                    className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#f2474b] text-white"
-                                    aria-label={`${service.serviceName} not included`}
-                                  >
-                                    <X className="h-5 w-5" strokeWidth={3} />
-                                  </span>
-                                )}
-                              </td>
-                            ))}
                           </tr>
-                        );
-                      })
-                    )}
-                  </tbody>
+                        ) : (
+                          packages.map((pkg) => (
+                            <PackageRow
+                              key={pkg.id}
+                              pkg={pkg}
+                              services={services}
+                              currency={currency}
+                              active={pkg.id === activePackageId}
+                              draggable={editable && !reordering && packages.length > 1}
+                              onSelect={() => setActivePackageId(pkg.id)}
+                            />
+                          ))
+                        )}
+                      </tbody>
+                    </SortableContext>
+                  </DndContext>
                 </table>
               </div>
             </div>
@@ -332,6 +366,194 @@ export default function SubscriptionPackagesTable({ mode, fromPricelistId, share
   );
 }
 
+/**
+ * Banner of the club, as on its website (/site/<slug>). The logo and the name open the
+ * website's sponsors section in a new tab, only when the club has published its website.
+ */
+function ClubBannerHeader({ banner }: { banner: ClubBanner }) {
+  const siteHref = `${banner.sitePath}#sponsors`;
+  const linkTo = (content: React.ReactNode, className: string) =>
+    banner.siteAvailable ? (
+      <a href={siteHref} target="_blank" rel="noopener noreferrer" className={className} title={banner.name}>
+        {content}
+      </a>
+    ) : (
+      content
+    );
+  const stats: Array<{ Icon: typeof Users; value: string; label: string }> = [
+    { Icon: Users, value: banner.members.toLocaleString(), label: banner.labels.members },
+    { Icon: UserCog, value: banner.staff.toLocaleString(), label: banner.labels.staff },
+    { Icon: Flag, value: String(banner.foundedYear), label: banner.labels.since }
+  ];
+  return (
+    <header
+      className="mb-4 overflow-hidden rounded-md bg-gradient-to-br from-indigo-900 via-indigo-800 to-sky-700 text-white shadow-sm"
+      style={
+        banner.coverUrl
+          ? {
+              backgroundImage: `linear-gradient(rgba(15,23,42,.55), rgba(15,23,42,.75)), url(${banner.coverUrl})`,
+              backgroundSize: 'cover',
+              backgroundPosition: 'center'
+            }
+          : undefined
+      }
+    >
+      <div className="mx-auto max-w-6xl px-5 py-12 md:py-16">
+        {banner.logoUrl
+          ? linkTo(
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={banner.logoUrl}
+                alt={banner.name}
+                className={`mb-5 h-24 w-24 rounded-full bg-white object-contain p-1 shadow-lg ${
+                  banner.siteAvailable ? 'transition hover:scale-105' : ''
+                }`}
+              />,
+              'inline-block'
+            )
+          : null}
+        <h1 className="text-4xl font-extrabold md:text-6xl">{linkTo(banner.name, 'hover:underline')}</h1>
+        <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-white/90">
+          {banner.location ? (
+            <span className="inline-flex items-center gap-1.5">
+              <MapPin className="h-4 w-4" />
+              {banner.location}
+            </span>
+          ) : null}
+          {banner.sports.length ? (
+            <span className="inline-flex items-center gap-1.5">
+              <Trophy className="h-4 w-4" />
+              {banner.sports.join(' · ')}
+            </span>
+          ) : null}
+        </div>
+        <div className="mt-8 flex flex-wrap gap-3">
+          {stats.map(({ Icon, value, label }) => (
+            <div key={label} className="flex items-center gap-3 rounded-xl bg-white/15 px-4 py-2.5 backdrop-blur">
+              <Icon className="h-5 w-5" />
+              <div>
+                <div className="text-lg font-extrabold leading-none">{value}</div>
+                <div className="text-xs text-white/80">{label}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </header>
+  );
+}
+
+function PackageRow({
+  pkg,
+  services,
+  currency,
+  active,
+  draggable,
+  onSelect
+}: {
+  pkg: PackageTableRow;
+  services: PackageService[];
+  currency: string;
+  active: boolean;
+  draggable: boolean;
+  onSelect: () => void;
+}) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: pkg.id,
+    disabled: !draggable
+  });
+  const selected = new Set(pkg.serviceIds);
+
+  return (
+    <tr
+      ref={setNodeRef}
+      style={{ transform: CSS.Translate.toString(transform), transition }}
+      className={isDragging ? 'relative z-20 bg-blue-50 opacity-90 shadow-lg' : 'hover:bg-gray-50'}
+    >
+      <td
+        onClick={onSelect}
+        className={`sticky left-0 z-10 cursor-pointer px-3 py-5 text-center text-base font-bold shadow-[2px_0_4px_-2px_rgba(0,0,0,0.25)] transition ${
+          active ? 'bg-blue-50 text-blue-600' : 'bg-white hover:bg-blue-50 hover:text-blue-600'
+        }`}
+      >
+        <div className="flex items-center justify-center gap-2">
+          {draggable && (
+            <button
+              type="button"
+              onClick={(e) => e.stopPropagation()}
+              className="cursor-grab text-gray-500 hover:text-gray-800 active:cursor-grabbing"
+              aria-label={`Drag to move ${pkg.packageName || pkg.subscriptionName}`}
+              title="Drag to change the order of the packages"
+              {...attributes}
+              {...listeners}
+            >
+              <GripVertical className="h-5 w-5" />
+            </button>
+          )}
+          <span>{pkg.packageName || pkg.subscriptionName}</span>
+        </div>
+      </td>
+      <td className="px-3 py-3 text-center">
+        <ReferenceCell reference={pkg.reference} currency={currency} />
+      </td>
+      <td className="px-3 py-5 text-center text-lg font-bold text-[#52a962]">
+        {pkg.totalCost != null ? (
+          `${pkg.totalCost.toFixed(2)} ${currency}`
+        ) : (
+          <span className="text-sm font-normal text-gray-400" title="Type the package cost in the Subscription package tab">
+            —
+          </span>
+        )}
+      </td>
+      {services.map((service) => (
+        <td key={service.id} className="bg-white px-3 py-4 text-center">
+          {selected.has(service.id) ? (
+            <div className="flex flex-col items-center gap-1">
+              <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#2ebd6b] text-white">
+                <Check className="h-5 w-5" strokeWidth={3} />
+              </span>
+              <span className="text-xs text-gray-800">{service.serviceName}</span>
+            </div>
+          ) : (
+            <span
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#f2474b] text-white"
+              aria-label={`${service.serviceName} not included`}
+            >
+              <X className="h-5 w-5" strokeWidth={3} />
+            </span>
+          )}
+        </td>
+      ))}
+    </tr>
+  );
+}
+
+/** Name, cost (with discount), duration and accesses of the list price the package is built on. */
+function ReferenceCell({ reference, currency }: { reference: SubscriptionReference; currency: string }) {
+  const months = reference.durationMonths;
+  const days = reference.relatedDays;
+  const accesses =
+    reference.maxAccesses != null
+      ? `max ${reference.maxAccesses} accesses`
+      : reference.accesses != null
+        ? `${reference.accesses} ${reference.accesses === 1 ? 'access' : 'accesses'}${
+            days != null ? ` / ${days} ${days === 1 ? 'day' : 'days'}` : ''
+          }`
+        : '';
+  return (
+    <div className="space-y-0.5 leading-tight">
+      <div className="font-bold text-gray-900">{reference.subscriptionName}</div>
+      <div className="font-bold text-gray-900">{formatMoney(reference.cost, currency)}</div>
+      {months != null && (
+        <div className="font-semibold text-gray-900">
+          {months} {months === 1 ? 'month' : 'months'}
+        </div>
+      )}
+      {accesses && <div className="text-xs font-semibold text-red-600">{accesses}</div>}
+    </div>
+  );
+}
+
 function ServiceHeader({
   service,
   editable,
@@ -350,8 +572,8 @@ function ServiceHeader({
     <th
       ref={setNodeRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
-      className={`relative min-w-[150px] border border-gray-300 px-3 py-3 text-center align-middle ${
-        isDragging ? 'z-20 border-2 border-dashed border-blue-500 bg-blue-50 opacity-80' : 'hover:bg-gray-200'
+      className={`sticky top-0 min-w-[150px] px-3 py-3 text-center align-middle ${
+        isDragging ? 'z-30 border-2 border-dashed border-blue-500 bg-blue-50 opacity-80' : 'z-20 bg-gray-100 hover:bg-gray-200'
       }`}
     >
       {editable && (

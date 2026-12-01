@@ -5,6 +5,7 @@ import {
   fetchPricelistOptions,
   fetchSpecialServices,
   getAuthorizedContext,
+  normalizePackageCost,
   sanitizePackageFeature,
   text,
   upsertPackage
@@ -76,8 +77,17 @@ export async function PUT(request: NextRequest) {
       ? body.viewOrder.map((id: unknown) => text(id)).filter(Boolean)
       : [];
 
+    const packageCost = normalizePackageCost(body.packageCost);
+    if (packageCost === null) {
+      return NextResponse.json(
+        { success: false, error: 'The package cost must be a number (e.g. 81 or 81.50).' },
+        { status: 400 }
+      );
+    }
+
     await upsertPackage(context, listpriceId, {
       package_name: text(body.packageName).slice(0, 255),
+      package_cost: packageCost,
       put_table: body.putTable ? 'Y' : 'N',
       service_ids: serviceIds.join(','),
       view_order: viewOrder.map((id, index) => `${id}:${index + 1}`).join(',')
