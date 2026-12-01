@@ -314,7 +314,7 @@ function MemberSelfProfilePanelView({
     () => (activeMeta?.clubScoped ? [activeTab === 'pay-for' ? 'fee_payments' : 'members_app'] : []),
     [activeMeta?.clubScoped, activeTab],
   );
-  const sponsors = useSectionSponsors(selectedClubId, sponsorSections);
+  const { items: sponsors } = useSectionSponsors(selectedClubId, sponsorSections);
 
   return (
     <div className="min-w-0">

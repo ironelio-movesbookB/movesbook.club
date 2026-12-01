@@ -409,6 +409,10 @@ function TeamDashboardContent() {
               workoutPlanLabel="Team Workout Plan"
               context={activeTab === 'my-page' ? 'my-page' : 'my-club'}
               activeTab={activeTab}
+              athleteMyPageRightSidebar={activeTab === 'my-page'}
+              athleteMyClubRightSidebar={activeTab === 'my-entity'}
+              clubId={selectedTeamId}
+              orgKind="team"
             />
           )}
           

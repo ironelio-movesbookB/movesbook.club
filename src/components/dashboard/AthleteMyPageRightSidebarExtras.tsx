@@ -1,14 +1,27 @@
 'use client';
 
 import { Twitter, Facebook } from 'lucide-react';
+import HomepageSponsorsPanel from '@/components/club/sponsors/HomepageSponsorsPanel';
+import InternalEventsSidebarBlock from '@/components/dashboard/InternalEventsSidebarBlock';
 
 /**
  * Lower blocks under Quick Actions on the athlete dashboard (My Page tab).
  * Reused for CLUB accounts on /club/dashboard when My Page is selected to match that layout.
  */
-export default function AthleteMyPageRightSidebarExtras() {
+export default function AthleteMyPageRightSidebarExtras({
+  orgId = null,
+  orgKind = 'club',
+}: {
+  /** Club/team id for org-scoped User Homepage sponsors + internal events; omit to merge athlete memberships. */
+  orgId?: string | null;
+  orgKind?: 'club' | 'team';
+}) {
   return (
     <div className="mt-4">
+      <HomepageSponsorsPanel orgId={orgId} variant="sidebar" compact className="mb-4" />
+
+      <InternalEventsSidebarBlock orgId={orgId} orgKind={orgKind} />
+
       <div className="bg-gray-900 text-white px-3 py-2 text-xs font-bold tracking-wide">
         NEXT EVENTS
       </div>

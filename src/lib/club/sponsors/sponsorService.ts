@@ -7,6 +7,7 @@ import { getServerPublicDir } from '@/lib/serverPublicDir';
 import { toMediaApiPath } from '@/lib/uploadMediaUrl';
 import { sendIonosEmail } from '@/lib/ionosEmail';
 import {
+  DEFAULT_SPONSOR_HOMEPAGE,
   SPONSOR_IMAGE_EXTENSIONS,
   SPONSOR_MAX_IMAGE_BYTES,
   SPONSOR_MAX_PDF_BYTES,
@@ -14,11 +15,13 @@ import {
   addDaysYmd,
   contractStatusOf,
   isSponsorSectionKey,
+  parseSponsorHomepage,
   paymentsStatusOf,
   pickCurrentContract,
   todayYmd,
   type Sponsor,
   type SponsorContract,
+  type SponsorHomepageSettings,
   type SponsorListItem,
   type SponsorListSummary,
   type SponsorMediaKind,
@@ -141,6 +144,7 @@ export async function ensureSponsorTables(): Promise<void> {
   await ensureColumn('org_sponsor_payments', `pay_mode VARCHAR(64) NOT NULL DEFAULT ''`);
   await ensureColumn('org_sponsor_payments', `operator_username VARCHAR(191) NOT NULL DEFAULT ''`);
   await ensureColumn('org_sponsor_payments', `annotations TEXT NULL`);
+  await ensureColumn('org_sponsors', `homepage_json TEXT NULL`);
   tablesReady = true;
 }
 
@@ -236,6 +240,7 @@ type SponsorRow = {
   banner_path: string | null;
   logo_path: string | null;
   placements_json: string | null;
+  homepage_json: string | null;
   report_token: string;
   created_at: Date;
   updated_at: Date;
@@ -322,6 +327,7 @@ function toSponsor(r: SponsorRow, contractRows: ContractRow[], paymentRows: Paym
     email: r.email,
     phone: r.phone,
     address: r.address,
+    homepage: parseSponsorHomepage(r.homepage_json),
     bannerUrl: mediaUrl(r.banner_path),
     logoUrl: mediaUrl(r.logo_path),
     placements: parsePlacements(r.placements_json),
@@ -433,6 +439,7 @@ function cleanProfile(input: Partial<SponsorProfile>): SponsorProfile {
     email,
     phone: str(input.phone, 64),
     address: str(input.address, 255),
+    homepage: parseSponsorHomepage(input.homepage ?? DEFAULT_SPONSOR_HOMEPAGE),
   };
 }
 
@@ -443,8 +450,8 @@ export async function createSponsor(ws: SponsorWorkspace, input: Partial<Sponsor
   await prisma.$executeRawUnsafe(
     `INSERT INTO org_sponsors
        (id, workspace_kind, workspace_id, name, visible, landing_url, business_name, vat_code,
-        contact_name, email, phone, address, placements_json, report_token)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', ?)`,
+        contact_name, email, phone, address, placements_json, homepage_json, report_token)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', ?, ?)`,
     id,
     ws.kind,
     ws.id,
@@ -457,6 +464,7 @@ export async function createSponsor(ws: SponsorWorkspace, input: Partial<Sponsor
     p.email,
     p.phone,
     p.address,
+    JSON.stringify(p.homepage),
     randomBytes(24).toString('hex'),
   );
   return getSponsor(ws, id);
@@ -472,7 +480,7 @@ export async function updateSponsor(
     const p = cleanProfile(input.profile);
     await prisma.$executeRawUnsafe(
       `UPDATE org_sponsors SET name = ?, visible = ?, landing_url = ?, business_name = ?, vat_code = ?,
-         contact_name = ?, email = ?, phone = ?, address = ?, updated_at = ? WHERE id = ?`,
+         contact_name = ?, email = ?, phone = ?, address = ?, homepage_json = ?, updated_at = ? WHERE id = ?`,
       p.name,
       p.visible ? 1 : 0,
       p.landingUrl,
@@ -482,6 +490,7 @@ export async function updateSponsor(
       p.email,
       p.phone,
       p.address,
+      JSON.stringify(p.homepage),
       new Date(),
       id,
     );

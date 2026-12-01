@@ -7,6 +7,7 @@ import {
 } from '@/components/dashboard/wallRightColumn/shared';
 import SponsorSlot, { useSectionSponsors } from '@/components/club/sponsors/SponsorSlot';
 import type { SponsorSectionKey } from '@/lib/club/sponsors/sponsorConstants';
+import InternalEventsSidebarBlock from '@/components/dashboard/InternalEventsSidebarBlock';
 
 /** Month calendar moved from left sidebar Events into the My Club right column. */
 function EventsCalendarBlock() {
@@ -200,8 +201,7 @@ function ClubSocialBlocks() {
 
 const MEMBERS_APP_SECTIONS: SponsorSectionKey[] = ['members_app'];
 
-function SponsoredBlock({ clubId }: { clubId?: string | null }) {
-  const sponsors = useSectionSponsors(clubId, MEMBERS_APP_SECTIONS);
+function SponsoredBlock({ sponsors }: { sponsors: ReturnType<typeof useSectionSponsors>['items'] }) {
   if (sponsors.length) {
     return (
       <div className="mt-3">
@@ -244,14 +244,26 @@ function SponsoredBlock({ clubId }: { clubId?: string | null }) {
 export default function AthleteMyClubRightSidebar({
   showSponsoredBlock = true,
   clubId,
+  orgKind = 'club',
 }: {
   showSponsoredBlock?: boolean;
   /** Club / team whose "Members app" sponsors fill the SPONSORED block. */
   clubId?: string | null;
+  orgKind?: 'club' | 'team';
 }) {
+  const { items: sponsors, membersAppPosition } = useSectionSponsors(
+    showSponsoredBlock ? clubId : null,
+    MEMBERS_APP_SECTIONS,
+  );
+  const sponsored = showSponsoredBlock ? <SponsoredBlock sponsors={sponsors} /> : null;
+
   return (
     <div className="flex flex-col">
+      {showSponsoredBlock && membersAppPosition === 'top' ? sponsored : null}
+
       <EventsCalendarBlock />
+
+      <InternalEventsSidebarBlock orgId={clubId} orgKind={orgKind} />
 
       <div className="mt-3">
         <WallNextEventSection />
@@ -262,7 +274,7 @@ export default function AthleteMyClubRightSidebar({
       </div>
 
       <ClubSocialBlocks />
-      {showSponsoredBlock ? <SponsoredBlock clubId={clubId} /> : null}
+      {showSponsoredBlock && membersAppPosition !== 'top' ? sponsored : null}
     </div>
   );
 }

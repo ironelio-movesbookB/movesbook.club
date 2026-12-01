@@ -14,6 +14,7 @@ import {
   secondaryButton,
 } from '@/components/club/sponsors/sponsorUi';
 import {
+  DEFAULT_SPONSOR_HOMEPAGE,
   SPONSOR_DEADLINE_INTERVALS,
   SPONSOR_SECTIONS,
   addDaysYmd,
@@ -22,6 +23,7 @@ import {
   todayYmd,
   type Sponsor,
   type SponsorContract,
+  type SponsorHomepageSettings,
   type SponsorMediaKind,
   type SponsorPayment,
   type SponsorPlacements,
@@ -52,6 +54,7 @@ const EMPTY_PROFILE: SponsorProfile = {
   email: '',
   phone: '',
   address: '',
+  homepage: { ...DEFAULT_SPONSOR_HOMEPAGE },
 };
 
 type SponsorResponse = { sponsor: Sponsor };
@@ -257,11 +260,14 @@ function ProfileTab({
     email: initial.email,
     phone: initial.phone,
     address: initial.address,
+    homepage: { ...(initial.homepage ?? DEFAULT_SPONSOR_HOMEPAGE) },
   }));
   const [saving, setSaving] = useState(false);
   const [loadingBanner, setLoadingBanner] = useState(false);
   const set = <K extends keyof SponsorProfile>(key: K, value: SponsorProfile[K]) =>
     setForm((f) => ({ ...f, [key]: value }));
+  const setHomepage = <K extends keyof SponsorHomepageSettings>(key: K, value: SponsorHomepageSettings[K]) =>
+    setForm((f) => ({ ...f, homepage: { ...f.homepage, [key]: value } }));
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -362,6 +368,58 @@ function ProfileTab({
           <Field label="Address">
             <input className={inputClass} value={form.address} onChange={(e) => set('address', e.target.value)} />
           </Field>
+        </div>
+      </Card>
+
+      <Card title="User Homepage display">
+        <p className="mb-3 text-sm text-gray-600">
+          Used when this sponsor is placed on <strong>User Homepage</strong> (athlete MY PAGE banner column and
+          right sidebar).
+        </p>
+        <div className="grid gap-4 md:grid-cols-2">
+          <Field label="Rotation delay (seconds)">
+            <input
+              type="number"
+              min={1}
+              max={120}
+              className={inputClass}
+              value={form.homepage.delaySec}
+              onChange={(e) =>
+                setHomepage('delaySec', Math.min(120, Math.max(1, Math.round(Number(e.target.value)) || 5)))
+              }
+            />
+          </Field>
+          <Field label="Click opens landing URL">
+            <select
+              className={inputClass}
+              value={form.homepage.clickOpens ? '1' : '0'}
+              onChange={(e) => setHomepage('clickOpens', e.target.value === '1')}
+            >
+              <option value="1">Yes</option>
+              <option value="0">No</option>
+            </select>
+          </Field>
+          <Field label="Media">
+            <select
+              className={inputClass}
+              value={form.homepage.media}
+              onChange={(e) => setHomepage('media', e.target.value === 'embed' ? 'embed' : 'picture')}
+            >
+              <option value="picture">Picture (logo / banner)</option>
+              <option value="embed">Embedded video / HTML</option>
+            </select>
+          </Field>
+          {form.homepage.media === 'embed' ? (
+            <div className="md:col-span-2">
+              <span className={labelClass}>Embed code</span>
+              <textarea
+                className={`${inputClass} min-h-[100px] font-mono text-xs`}
+                placeholder="<iframe …></iframe>"
+                value={form.homepage.embedCode}
+                onChange={(e) => setHomepage('embedCode', e.target.value.slice(0, 8000))}
+              />
+            </div>
+          ) : null}
         </div>
       </Card>
 
@@ -1302,7 +1360,9 @@ function VisibilityTab({ sponsor, run }: { sponsor: Sponsor; run: RunFn }) {
       }
     >
       <p className="mb-3 text-sm text-gray-600">
-        For each section choose whether to show the sponsor logo, the banner, or nothing.
+        For each section choose whether to show the sponsor logo, the banner, or nothing. User Homepage
+        options (delay, click, embed) are in the Profile tab; how many at a time and MY CLUB top/bottom
+        are in Kit and report settings.
       </p>
       {missing.length ? (
         <div className="mb-3 rounded-md bg-amber-50 p-2 text-sm text-amber-800">

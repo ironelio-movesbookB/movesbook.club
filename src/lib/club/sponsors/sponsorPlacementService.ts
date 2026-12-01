@@ -4,6 +4,7 @@ import { findPublicOrg } from '@/lib/club/publicOrg';
 import { ensureSponsorTables } from '@/lib/club/sponsors/sponsorService';
 import {
   isSponsorSectionKey,
+  parseSponsorHomepage,
   type SponsorMediaKind,
   type SponsorSectionKey,
 } from '@/lib/club/sponsors/sponsorConstants';
@@ -23,6 +24,7 @@ type Row = {
   banner_path: string | null;
   landing_url: string;
   placements_json: string | null;
+  homepage_json: string | null;
 };
 
 export function sponsorClickUrl(sponsorId: string, section: TrackSection, origin = ''): string {
@@ -37,7 +39,7 @@ export async function listSectionSponsors(
   if (sections.length === 0) return [];
   await ensureSponsorTables();
   const rows = await prisma.$queryRawUnsafe<Row[]>(
-    `SELECT id, name, logo_path, banner_path, landing_url, placements_json FROM org_sponsors
+    `SELECT id, name, logo_path, banner_path, landing_url, placements_json, homepage_json FROM org_sponsors
      WHERE workspace_kind = ? AND workspace_id = ? AND visible = 1 ORDER BY name ASC`,
     ws.kind,
     ws.id,
@@ -50,18 +52,27 @@ export async function listSectionSponsors(
     } catch {
       continue;
     }
+    const homepage = parseSponsorHomepage(r.homepage_json);
     for (const section of sections) {
       const kind = placements[section];
       if (kind !== 'logo' && kind !== 'banner') continue;
       const path = kind === 'logo' ? r.logo_path : r.banner_path;
-      if (!path) continue;
+      if (!path && !(section === 'user_homepage' && homepage.media === 'embed' && homepage.embedCode.trim())) {
+        continue;
+      }
+      const allowClick = section === 'user_homepage' ? homepage.clickOpens : true;
       items.push({
         id: r.id,
         name: r.name,
         section,
         kind: kind as SponsorMediaKind,
-        imageUrl: toMediaApiPath(path) ?? path,
-        clickUrl: r.landing_url ? sponsorClickUrl(r.id, section) : null,
+        imageUrl: path ? toMediaApiPath(path) ?? path : '',
+        clickUrl: allowClick && r.landing_url ? sponsorClickUrl(r.id, section) : null,
+        delaySec: homepage.delaySec,
+        embedHtml:
+          section === 'user_homepage' && homepage.media === 'embed' && homepage.embedCode.trim()
+            ? homepage.embedCode.trim()
+            : null,
       });
     }
   }

@@ -2614,6 +2614,8 @@ model OrgSponsorRow {
   banner_path    String?  @db.VarChar(255)
   logo_path      String?  @db.VarChar(255)
   placements_json String? @db.Text
+  /// User Homepage display options (delaySec, clickOpens, media, embedCode).
+  homepage_json  String?  @db.Text
   report_token   String   @unique(map: "org_sponsors_report_token") @db.VarChar(64)
   created_at     DateTime @default(now()) @db.DateTime(3)
   updated_at     DateTime @default(now()) @db.DateTime(3)
@@ -2678,13 +2680,17 @@ model OrgSponsorEventRow {
 
 /// Kit/report header + report cadence (Marketing ? Sponsors settings).
 model OrgSponsorSettingsRow {
-  workspace_kind       String   @db.VarChar(10)
-  workspace_id         String   @db.VarChar(191)
-  use_banner           Boolean  @default(true)
-  gradient_from        String   @default("#0f172a") @db.VarChar(9)
-  gradient_to          String   @default("#1e40af") @db.VarChar(9)
-  report_interval_days Int      @default(0)
-  updated_at           DateTime @default(now()) @db.DateTime(3)
+  workspace_kind         String   @db.VarChar(10)
+  workspace_id           String   @db.VarChar(191)
+  use_banner             Boolean  @default(true)
+  gradient_from          String   @default("#0f172a") @db.VarChar(9)
+  gradient_to            String   @default("#1e40af") @db.VarChar(9)
+  report_interval_days   Int      @default(0)
+  /// User Homepage: how many sponsors visible at once (1 or 2).
+  user_homepage_slots    Int      @default(1) @db.TinyInt
+  /// MY CLUB Members app SPONSORED block: "top" | "bottom".
+  members_app_position   String   @default("bottom") @db.VarChar(10)
+  updated_at             DateTime @default(now()) @db.DateTime(3)
 
   @@id([workspace_kind, workspace_id])
   @@map("org_sponsor_settings")

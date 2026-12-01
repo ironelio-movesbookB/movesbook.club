@@ -8,6 +8,8 @@ export const SPONSOR_SECTIONS = [
   { key: 'events_page', label: 'Events page' },
   { key: 'fee_payments', label: 'Digital Payments' },
   { key: 'members_app', label: 'Members app' },
+  /** Athlete / user MY PAGE (banner column + right sidebar). */
+  { key: 'user_homepage', label: 'User Homepage' },
   { key: 'online_shop', label: 'Online shop' },
   { key: 'email_medical_expiry', label: 'Email: medical certificate expiry' },
   { key: 'email_payment_reminder', label: 'Email: payment reminders' },
@@ -17,6 +19,47 @@ export const SPONSOR_SECTIONS = [
 export type SponsorSectionKey = (typeof SPONSOR_SECTIONS)[number]['key'];
 export type SponsorMediaKind = 'logo' | 'banner';
 export type SponsorPlacements = Partial<Record<SponsorSectionKey, SponsorMediaKind>>;
+
+/** Per-sponsor options for User Homepage display. */
+export type SponsorHomepageSettings = {
+  /** Seconds each sponsor stays on screen when rotating. */
+  delaySec: number;
+  /** When false, the picture does not open the landing URL. */
+  clickOpens: boolean;
+  /** One-at-a-time mode: show the logo/banner or an embedded video. */
+  media: 'picture' | 'embed';
+  /** HTML/iframe embed code when media is embed. */
+  embedCode: string;
+};
+
+export const DEFAULT_SPONSOR_HOMEPAGE: SponsorHomepageSettings = {
+  delaySec: 5,
+  clickOpens: true,
+  media: 'picture',
+  embedCode: '',
+};
+
+export function parseSponsorHomepage(raw: unknown): SponsorHomepageSettings {
+  const src =
+    typeof raw === 'string'
+      ? (() => {
+          try {
+            return JSON.parse(raw) as Record<string, unknown>;
+          } catch {
+            return {};
+          }
+        })()
+      : raw && typeof raw === 'object'
+        ? (raw as Record<string, unknown>)
+        : {};
+  const delay = Math.round(Number(src.delaySec));
+  return {
+    delaySec: Number.isFinite(delay) ? Math.min(120, Math.max(1, delay)) : DEFAULT_SPONSOR_HOMEPAGE.delaySec,
+    clickOpens: src.clickOpens !== false,
+    media: src.media === 'embed' ? 'embed' : 'picture',
+    embedCode: typeof src.embedCode === 'string' ? src.embedCode.slice(0, 8000) : '',
+  };
+}
 
 export type SponsorContractStatus = 'active' | 'expiring' | 'expired' | 'future' | 'none';
 export type SponsorPaymentsStatus = 'paid' | 'pending' | 'overdue' | 'none';
@@ -67,6 +110,7 @@ export type SponsorProfile = {
   email: string;
   phone: string;
   address: string;
+  homepage: SponsorHomepageSettings;
 };
 
 export type Sponsor = SponsorProfile & {

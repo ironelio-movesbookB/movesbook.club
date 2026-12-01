@@ -128,6 +128,49 @@ export default function SponsorKitSettingsCard() {
         </div>
       </div>
 
+      <div className="mt-5 grid gap-5 border-t border-gray-100 pt-5 md:grid-cols-2">
+        <div>
+          <span className={labelClass}>User Homepage — sponsors at a time</span>
+          <div className="mt-2 flex gap-4 text-sm">
+            {([1, 2] as const).map((n) => (
+              <label key={n} className="flex cursor-pointer items-center gap-1.5">
+                <input
+                  type="radio"
+                  name="userHomepageSlots"
+                  checked={form.userHomepageSlots === n}
+                  disabled={!loaded}
+                  onChange={() => set('userHomepageSlots', n)}
+                />
+                {n}
+              </label>
+            ))}
+          </div>
+          <p className="mt-1 text-xs text-gray-500">
+            How many User Homepage sponsors rotate together on MY PAGE.
+          </p>
+        </div>
+        <div>
+          <span className={labelClass}>Members app (MY CLUB) — SPONSORED position</span>
+          <div className="mt-2 flex gap-4 text-sm">
+            {([
+              { v: 'top' as const, label: 'Top of right sidebar' },
+              { v: 'bottom' as const, label: 'Bottom of right sidebar' },
+            ]).map((opt) => (
+              <label key={opt.v} className="flex cursor-pointer items-center gap-1.5">
+                <input
+                  type="radio"
+                  name="membersAppPosition"
+                  checked={form.membersAppPosition === opt.v}
+                  disabled={!loaded}
+                  onChange={() => set('membersAppPosition', opt.v)}
+                />
+                {opt.label}
+              </label>
+            ))}
+          </div>
+        </div>
+      </div>
+
       <div className="mt-4 flex justify-end">
         <button type="button" className={primaryButton} disabled={saving || !loaded} onClick={save}>
           {saving ? 'Saving…' : 'Save settings'}
