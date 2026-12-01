@@ -17,11 +17,14 @@ import {
 } from "@/components/procedures/ArchiveRowActions";
 import ArchiveListToolbar from "@/components/procedures/ArchiveListToolbar";
 import { useArchiveListFilters } from "@/components/procedures/useArchiveListFilters";
+import MoneyTransferDetailsModal from '@/components/club/MoneyTransferDetailsModal';
+import MoneyTransferPayModeCell from '@/components/club/MoneyTransferPayModeCell';
 import { fetchClubArchive } from "@/lib/club/archives/clubArchiveClient";
 import { createProcedureClient } from "@/lib/club/procedureClient";
 import { parseCashMovementId } from "@/lib/club/cashMovementClient";
 import { formatDate, formatEuro } from "@/lib/club/servicePurchasesClient";
 import type { ProcedureTypeCode } from "@/lib/procedures/types";
+import { isMoneyTransferPayMode } from '@/lib/procedures/moneyTransferShared';
 import { payModeTone } from "@/lib/procedures/payModes";
 import type { Column, Member } from "@/types/clubTable";
 
@@ -114,11 +117,31 @@ export default function CashMovementsArchive({
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
   const [total, setTotal] = useState(0);
+  const [viewMoneyTransfer, setViewMoneyTransfer] = useState<Member | null>(null);
 
   const selectedRow = useMemo(
     () => historical.find((r) => r.id === selectedId) ?? null,
     [historical, selectedId],
   );
+
+  const withMoneyTransferPayMode = useCallback((cols: Column[]): Column[] => {
+    return cols.map((col) => {
+      if (col.key !== 'payMod') return col;
+      return {
+        ...col,
+        render: (value, row) => (
+          <MoneyTransferPayModeCell
+            payMod={value}
+            onOpen={
+              isMoneyTransferPayMode(value) || row.moneyTransfer
+                ? () => setViewMoneyTransfer(row)
+                : undefined
+            }
+          />
+        ),
+      };
+    });
+  }, []);
 
   const loadHistorical = useCallback(async () => {
     setLoading(true);
@@ -396,11 +419,13 @@ export default function CashMovementsArchive({
   }
 
   const showingHistorical = view === 'historical';
-  const tableColumns = showingHistorical
-    ? columns
-    : view === 'details_deadline'
-      ? deadlineColumns
-      : totalsColumns;
+  const tableColumns = withMoneyTransferPayMode(
+    showingHistorical
+      ? columns
+      : view === 'details_deadline'
+        ? deadlineColumns
+        : totalsColumns,
+  );
   const tableRows = showingHistorical ? historical : detailRows;
   const tableLoading = showingHistorical ? loading : detailLoading;
   const getDirectionRowClassName = (row: Member) => {
@@ -584,6 +609,20 @@ export default function CashMovementsArchive({
         }
       />
       {passwordModal}
+      <MoneyTransferDetailsModal
+        open={Boolean(viewMoneyTransfer)}
+        paymentId={
+          viewMoneyTransfer?.paymentId
+            ? String(viewMoneyTransfer.paymentId)
+            : viewMoneyTransfer?.id
+              ? parseCashMovementId(String(viewMoneyTransfer.id))?.paymentId ||
+                String(viewMoneyTransfer.id)
+              : null
+        }
+        memberName={String(viewMoneyTransfer?.name ?? '')}
+        amountLabel={formatEuro(Number(viewMoneyTransfer?.paid ?? 0))}
+        onClose={() => setViewMoneyTransfer(null)}
+      />
     </ProcedureArchiveShell>
   );
 }

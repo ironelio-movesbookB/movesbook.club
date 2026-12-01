@@ -191,10 +191,13 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const stored = await loadStoredMemberPaymentMethods(auth.ctx.club.id);
-    const siteMode = await getMemberPaymentMode();
-    if (!memberGatewayReady(stored, provider, siteMode)) {
-      return NextResponse.json({ error: t.notReady }, { status: 400 });
+    // Stripe / PayPal / Satispay need club gateway keys. Money-transfer links do not.
+    if (provider !== 'money_transfer') {
+      const stored = await loadStoredMemberPaymentMethods(auth.ctx.club.id);
+      const siteMode = await getMemberPaymentMode();
+      if (!memberGatewayReady(stored, provider, siteMode)) {
+        return NextResponse.json({ error: t.notReady }, { status: 400 });
+      }
     }
 
     const member = await prisma.user.findUnique({

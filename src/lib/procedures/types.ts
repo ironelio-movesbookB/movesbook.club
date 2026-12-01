@@ -189,6 +189,11 @@ export type AddProcedurePaymentInput = {
   receiptAnnotations?: string | null;
   serviceName?: string | null;
   taxDocument?: TaxDocumentInput | null;
+  /**
+   * When true, create the payment row as to-be-verified without updating
+   * balances or creating a receipt. Settlement runs on operator confirm.
+   */
+  deferSettlement?: boolean;
 };
 
 export type ListQuery = {

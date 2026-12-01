@@ -14,42 +14,22 @@ import {
 import ArchiveScopeRadios, { useArchiveScope } from '@/components/procedures/ArchiveScopeRadios';
 import EditPaymentModal from '@/components/club/archives/EditPaymentModal';
 import PromocodeConfirmModal from '@/components/promocodes/PromocodeConfirmModal';
+import MoneyTransferVerifyModal, {
+  type MoneyTransferDetails,
+} from '@/components/club/MoneyTransferVerifyModal';
+import MoneyTransferDetailsModal from '@/components/club/MoneyTransferDetailsModal';
+import MoneyTransferPayModeCell from '@/components/club/MoneyTransferPayModeCell';
 import type { ProcedureTab } from '@/components/procedures/types';
 import { archiveScopeQuery } from '@/lib/club/archives/archiveScope';
 import { fetchClubArchive } from '@/lib/club/archives/clubArchiveClient';
 import { createProcedureClient } from '@/lib/club/procedureClient';
 import type { ProcedureTypeCode } from '@/lib/procedures/types';
-import { payModeLabel, payModeTone } from '@/lib/procedures/payModes';
+import { isMoneyTransferPayMode } from '@/lib/procedures/moneyTransferShared';
+import { EXTERNAL_VERIFY_METHODS, payModeTone } from '@/lib/procedures/payModes';
 import { clubApiFetch, formatDate, formatEuro } from '@/lib/club/servicePurchasesClient';
 import type { Column, Member } from '@/types/clubTable';
 
 const PAGE_SIZE = 25;
-
-const columns: Column[] = [
-  { key: 'name', header: 'Full Name' },
-  { key: 'typology', header: 'Typology' },
-  { key: 'service', header: 'Detail' },
-  { key: 'insertDate', header: 'Date', render: (v) => formatDate(v) },
-  // Expenses/credits are paid by the club (OUT); sales/debts are cashed in (IN).
-  { key: 'paymentIn', header: 'Payment IN', render: (v) => (v == null ? '' : formatEuro(v)) },
-  {
-    key: 'paymentOut',
-    header: 'Payment OUT',
-    render: (v) => (v == null ? '' : <span className="text-red-700">{formatEuro(v)}</span>),
-  },
-  {
-    key: 'originalDebt',
-    header: 'Paid / Total',
-    render: (_, row) =>
-      `${Number(row.paid ?? 0).toFixed(2)} / ${Number(row.originalDebt ?? 0).toFixed(2)}`,
-  },
-  { key: 'rest', header: 'Rest', render: (v) => formatEuro(v) },
-  { key: 'payMod', header: 'Pay mode', render: (v) => (v ? payModeLabel(String(v)) : '-') },
-  { key: 'casual', header: 'Notes' },
-  { key: 'operator', header: 'Operator' },
-  { key: 'edit', header: 'Edit', sortable: false },
-  { key: 'delete', header: 'Delete', sortable: false },
-];
 
 /** Grey = still to be verified; blue = paid outside Movesbook (bank transfer, SEPA, …); others dark green. */
 function paymentRowClassName(row: Member): string {
@@ -77,9 +57,53 @@ function ArchivePaymentsPageInner() {
   const [onlyToBeVerified, setOnlyToBeVerified] = useState(false);
   const [verifyTarget, setVerifyTarget] = useState<Member | null>(null);
   const [verifying, setVerifying] = useState(false);
+  const [viewMoneyTransfer, setViewMoneyTransfer] = useState<Member | null>(null);
+  const [mtInitial, setMtInitial] = useState<Partial<MoneyTransferDetails> | null>(null);
   const { request: requestPassword, modal: passwordModal } = usePasswordGate();
 
   const reload = useCallback(() => setRefreshKey((k) => k + 1), []);
+
+  const columns: Column[] = useMemo(
+    () => [
+      { key: 'name', header: 'Full Name' },
+      { key: 'typology', header: 'Typology' },
+      { key: 'service', header: 'Detail' },
+      { key: 'insertDate', header: 'Date', render: (v) => formatDate(v) },
+      // Expenses/credits are paid by the club (OUT); sales/debts are cashed in (IN).
+      { key: 'paymentIn', header: 'Payment IN', render: (v) => (v == null ? '' : formatEuro(v)) },
+      {
+        key: 'paymentOut',
+        header: 'Payment OUT',
+        render: (v) => (v == null ? '' : <span className="text-red-700">{formatEuro(v)}</span>),
+      },
+      {
+        key: 'originalDebt',
+        header: 'Paid / Total',
+        render: (_, row) =>
+          `${Number(row.paid ?? 0).toFixed(2)} / ${Number(row.originalDebt ?? 0).toFixed(2)}`,
+      },
+      { key: 'rest', header: 'Rest', render: (v) => formatEuro(v) },
+      {
+        key: 'payMod',
+        header: 'Pay mode',
+        render: (v, row) => (
+          <MoneyTransferPayModeCell
+            payMod={v}
+            onOpen={
+              isMoneyTransferPayMode(v) || row.moneyTransfer
+                ? () => setViewMoneyTransfer(row)
+                : undefined
+            }
+          />
+        ),
+      },
+      { key: 'casual', header: 'Notes' },
+      { key: 'operator', header: 'Operator' },
+      { key: 'edit', header: 'Edit', sortable: false },
+      { key: 'delete', header: 'Delete', sortable: false },
+    ],
+    [],
+  );
 
   const openEdit = useCallback((row: Member) => {
     const code = row.procedureType as ProcedureTypeCode | undefined;
@@ -136,18 +160,52 @@ function ArchivePaymentsPageInner() {
     setPage(1);
   }, [filters.applied, scope.filters, onlyToBeVerified]);
 
-  const confirmVerification = async () => {
+  const isMoneyTransferRow = (row: Member | null) => {
+    if (!row) return false;
+    if (row.moneyTransfer) return true;
+    const mode = String(row.payMod ?? '')
+      .trim()
+      .toLowerCase()
+      .replace(/-/g, '_');
+    return (
+      isMoneyTransferPayMode(mode) ||
+      EXTERNAL_VERIFY_METHODS.includes(mode) ||
+      mode.includes('bank') ||
+      mode.includes('transfer')
+    );
+  };
+
+  const openVerifyTarget = async (row: Member) => {
+    setVerifyTarget(row);
+    setMtInitial(row.moneyTransfer ?? null);
+    if (!isMoneyTransferRow(row) || !row.id) return;
+    try {
+      const data = await clubApiFetch<{ moneyTransfer: MoneyTransferDetails | null }>(
+        `/api/club/payments/${encodeURIComponent(row.id)}/money-transfer`,
+      );
+      if (data.moneyTransfer) setMtInitial(data.moneyTransfer);
+    } catch {
+      /* keep summary if full load fails */
+    }
+  };
+
+  const confirmVerification = async (moneyTransfer?: MoneyTransferDetails) => {
     if (!verifyTarget?.id) return;
     setVerifying(true);
     try {
       await clubApiFetch('/api/club/payment-verification', {
         method: 'POST',
-        body: JSON.stringify({ paymentId: verifyTarget.id }),
+        body: JSON.stringify({
+          paymentId: verifyTarget.id,
+          moneyTransfer: moneyTransfer ?? undefined,
+        }),
       });
       setVerifyTarget(null);
+      setMtInitial(null);
       reload();
     } catch (e) {
       setVerifyTarget(null);
+      setMtInitial(null);
       setError(e instanceof Error ? e.message : 'Confirmation failed');
     } finally {
       setVerifying(false);
@@ -247,7 +305,7 @@ function ArchivePaymentsPageInner() {
           <span className="text-xs font-normal text-gray-500">{onlyToBeVerified ? 'On' : 'Off'}</span>
         </label>
         <p className="text-xs text-gray-500">
-          Grey rows are payments to be verified — click one to confirm it.{' '}
+          Grey rows are payments to be verified — double-click one and enter your password to confirm.{' '}
           <span className="text-blue-700">Blue</span>: paid outside Movesbook (bank transfer, SEPA, CBILL, MAV, payment
           slip). <span className="text-green-800">Dark green</span>: all other pay modes.
         </p>
@@ -264,7 +322,14 @@ function ArchivePaymentsPageInner() {
         onRowClick={(row) => {
           if (!row.id) return;
           setSelectedId(row.id);
-          if (row.toBeVerified) setVerifyTarget(row);
+        }}
+        onRowDoubleClick={(row) => {
+          if (!row.id) return;
+          setSelectedId(row.id);
+          // To-be-verified money transfer rows: double-click + password to confirm.
+          if (row.toBeVerified) {
+            requestPassword(() => void openVerifyTarget(row));
+          }
         }}
         onToggleSelect={(row) => {
           if (!row.id) return;
@@ -286,20 +351,43 @@ function ArchivePaymentsPageInner() {
 
       {passwordModal}
 
-      <PromocodeConfirmModal
-        open={Boolean(verifyTarget)}
-        title="Payment to be verified"
-        message={
-          verifyTarget
-            ? `Confirm that the payment of ${formatEuro(Number(verifyTarget.paid ?? 0))} by ${String(
-                verifyTarget.name ?? '',
-              )} was really received?`
-            : ''
-        }
-        confirmLabel="Confirm payment"
-        loading={verifying}
-        onClose={() => setVerifyTarget(null)}
-        onConfirm={() => void confirmVerification()}
+      {isMoneyTransferRow(verifyTarget) ? (
+        <MoneyTransferVerifyModal
+          open={Boolean(verifyTarget)}
+          memberName={String(verifyTarget?.name ?? '')}
+          amountLabel={formatEuro(Number(verifyTarget?.paid ?? 0))}
+          loading={verifying}
+          initial={mtInitial}
+          onClose={() => {
+            setVerifyTarget(null);
+            setMtInitial(null);
+          }}
+          onConfirm={(details) => void confirmVerification(details)}
+        />
+      ) : (
+        <PromocodeConfirmModal
+          open={Boolean(verifyTarget)}
+          title="Payment to be verified"
+          message={
+            verifyTarget
+              ? `Confirm that the payment of ${formatEuro(Number(verifyTarget.paid ?? 0))} by ${String(
+                  verifyTarget.name ?? '',
+                )} was really received?`
+              : ''
+          }
+          confirmLabel="Confirm payment"
+          loading={verifying}
+          onClose={() => setVerifyTarget(null)}
+          onConfirm={() => void confirmVerification()}
+        />
+      )}
+
+      <MoneyTransferDetailsModal
+        open={Boolean(viewMoneyTransfer)}
+        paymentId={viewMoneyTransfer?.id ?? null}
+        memberName={String(viewMoneyTransfer?.name ?? '')}
+        amountLabel={formatEuro(Number(viewMoneyTransfer?.paid ?? 0))}
+        onClose={() => setViewMoneyTransfer(null)}
       />
 
       {editTarget && (

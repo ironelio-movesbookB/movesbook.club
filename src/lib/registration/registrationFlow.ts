@@ -60,7 +60,25 @@ type OriginRequest = Parameters<typeof resolvePublicOrigin>[0];
 /** Base URL for payment returns and activation links (keeps localhost while developing). */
 export function registrationOrigin(request: OriginRequest): string {
   const own = request.nextUrl.origin.replace(/\/$/, '');
-  if (isLocalOrigin(own) && !request.headers.get('x-forwarded-host')) return own;
+  // Always keep the local app origin in development — even if a proxy sets
+  // x-forwarded-host (that used to rewrite pay links to movesbook.com).
+  if (isLocalOrigin(own)) return own;
+
+  const forwardedHost = request.headers.get('x-forwarded-host')?.split(',')[0]?.trim();
+  if (
+    forwardedHost &&
+    (/^localhost(:\d+)?$/i.test(forwardedHost) || /^127\.0\.0\.1(:\d+)?$/i.test(forwardedHost))
+  ) {
+    const proto = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim() || 'http';
+    return `${proto}://${forwardedHost}`.replace(/\/$/, '');
+  }
+
+  const host = request.headers.get('host')?.trim();
+  if (host && (/^localhost(:\d+)?$/i.test(host) || /^127\.0\.0\.1(:\d+)?$/i.test(host))) {
+    const proto = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim() || 'http';
+    return `${proto}://${host}`.replace(/\/$/, '');
+  }
+
   return resolvePublicOrigin(request);
 }
 

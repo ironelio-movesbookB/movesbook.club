@@ -20,8 +20,14 @@ import PaymentLinkChannelModal, {
   type PaymentLinkResult,
 } from '@/components/club/PaymentLinkChannelModal';
 import { useClubDefaultPaymentMethods } from '@/hooks/useClubDefaultPaymentMethods';
+import { useClubEnabledPaymentMethods } from '@/lib/club/useClubEnabledPaymentMethods';
 import { clubApiFetch } from '@/lib/club/servicePurchasesClient';
-import { PAY_LINK_METHODS } from '@/lib/procedures/payModes';
+import {
+  EXTERNAL_VERIFY_METHODS,
+  PAY_BY_LINK_METHOD,
+  PAY_LINK_METHODS,
+  payModeTone,
+} from '@/lib/procedures/payModes';
 import { getProcedureDefinition } from '@/lib/procedures/registry';
 import { PROCEDURE_TYPE_CODES } from '@/lib/procedures/types';
 import { SELLING_SECTORS, productInSector, productSectorLabel, productSectors } from '@/lib/shop/sectors';
@@ -78,6 +84,8 @@ function ProductPurchaseFormInner() {
   const def = getProcedureDefinition(PROCEDURE_TYPE_CODES.PRODUCT_SALE)!;
   const client = useMemo(() => createProcedureClient(PROCEDURE_TYPE_CODES.PRODUCT_SALE), []);
   const defaultPaymentMethods = useClubDefaultPaymentMethods();
+  const enabledMethods = useClubEnabledPaymentMethods();
+  const [stripeEnabled, setStripeEnabled] = useState(false);
 
   const [options, setOptions] = useState<ProductFormOptions | null>(null);
   const [companies, setCompanies] = useState<{ id: string; name: string }[]>([]);
@@ -107,6 +115,14 @@ function ProductPurchaseFormInner() {
   const [taxDocument, setTaxDocument] = useState<TaxDocumentFormValues | null>(null);
   const [linkOpen, setLinkOpen] = useState(false);
   const linkRecordId = useRef<string | null>(null);
+
+  useEffect(() => {
+    clubApiFetch<{ settings?: { stripeEnabled?: boolean } }>(
+      '/api/club/settings/member-payment-methods',
+    )
+      .then((data) => setStripeEnabled(Boolean(data.settings?.stripeEnabled)))
+      .catch(() => setStripeEnabled(false));
+  }, []);
 
   useEffect(() => {
     Promise.all([client.fetchFormOptions<ProductFormOptions>(), fetchCompanies()])
@@ -189,6 +205,21 @@ function ProductPurchaseFormInner() {
     if (!operatorId) return setError('Please select an operator.');
     if (!operatorPassword.trim()) return setError('Operator password is required.');
     if (paid > total) return setError('Payment cannot exceed total.');
+
+    // Red / blue: save the selling unpaid and open the send-link module.
+    // Payment + invoice land only after the member pays (or MT is confirmed).
+    if (
+      paid > 0 &&
+      (PAY_LINK_METHODS.includes(payMode) ||
+        EXTERNAL_VERIFY_METHODS.includes(payMode) ||
+        payModeTone(payMode) === 'link' ||
+        payModeTone(payMode) === 'external' ||
+        payMode === 'stripe' ||
+        payMode === PAY_BY_LINK_METHOD)
+    ) {
+      setLinkOpen(true);
+      return;
+    }
 
     setSaving(true);
     try {
@@ -300,7 +331,7 @@ function ProductPurchaseFormInner() {
                 <Picture
                   src={selectedMember?.image}
                   fallback={<span className="text-sm font-semibold">{selectedMember?.name.charAt(0).toUpperCase() || '?'}</span>}
-                  className="h-10 w-10 rounded-full"
+                  className="h-20 w-20 rounded-full"
                 />
                 <select className={procedureInputClass} value={memberId} onChange={(e) => setMemberId(e.target.value)}>
                   <option value="">Select user</option>
@@ -335,14 +366,18 @@ function ProductPurchaseFormInner() {
               </select>
             </ProcedureFormCell>
             <ProcedureFormCell label="Products">
-              <div className="max-h-48 space-y-1 overflow-y-auto rounded border border-gray-200 bg-white p-2">
+              {/* ~5 rows visible; scroll the rest so the payment form stays compact. */}
+              <div className="h-[11.5rem] min-h-0 space-y-1 overflow-y-auto overscroll-contain rounded border border-gray-200 bg-white p-2">
                 {visibleProducts.length === 0 && (
                   <p className="px-1 py-2 text-sm text-gray-500">No products in this sector.</p>
                 )}
                 {visibleProducts.map((product) => {
                   const tagged = lines.some((line) => line.productId === product.id);
                   return (
-                    <label key={product.id} className="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-gray-50">
+                    <label
+                      key={product.id}
+                      className="flex h-8 shrink-0 cursor-pointer items-center gap-2 rounded px-1 text-sm hover:bg-gray-50"
+                    >
                       <input
                         type="checkbox"
                         checked={tagged}
@@ -351,7 +386,7 @@ function ProductPurchaseFormInner() {
                           else tagProduct(product);
                         }}
                       />
-                      <Picture src={product.imageUrl} fallback={<Package size={14} />} className="h-8 w-8 rounded" />
+                      <Picture src={product.imageUrl} fallback={<Package size={14} />} className="h-7 w-7 rounded" />
                       <span className="min-w-0 flex-1 truncate">{product.name}</span>
                       <span className="shrink-0 text-xs text-gray-500">{productSectorLabel(product.sector)}</span>
                       <span className="shrink-0 font-medium">€{product.cost.toFixed(2)}</span>
@@ -402,7 +437,11 @@ function ProductPurchaseFormInner() {
                 </thead>
                 <tbody>
                   {lines.map((line) => (
-                    <tr key={line.productId} className="border-t border-gray-100">
+                    <tr
+                      key={line.productId}
+                      className="border-t border-amber-100"
+                      style={{ backgroundColor: 'rgb(255, 255, 200)' }}
+                    >
                       <td className="px-3 py-2">
                         <div className="flex items-center gap-2">
                           <Picture src={line.imageUrl} fallback={<Package size={16} />} className="h-12 w-12 rounded-lg" />
@@ -427,10 +466,29 @@ function ProductPurchaseFormInner() {
             </div>
           )}
 
-          <div className="mt-4 grid grid-cols-3 gap-2 text-sm bg-gray-50 p-3 rounded">
-            <div>Total: <strong>€{total.toFixed(2)}</strong></div>
-            <div>Paid: <strong>€{paid.toFixed(2)}</strong></div>
-            <div>Rest: <strong className="text-red-600">€{rest.toFixed(2)}</strong></div>
+          <div className="mt-4 grid grid-cols-3 gap-3 text-sm bg-gray-50 p-3 rounded items-center">
+            <div>
+              Total: <strong>€{total.toFixed(2)}</strong>
+            </div>
+            <label className="flex items-center gap-2">
+              <span>Paid:</span>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                max={total || undefined}
+                className={`${procedureHighlightInputClass} max-w-[9rem]`}
+                style={{ backgroundColor: '#fff984' }}
+                value={pay}
+                onChange={(e) => setPay(e.target.value)}
+                placeholder="0.00"
+                aria-label="Input the price paid"
+              />
+            </label>
+            <div>
+              Rest:{' '}
+              <strong className="text-red-600">€{rest.toFixed(2)}</strong>
+            </div>
           </div>
         </ProcedureFormSection>
 
@@ -442,6 +500,9 @@ function ProductPurchaseFormInner() {
                 value={payMode}
                 onChange={setPayMode}
                 defaultPaymentMethods={defaultPaymentMethods}
+                allowedMethods={enabledMethods}
+                deskCatalog
+                stripeEnabled={stripeEnabled}
                 allowEmpty={false}
                 payByLink
               />
