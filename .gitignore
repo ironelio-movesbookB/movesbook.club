@@ -61,7 +61,6 @@ next-env.d.ts
 /config/tools-defaults/
 /config/favourites-defaults/
 # IDE
-.vscode/
 .idea/
 *.swp
 *.swo
@@ -82,9 +81,6 @@ tmp/
 test-*.js
 
 # Environment / secrets (never commit)
-.env
-.env.*
-.env.local
 .env.development.local
 .env.test.local
 .env.production.local
@@ -109,3 +105,4 @@ branch_structure.json
 data/long-text-keys.json
 
 /private_uploads/tactical-actions/
+config.bat
