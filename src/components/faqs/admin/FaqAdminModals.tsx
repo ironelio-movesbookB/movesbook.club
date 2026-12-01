@@ -35,8 +35,12 @@ export function FaqModal({
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
       <div role="dialog" aria-modal="true" aria-label={title} className={`w-full ${width} overflow-hidden rounded-lg bg-[#e6e6e6] shadow-2xl`}>
-        <div className={`relative px-10 py-3 text-lg ${headerClass}`}>
-          {title}
+        <div
+          className={`relative py-3 text-lg ${headerClass} ${
+            titleExtra ? 'flex flex-wrap items-center justify-between gap-x-6 gap-y-1 pl-4 pr-12 !text-left' : 'px-10'
+          }`}
+        >
+          <span>{title}</span>
           {titleExtra}
           <button
             type="button"
@@ -244,7 +248,7 @@ export function FaqPagesModal({ faqId, onClose }: { faqId: string; onClose: () =
       title="Movesbook FAQ-related pages"
       titleExtra={
         heading ? (
-          <span className="block text-sm font-normal">
+          <span className="min-w-0 text-right text-sm font-normal">
             <strong>{heading.title}</strong>
             {heading.subtitle ? ` - ${heading.subtitle}` : ''}
           </span>
@@ -262,7 +266,7 @@ export function FaqPagesModal({ faqId, onClose }: { faqId: string; onClose: () =
             <thead>
               <tr className="bg-gray-300 text-gray-800">
                 <th className="px-2 py-2 text-center">URL</th>
-                <th className="w-40 px-2 py-2 text-center">Actions</th>
+                <th className="w-32 px-2 py-2 text-center">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -275,32 +279,35 @@ export function FaqPagesModal({ faqId, onClose }: { faqId: string; onClose: () =
                 <Fragment key={i}>
                 <tr className="border-b border-gray-200">
                   <td className="px-2 py-1.5">
-                    {editing === i ? (
-                      <input
-                        autoFocus
-                        value={url}
-                        placeholder="https://movesbook.eu/users/club_user_faccess"
-                        onChange={(e) => setPages((p) => p!.map((x, j) => (j === i ? e.target.value : x)))}
-                        onBlur={() => setEditing(null)}
-                        onKeyDown={(e) => e.key === 'Enter' && setEditing(null)}
-                        className="w-full rounded-sm border border-gray-300 px-2 py-1"
-                      />
-                    ) : (
-                      <span className="break-all">{url || <em className="text-gray-400">empty</em>}</span>
-                    )}
+                    <div className="flex items-center gap-2">
+                      {/* 📖 in front of the URL: the FAQs linked to this page (client request). */}
+                      <button
+                        type="button"
+                        aria-label="FAQs linked to this URL"
+                        title="FAQs linked to this URL"
+                        aria-expanded={openList === i}
+                        disabled={!url.trim()}
+                        onClick={() => setOpenList((o) => (o === i ? null : i))}
+                        className={`shrink-0 rounded p-1 hover:bg-gray-100 disabled:opacity-40 ${openList === i ? 'bg-gray-200' : ''}`}
+                      >
+                        <BookOpen className="h-4 w-4" />
+                      </button>
+                      {editing === i ? (
+                        <input
+                          autoFocus
+                          value={url}
+                          placeholder="https://movesbook.eu/users/club_user_faccess"
+                          onChange={(e) => setPages((p) => p!.map((x, j) => (j === i ? e.target.value : x)))}
+                          onBlur={() => setEditing(null)}
+                          onKeyDown={(e) => e.key === 'Enter' && setEditing(null)}
+                          className="w-full rounded-sm border border-gray-300 px-2 py-1"
+                        />
+                      ) : (
+                        <span className="break-all">{url || <em className="text-gray-400">empty</em>}</span>
+                      )}
+                    </div>
                   </td>
                   <td className="whitespace-nowrap px-2 py-1.5 text-center">
-                    <button
-                      type="button"
-                      aria-label="FAQs linked to this URL"
-                      title="FAQs linked to this URL"
-                      aria-expanded={openList === i}
-                      disabled={!url.trim()}
-                      onClick={() => setOpenList((o) => (o === i ? null : i))}
-                      className={`mr-1 rounded p-1 hover:bg-gray-100 disabled:opacity-40 ${openList === i ? 'bg-gray-200' : ''}`}
-                    >
-                      <BookOpen className="h-4 w-4" />
-                    </button>
                     <button
                       type="button"
                       aria-label="Copy url"
