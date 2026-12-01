@@ -1141,6 +1141,8 @@ function ClubWorkspaceShellInner({ children }: { children: React.ReactNode }) {
               isClubAccount
               athleteMyPageRightSidebar={shellActiveTab === 'my-page'}
               athleteMyClubRightSidebar={shellActiveTab === 'my-entity'}
+              clubId={selectedClubId ?? formClubs[0]?.id ?? null}
+              orgKind={isTeamWorkspaceUser ? 'team' : 'club'}
             />
           )}
         </div>
