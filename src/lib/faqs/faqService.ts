@@ -194,9 +194,7 @@ export function parseFaqMetaInput(
     seen.add(key);
     pairs.push({ section: section as FaqSectionKey, subsection: subsection as FaqSubsectionKey });
   }
-  if (!pairs.length) return { ok: false, error: 'Select a Section - SubSection' };
-  // One Section - SubSection per FAQ (dropdown, as in PHP).
-  pairs.splice(1);
+  if (!pairs.length) return { ok: false, error: 'Select at least one Section - SubSection' };
 
   const docType = isFaqDocType(b.docType) ? b.docType : 'document';
   const url = sanitizeUrl(b.url);

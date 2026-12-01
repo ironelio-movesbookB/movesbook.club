@@ -1,15 +1,9 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import {
-  FAQ_DOC_TYPES,
-  FAQ_SECTION_PAIRS,
-  faqPairKey,
-  faqPairLabel,
-  type FaqDocType,
-  type FaqPairDto,
-} from '@/lib/faqs/faqConstants';
+import { FAQ_DOC_TYPES, type FaqDocType, type FaqPairDto } from '@/lib/faqs/faqConstants';
 import { faqIconSrc, uploadFaqIcon } from '@/lib/faqs/faqClient';
+import FaqPairsDropdown from '@/components/faqs/admin/FaqPairsDropdown';
 
 export type FaqMetaValues = {
   code: string;
@@ -45,7 +39,7 @@ const inputCls =
 
 /** Create a New FAQ / Edit Faq form. Section - SubSection is a single dropdown, as in PHP. */
 export default function FaqMetaForm({ initial = EMPTY_FAQ_META, onSubmit, onCancel, compact }: Props) {
-  const [values, setValues] = useState<FaqMetaValues>(() => ({ ...initial, pairs: initial.pairs.slice(0, 1) }));
+  const [values, setValues] = useState<FaqMetaValues>(initial);
   const [iconFile, setIconFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<string | null>(faqIconSrc(initial.iconPath));
   const [saving, setSaving] = useState(false);
@@ -61,17 +55,11 @@ export default function FaqMetaForm({ initial = EMPTY_FAQ_META, onSubmit, onCanc
   const set = <K extends keyof FaqMetaValues>(key: K, value: FaqMetaValues[K]) =>
     setValues((v) => ({ ...v, [key]: value }));
 
-  /** Single Section - SubSection (dropdown, as in PHP); stored as a one-item `pairs` list. */
-  const selectPair = (key: string) => {
-    const pair = FAQ_SECTION_PAIRS.find((p) => faqPairKey(p.section, p.subsection) === key);
-    setValues((v) => ({ ...v, pairs: pair ? [pair] : [] }));
-  };
-
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     if (!values.code.trim()) return setError('Code is required');
-    if (!values.pairs.length) return setError('Select a Section - SubSection');
+    if (!values.pairs.length) return setError('Select at least one Section - SubSection');
     setSaving(true);
     try {
       const iconPath = iconFile ? await uploadFaqIcon(iconFile) : values.iconPath;
@@ -83,8 +71,6 @@ export default function FaqMetaForm({ initial = EMPTY_FAQ_META, onSubmit, onCanc
     }
     setSaving(false);
   };
-
-  const selectedKey = values.pairs[0] ? faqPairKey(values.pairs[0].section, values.pairs[0].subsection) : '';
 
   return (
     <form onSubmit={submit}>
@@ -99,22 +85,7 @@ export default function FaqMetaForm({ initial = EMPTY_FAQ_META, onSubmit, onCanc
         />
 
         <label htmlFor="faq-pair" className={labelCls}>Section - SubSection</label>
-        <select
-          id="faq-pair"
-          className={inputCls}
-          value={selectedKey}
-          onChange={(e) => selectPair(e.target.value)}
-        >
-          <option value="">--Select option--</option>
-          {FAQ_SECTION_PAIRS.map((p) => {
-            const key = faqPairKey(p.section, p.subsection);
-            return (
-              <option key={key} value={key}>
-                {faqPairLabel(p.section, p.subsection)}
-              </option>
-            );
-          })}
-        </select>
+        <FaqPairsDropdown id="faq-pair" value={values.pairs} onChange={(pairs) => set('pairs', pairs)} />
 
         <label htmlFor="faq-icon" className={labelCls}>Icon</label>
         <div className="flex flex-wrap items-start gap-4">
