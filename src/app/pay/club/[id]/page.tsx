@@ -4,7 +4,24 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { formatClubMoney } from '@/lib/club/clubCurrency';
 
-type Provider = 'stripe' | 'paypal' | 'satispay';
+type GatewayProvider = 'stripe' | 'paypal' | 'satispay';
+type Provider = GatewayProvider | 'money_transfer';
+
+type CreditOffer = {
+  assignedAvailable: number;
+  creditsToSpend: number;
+  discountEur: number;
+  amountAfter: number;
+  creditMode: string;
+  category?: string | null;
+};
+
+type CreditsApplied = {
+  spent: number;
+  discountEur: number;
+  originalAmountEur: number;
+  creditMode: string;
+};
 
 type PaymentView = {
   id: string;
@@ -15,16 +32,17 @@ type PaymentView = {
   entityName: string;
   memberName: string;
   memberPhotoUrl?: string | null;
-  // 'money_transfer' is a manual bank transfer; the other values are online checkout providers.
-  provider: Provider | 'money_transfer';
+  provider: Provider;
   allowChoice?: boolean;
-  providers?: Provider[];
+  providers?: GatewayProvider[];
   language?: 'en' | 'it';
   logoUrl?: string | null;
   bannerUrl?: string | null;
   clubBeneficiaryName?: string;
   clubIban?: string;
   clubBankDetails?: string;
+  creditOffer?: CreditOffer | null;
+  creditsApplied?: CreditsApplied | null;
 };
 
 type MoneyTransferForm = {
@@ -64,20 +82,24 @@ const TEXT = {
     notCompleted: 'The payment was not completed. You can try again.',
     received: 'Payment received',
     paidTo: (amount: string, entity: string) => `${amount} is paid to ${entity}. You can close this page.`,
+    creditsTitle: 'Club credits',
+    creditsOffer: (credits: string, discount: string, after: string) =>
+      `Use ${credits} credits for ${discount} off. Pay ${after}.`,
+    creditsApply: 'Apply club credits',
+    creditsApplied: (discount: string, original: string) =>
+      `Credits applied: ${discount} off (was ${original}).`,
+    creditsApplying: 'Applying credits…',
+    creditsFail: 'Could not apply club credits.',
     invalidTitle: 'This link is no longer valid',
     invalid: (entity: string) =>
       `${entity} replaced it with a newer payment link. Please use the latest link you received.`,
     closedTitle: 'This payment link is closed',
     closed: (entity: string) => `The deadline was already paid to ${entity}. Nothing more is due on this link.`,
-    transferSent: 'Money transfer sent. The club will verify it shortly.',
-    transferRequired: 'Sender name, IBAN and CRO/TRN are required.',
-    transferFailed: 'Could not submit the money transfer.',
-    transferPhotoInvalid: 'Load a photo of the money transfer (image file).',
     payingTo: (entity: string) => `Paying to ${entity}`,
     choose: 'Choose how you want to pay',
     noMethod: 'No online payment method is available. Contact your club.',
     opening: 'Opening the payment…',
-    payWith: (amount: string, provider: Provider) =>
+    payWith: (amount: string, provider: GatewayProvider) =>
       provider === 'stripe' ? `Pay ${amount} by card` : `Pay ${amount} with ${PROVIDER_LABEL[provider]}`,
     note: {
       stripe: 'The card page opens next. The money goes to the club Stripe account.',
@@ -85,6 +107,24 @@ const TEXT = {
       satispay: 'Satispay opens next. The money goes to the club Satispay account.',
     },
     generic: 'Could not start the payment',
+    mtIntro: (entity: string) =>
+      `After the bank transfer, fill the details below and confirm to send them to ${entity}.`,
+    mtSent: 'Money transfer sent. The club will verify it shortly.',
+    mtRequired: 'Sender name, IBAN and CRO/TRN are required.',
+    mtPhoto: 'Load a photo of the money transfer (image file).',
+    mtSubmitFail: 'Could not submit the money transfer.',
+    mtSending: 'Sending…',
+    mtConfirm: 'Confirm and send to the Club/Team',
+    beneficiary: 'Beneficiary',
+    iban: 'IBAN',
+    senderName: 'Name and surname of the sender',
+    beneficiaryName: 'Name of the beneficiary',
+    ibanBeneficiary: 'IBAN beneficiary',
+    bankName: 'Name of the bank',
+    paymentDate: 'Date of payment',
+    croTrn: 'CRO / TRN',
+    causal: 'Causal (annotation)',
+    mtPhotoLabel: 'Photo of the Money Transfer',
   },
   it: {
     loading: 'Caricamento del pagamento',
@@ -93,20 +133,25 @@ const TEXT = {
     notCompleted: 'Il pagamento non è stato completato. Puoi riprovare.',
     received: 'Pagamento ricevuto',
     paidTo: (amount: string, entity: string) => `${amount} pagati a ${entity}. Puoi chiudere questa pagina.`,
+    creditsTitle: 'Crediti del club',
+    creditsOffer: (credits: string, discount: string, after: string) =>
+      `Usa ${credits} crediti per ${discount} di sconto. Paga ${after}.`,
+    creditsApply: 'Applica i crediti del club',
+    creditsApplied: (discount: string, original: string) =>
+      `Crediti applicati: sconto di ${discount} (era ${original}).`,
+    creditsApplying: 'Applicazione crediti…',
+    creditsFail: 'Impossibile applicare i crediti del club.',
     invalidTitle: 'Questo link non è più valido',
     invalid: (entity: string) =>
       `${entity} lo ha sostituito con un nuovo link di pagamento. Usa l'ultimo link ricevuto.`,
     closedTitle: 'Questo link di pagamento è chiuso',
-    closed: (entity: string) => `La scadenza è già stata pagata a ${entity}. Non è dovuto altro con questo link.`,
-    transferSent: 'Bonifico inviato. Il club lo verificherà a breve.',
-    transferRequired: 'Nome del mittente, IBAN e CRO/TRN sono obbligatori.',
-    transferFailed: 'Impossibile inviare il bonifico.',
-    transferPhotoInvalid: 'Carica una foto del bonifico (file immagine).',
+    closed: (entity: string) =>
+      `La scadenza è già stata pagata a ${entity}. Non c'è altro da pagare su questo link.`,
     payingTo: (entity: string) => `Pagamento a ${entity}`,
     choose: 'Scegli come vuoi pagare',
     noMethod: 'Nessun metodo di pagamento online disponibile. Contatta il tuo club.',
     opening: 'Apertura del pagamento…',
-    payWith: (amount: string, provider: Provider) =>
+    payWith: (amount: string, provider: GatewayProvider) =>
       provider === 'stripe' ? `Paga ${amount} con carta` : `Paga ${amount} con ${PROVIDER_LABEL[provider]}`,
     note: {
       stripe: 'Ora si apre la pagina della carta. Il denaro va sul conto Stripe del club.',
@@ -114,12 +159,34 @@ const TEXT = {
       satispay: 'Ora si apre Satispay. Il denaro va sul conto Satispay del club.',
     },
     generic: 'Impossibile avviare il pagamento',
+    mtIntro: (entity: string) =>
+      `Dopo il bonifico, compila i dettagli qui sotto e conferma per inviarli a ${entity}.`,
+    mtSent: 'Bonifico inviato. Il club lo verificherà a breve.',
+    mtRequired: 'Nome mittente, IBAN e CRO/TRN sono obbligatori.',
+    mtPhoto: 'Carica una foto del bonifico (file immagine).',
+    mtSubmitFail: 'Impossibile inviare il bonifico.',
+    mtSending: 'Invio…',
+    mtConfirm: 'Conferma e invia al Club/Team',
+    beneficiary: 'Beneficiario',
+    iban: 'IBAN',
+    senderName: 'Nome e cognome del mittente',
+    beneficiaryName: 'Nome del beneficiario',
+    ibanBeneficiary: 'IBAN beneficiario',
+    bankName: 'Nome della banca',
+    paymentDate: 'Data del pagamento',
+    croTrn: 'CRO / TRN',
+    causal: 'Causale (annotazione)',
+    mtPhotoLabel: 'Foto del bonifico',
   },
 } as const;
 
-const PROVIDER_LABEL: Record<Provider, string> = { stripe: 'Stripe', paypal: 'PayPal', satispay: 'Satispay' };
+const PROVIDER_LABEL: Record<GatewayProvider, string> = {
+  stripe: 'Stripe',
+  paypal: 'PayPal',
+  satispay: 'Satispay',
+};
 
-const PROVIDER_LOGO: Record<Provider, string> = {
+const PROVIDER_LOGO: Record<GatewayProvider, string> = {
   stripe: '/img/payment_logo/logo_stripe_wordmark.png',
   paypal: '/img/payment_logo/logo_paypal_wordmark.png',
   satispay: '',
@@ -138,10 +205,10 @@ export default function ClubMemberPayPage({ params, searchParams }: PageProps) {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<CodedError | null>(null);
-  const [notice, setNotice] = useState<'cancelled' | 'notCompleted' | 'transferSent' | ''>(
+  const [notice, setNotice] = useState<'cancelled' | 'notCompleted' | 'mtSent' | ''>(
     searchParams.cancelled ? 'cancelled' : '',
   );
-  const [choice, setChoice] = useState<Provider | null>(null);
+  const [choice, setChoice] = useState<GatewayProvider | null>(null);
   const [mt, setMt] = useState<MoneyTransferForm>(emptyMt);
   const confirmStarted = useRef(false);
   const t = TEXT[payment?.language === 'it' ? 'it' : 'en'];
@@ -153,14 +220,12 @@ export default function ClubMemberPayPage({ params, searchParams }: PageProps) {
         if (!res.ok) throw new Error(data.error || 'Payment not found');
         const view = data as PaymentView;
         setPayment(view);
-        // Prefill club beneficiary / IBAN so the member can confirm what they paid to.
+        setChoice((current) => current ?? (view.providers?.[0] || (view.provider !== 'money_transfer' ? view.provider : null)));
         setMt((current) => ({
           ...current,
           beneficiaryName: current.beneficiaryName || view.clubBeneficiaryName || view.entityName || '',
           iban: current.iban || view.clubIban || '',
         }));
-        // Default the online provider selection; manual money transfer has no online provider to pick.
-        setChoice((current) => current ?? (view.providers?.[0] || (view.provider !== 'money_transfer' ? view.provider : null)));
       }),
     [params.id],
   );
@@ -234,14 +299,39 @@ export default function ClubMemberPayPage({ params, searchParams }: PageProps) {
     }
   };
 
+  const applyCredits = async () => {
+    if (!payment?.creditOffer) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(
+        `/api/club-member-payments/${encodeURIComponent(payment.id)}/apply-credits`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ creditsToSpend: payment.creditOffer.creditsToSpend }),
+        },
+      );
+      const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!res.ok) {
+        setError(codedErrorFrom(data, t.creditsFail));
+        return;
+      }
+      await loadPayment();
+    } catch {
+      setError({ message: t.creditsFail });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const submitMoneyTransfer = async () => {
     if (!payment) return;
     setBusy(true);
     setError(null);
-    setNotice('');
     try {
       if (!mt.senderName.trim() || !mt.iban.trim() || !mt.croTrn.trim()) {
-        throw new Error(t.transferRequired);
+        throw new Error(t.mtRequired);
       }
       const res = await fetch(
         `/api/club-member-payments/${encodeURIComponent(payment.id)}/money-transfer`,
@@ -252,11 +342,11 @@ export default function ClubMemberPayPage({ params, searchParams }: PageProps) {
         },
       );
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || t.transferFailed);
-      setNotice('transferSent');
+      if (!res.ok) throw new Error(data.error || t.mtSubmitFail);
+      setNotice('mtSent');
       await loadPayment();
     } catch (err) {
-      setError({ message: err instanceof Error ? err.message : t.transferFailed });
+      setError({ message: err instanceof Error ? err.message : t.mtSubmitFail });
     } finally {
       setBusy(false);
     }
@@ -265,7 +355,7 @@ export default function ClubMemberPayPage({ params, searchParams }: PageProps) {
   const onPhoto = (file: File | undefined) => {
     if (!file) return;
     if (!file.type.startsWith('image/')) {
-      setError({ message: t.transferPhotoInvalid });
+      setError({ message: t.mtPhoto });
       return;
     }
     const reader = new FileReader();
@@ -280,20 +370,53 @@ export default function ClubMemberPayPage({ params, searchParams }: PageProps) {
 
   const banner = payment?.bannerUrl || '';
   const logo = payment?.logoUrl || '';
+  const providers: GatewayProvider[] = payment?.allowChoice
+    ? payment.providers ?? []
+    : payment && payment.provider !== 'money_transfer'
+      ? [payment.provider]
+      : [];
+  const selected: GatewayProvider | null = payment?.allowChoice
+    ? choice
+    : payment && payment.provider !== 'money_transfer'
+      ? payment.provider
+      : null;
+  const amount = payment ? formatClubMoney(payment.amountEur, payment.currency) : '';
   const inputClass =
     'mt-1 w-full rounded border border-gray-300 px-3 py-2 text-sm text-gray-900 outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100';
-  const onlineProvider: Provider | null = payment && payment.provider !== 'money_transfer' ? payment.provider : null;
-  const providers: Provider[] = payment?.allowChoice ? payment.providers ?? [] : onlineProvider ? [onlineProvider] : [];
-  const selected: Provider | null = payment?.allowChoice ? choice : onlineProvider;
-  const amount = payment ? formatClubMoney(payment.amountEur, payment.currency) : '';
-  const noticeText =
-    notice === 'cancelled' ? t.cancelled : notice === 'notCompleted' ? t.notCompleted : notice === 'transferSent' ? t.transferSent : '';
-  const errorBox = error ? (
-    <div className="mt-4 rounded-md border border-red-200 bg-red-50 px-4 py-3">
-      {error.code ? <p className="text-base font-bold text-red-800">{error.title || `Error ${error.code}`}</p> : null}
-      <p className="mt-1 text-sm text-red-700">{error.message}</p>
-    </div>
-  ) : null;
+
+  const creditPanel =
+    payment && payment.status === 'pending' ? (
+      payment.creditsApplied ? (
+        <div className="mt-4 rounded-lg border border-teal-200 bg-teal-50 px-4 py-3 text-sm text-teal-900">
+          <p className="font-semibold">{t.creditsTitle}</p>
+          <p className="mt-1">
+            {t.creditsApplied(
+              formatClubMoney(payment.creditsApplied.discountEur, payment.currency),
+              formatClubMoney(payment.creditsApplied.originalAmountEur, payment.currency),
+            )}
+          </p>
+        </div>
+      ) : payment.creditOffer ? (
+        <div className="mt-4 rounded-lg border border-teal-200 bg-teal-50 px-4 py-3 text-sm text-teal-900">
+          <p className="font-semibold">{t.creditsTitle}</p>
+          <p className="mt-1">
+            {t.creditsOffer(
+              String(payment.creditOffer.creditsToSpend),
+              formatClubMoney(payment.creditOffer.discountEur, payment.currency),
+              formatClubMoney(payment.creditOffer.amountAfter, payment.currency),
+            )}
+          </p>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void applyCredits()}
+            className="mt-3 w-full rounded bg-teal-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+          >
+            {busy ? t.creditsApplying : t.creditsApply}
+          </button>
+        </div>
+      ) : null
+    ) : null;
 
   return (
     <div className="min-h-screen bg-white text-slate-900">
@@ -339,7 +462,7 @@ export default function ClubMemberPayPage({ params, searchParams }: PageProps) {
           <div>
             <p className="text-lg font-semibold text-gray-900">{t.closedTitle}</p>
             <p className="mt-2 text-sm text-gray-700">{t.closed(payment.entityName)}</p>
-            {errorBox}
+            {error ? <p className="mt-3 text-sm text-red-700">{error.message}</p> : null}
           </div>
         ) : payment.provider === 'money_transfer' ? (
           <div className="space-y-5">
@@ -358,21 +481,21 @@ export default function ClubMemberPayPage({ params, searchParams }: PageProps) {
               </span>
               <div className="min-w-0">
                 <p className="truncate text-base font-bold text-gray-900">{payment.memberName}</p>
-                <p className="mt-1 text-2xl font-semibold text-gray-950">
-                  {formatClubMoney(payment.amountEur, payment.currency)}
-                </p>
+                <p className="mt-1 text-2xl font-semibold text-gray-950">{amount}</p>
                 <p className="mt-1 truncate text-sm text-gray-600">{payment.description}</p>
               </div>
             </div>
 
+            {creditPanel}
+
             <div className="rounded-xl border border-blue-100 bg-blue-50/70 p-4 text-sm text-gray-800">
               <p>
-                <span className="font-semibold">Beneficiary:</span>{' '}
+                <span className="font-semibold">{t.beneficiary}:</span>{' '}
                 {payment.clubBeneficiaryName || payment.entityName}
               </p>
               {payment.clubIban ? (
                 <p className="mt-1">
-                  <span className="font-semibold">IBAN:</span> {payment.clubIban}
+                  <span className="font-semibold">{t.iban}:</span> {payment.clubIban}
                 </p>
               ) : null}
               {payment.clubBankDetails ? (
@@ -380,17 +503,14 @@ export default function ClubMemberPayPage({ params, searchParams }: PageProps) {
               ) : null}
             </div>
 
-            <p className="text-sm text-gray-600">
-              After the bank transfer, fill the details below and confirm to send them to{' '}
-              {payment.entityName}.
-            </p>
+            <p className="text-sm text-gray-600">{t.mtIntro(payment.entityName)}</p>
 
             {(
               [
-                ['senderName', 'Name and surname of the sender'],
-                ['beneficiaryName', 'Name of the beneficiary'],
-                ['iban', 'IBAN beneficiary'],
-                ['bankName', 'Name of the bank'],
+                ['senderName', t.senderName],
+                ['beneficiaryName', t.beneficiaryName],
+                ['iban', t.ibanBeneficiary],
+                ['bankName', t.bankName],
               ] as const
             ).map(([key, label]) => (
               <label key={key} className="block text-sm font-semibold text-gray-700">
@@ -404,7 +524,7 @@ export default function ClubMemberPayPage({ params, searchParams }: PageProps) {
             ))}
 
             <label className="block text-sm font-semibold text-gray-700">
-              Date of payment
+              {t.paymentDate}
               <input
                 type="date"
                 className={inputClass}
@@ -414,7 +534,7 @@ export default function ClubMemberPayPage({ params, searchParams }: PageProps) {
             </label>
 
             <label className="block text-sm font-semibold text-gray-700">
-              CRO / TRN
+              {t.croTrn}
               <input
                 className={inputClass}
                 value={mt.croTrn}
@@ -423,7 +543,7 @@ export default function ClubMemberPayPage({ params, searchParams }: PageProps) {
             </label>
 
             <label className="block text-sm font-semibold text-gray-700">
-              Causal (annotation)
+              {t.causal}
               <textarea
                 className={inputClass}
                 rows={2}
@@ -433,7 +553,7 @@ export default function ClubMemberPayPage({ params, searchParams }: PageProps) {
             </label>
 
             <label className="block text-sm font-semibold text-gray-700">
-              Photo of the Money Transfer
+              {t.mtPhotoLabel}
               <input
                 type="file"
                 accept="image/*"
@@ -450,8 +570,8 @@ export default function ClubMemberPayPage({ params, searchParams }: PageProps) {
               />
             ) : null}
 
-            {noticeText ? <p className="text-sm text-amber-800">{noticeText}</p> : null}
-            {errorBox}
+            {notice === 'mtSent' ? <p className="text-sm text-amber-800">{t.mtSent}</p> : null}
+            {error ? <p className="text-sm text-red-700">{error.message}</p> : null}
 
             <button
               type="button"
@@ -459,7 +579,7 @@ export default function ClubMemberPayPage({ params, searchParams }: PageProps) {
               onClick={() => void submitMoneyTransfer()}
               className="w-full rounded bg-[#1d4ed8] px-4 py-3 text-base font-semibold text-white disabled:opacity-60"
             >
-              {busy ? 'Sending…' : 'Confirm and send to the Club/Team'}
+              {busy ? t.mtSending : t.mtConfirm}
             </button>
           </div>
         ) : (
@@ -467,8 +587,20 @@ export default function ClubMemberPayPage({ params, searchParams }: PageProps) {
             <p className="text-sm text-gray-600">{payment.description}</p>
             <p className="mt-1 text-sm text-gray-600">{t.payingTo(payment.entityName)}</p>
             <p className="mt-4 text-3xl font-semibold text-gray-950">{amount}</p>
-            {noticeText ? <p className="mt-3 text-sm text-amber-800">{noticeText}</p> : null}
-            {errorBox}
+            {creditPanel}
+            {notice === 'cancelled' || notice === 'notCompleted' ? (
+              <p className="mt-3 text-sm text-amber-800">
+                {notice === 'cancelled' ? t.cancelled : t.notCompleted}
+              </p>
+            ) : null}
+            {error ? (
+              <div className="mt-4 rounded-md border border-red-200 bg-red-50 px-4 py-3">
+                {error.code ? (
+                  <p className="text-base font-bold text-red-800">{error.title || `Error ${error.code}`}</p>
+                ) : null}
+                <p className="mt-1 text-sm text-red-700">{error.message}</p>
+              </div>
+            ) : null}
 
             {payment.allowChoice ? (
               providers.length === 0 ? (

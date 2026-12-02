@@ -111,7 +111,8 @@ import {
   MessagesSquare,
   Salad,
   Scale,
-  Youtube
+  Youtube,
+  Ticket,
 } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { useLanguage } from '@/contexts/LanguageContext';
@@ -301,6 +302,8 @@ interface DarkSidebarProps {
   onAccessOutcomeSettingsClick?: () => void;
   /** Communities → Suggest Movesbook (promocode invite dashboard) */
   onSuggestMovesbookClick?: () => void;
+  /** Club Credits (Suggest club) member panel */
+  onClubCreditsClick?: () => void;
   /** My Club → SOCIAL → Chat (club broadcast channel) */
   onClubChatClick?: () => void;
   /** My Club → SOCIAL / Section Social → Messages (current club staff↔member inbox) */
@@ -385,6 +388,7 @@ export default function DarkSidebar({
   onSuggestMovesbookClick,
   onClubChatClick,
   onClubMessagesClick,
+  onClubCreditsClick,
   onClubStaffMessagesClick,
   onClubNewsSectionClick,
   onClubMovesbookNewsSectionClick,
@@ -1447,6 +1451,18 @@ export default function DarkSidebar({
     router.push('/users/notification_by_promocode');
   };
 
+  const handleClubCreditsClick = () => {
+    if (onClubCreditsClick) {
+      onClubCreditsClick();
+      return;
+    }
+    router.push('/club/credits');
+  };
+
+  const handleClubPromocodesMonitorClick = () => {
+    router.push('/club/promocodes/promoList');
+  };
+
   const handleMyEntityTab = () => {
     if (
       (isClubAccountUserType(userType) ||
@@ -1816,7 +1832,7 @@ export default function DarkSidebar({
               )}
             </div>
 
-            <div className="py-3 bg-gray-850 border-t border-gray-700">
+            <div className="py-3 bg-gray-850 border-t border-gray-700 space-y-2">
               {showSuggestMovesbook ? (
                 <button
                   type="button"
@@ -1824,6 +1840,15 @@ export default function DarkSidebar({
                   className="w-full bg-red-600 hover:bg-red-700 text-white py-2.5 px-4 rounded text-sm font-medium transition-colors"
                 >
                   Suggest Movesbook to your friends
+                </button>
+              ) : null}
+              {isClubAccountUserType(userType) || showSuggestMovesbook ? (
+                <button
+                  type="button"
+                  onClick={handleClubCreditsClick}
+                  className="w-full bg-teal-700 hover:bg-teal-800 text-white py-2.5 px-4 rounded text-sm font-medium transition-colors"
+                >
+                  Club Credits
                 </button>
               ) : null}
             </div>
@@ -2261,68 +2286,68 @@ export default function DarkSidebar({
               </div>
             ) : null}
 
-            <div className="border-b border-teal-700">
-              <div className="flex w-full items-stretch bg-teal-800 text-white">
-                <button
-                  type="button"
-                  onClick={() => setMemberInfoOpen((v) => !v)}
-                  aria-expanded={memberInfoOpen}
-                  className="flex min-w-0 flex-1 items-center gap-3 py-3 pl-4 pr-2 text-left transition-colors hover:bg-teal-700"
-                >
-                  <UserCircle className="h-5 w-5 shrink-0" />
-                  <span>Member info</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMemberInfoOpen((v) => !v)}
-                  aria-label={memberInfoOpen ? t('collapse') : t('expand')}
-                  className="flex shrink-0 items-center border-l border-teal-700/40 px-4 transition-colors hover:bg-teal-700"
-                >
-                  <ChevronDown
-                    className={`h-4 w-4 opacity-80 transition-transform duration-200 ${memberInfoOpen ? 'rotate-180' : ''}`}
-                  />
-                </button>
-              </div>
-              {memberInfoOpen && (
-                <div className="border-t border-teal-900/40 bg-[#2d2d2d] text-sm text-white">
+              <div className="border-b border-teal-700">
+                <div className="flex w-full items-stretch bg-teal-800 text-white">
                   <button
                     type="button"
-                    onClick={() => {
-                      if (onRegistrationInfoClick) {
-                        onRegistrationInfoClick();
-                      } else {
-                        router.push('/profile#member-registration-info');
-                      }
-                    }}
-                    className="flex w-full items-center gap-2 px-4 py-2.5 text-left transition-colors hover:bg-zinc-700/90"
+                    onClick={() => setMemberInfoOpen((v) => !v)}
+                    aria-expanded={memberInfoOpen}
+                    className="flex min-w-0 flex-1 items-center gap-3 py-3 pl-4 pr-2 text-left transition-colors hover:bg-teal-700"
                   >
-                    <ClipboardList className="h-4 w-4 shrink-0 opacity-90" />
-                    <span>Registration info</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void openMemberProfileWithClubSelect()}
-                    className="flex w-full items-center gap-2 border-t border-black/25 px-4 py-2.5 text-left transition-colors hover:bg-zinc-700/90"
-                    title="Open your Member profile for a club/team you belong to"
-                  >
-                    <User className="h-4 w-4 shrink-0 opacity-90" />
+                    <UserCircle className="h-5 w-5 shrink-0" />
                     <span>Member info</span>
                   </button>
                   <button
                     type="button"
+                    onClick={() => setMemberInfoOpen((v) => !v)}
+                    aria-label={memberInfoOpen ? t('collapse') : t('expand')}
+                    className="flex shrink-0 items-center border-l border-teal-700/40 px-4 transition-colors hover:bg-teal-700"
+                  >
+                    <ChevronDown
+                      className={`h-4 w-4 opacity-80 transition-transform duration-200 ${memberInfoOpen ? 'rotate-180' : ''}`}
+                    />
+                  </button>
+                </div>
+                {memberInfoOpen && (
+                  <div className="border-t border-teal-900/40 bg-[#2d2d2d] text-sm text-white">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (onRegistrationInfoClick) {
+                          onRegistrationInfoClick();
+                        } else {
+                          router.push('/profile#member-registration-info');
+                        }
+                      }}
+                      className="flex w-full items-center gap-2 px-4 py-2.5 text-left transition-colors hover:bg-zinc-700/90"
+                    >
+                      <ClipboardList className="h-4 w-4 shrink-0 opacity-90" />
+                      <span>Registration info</span>
+                    </button>
+                    <button
+                      type="button"
+                    onClick={() => void openMemberProfileWithClubSelect()}
+                    className="flex w-full items-center gap-2 border-t border-black/25 px-4 py-2.5 text-left transition-colors hover:bg-zinc-700/90"
+                    title="Open your Member profile for a club/team you belong to"
+                    >
+                    <User className="h-4 w-4 shrink-0 opacity-90" />
+                      <span>Member info</span>
+                    </button>
+                    <button
+                      type="button"
                     onClick={() => void openUserProfileWithClubSelect()}
                     className="flex w-full items-center gap-2 border-t border-black/25 px-4 py-2.5 text-left transition-colors hover:bg-zinc-700/90"
-                  >
-                    <UserCircle className="h-4 w-4 shrink-0 opacity-90" />
-                    <span>User Profile</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (onContactActivitiesClick) {
-                        onContactActivitiesClick();
-                      } else {
-                        router.push('/profile#member-info');
+                    >
+                      <UserCircle className="h-4 w-4 shrink-0 opacity-90" />
+                      <span>User Profile</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (onContactActivitiesClick) {
+                          onContactActivitiesClick();
+                        } else {
+                          router.push('/profile#member-info');
                         if (typeof window !== 'undefined') {
                           window.setTimeout(() => {
                             document
@@ -2332,13 +2357,13 @@ export default function DarkSidebar({
                               ?.click();
                           }, 0);
                         }
-                      }
-                    }}
-                    className="flex w-full items-center gap-2 border-t border-black/25 px-4 py-2.5 text-left transition-colors hover:bg-zinc-700/90"
-                  >
-                    <Phone className="h-4 w-4 shrink-0 opacity-90" />
-                    <span>Contact info & activities</span>
-                  </button>
+                        }
+                      }}
+                      className="flex w-full items-center gap-2 border-t border-black/25 px-4 py-2.5 text-left transition-colors hover:bg-zinc-700/90"
+                    >
+                      <Phone className="h-4 w-4 shrink-0 opacity-90" />
+                      <span>Contact info & activities</span>
+                    </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -2385,9 +2410,9 @@ export default function DarkSidebar({
                     <BookOpen className="h-4 w-4 shrink-0 opacity-90" />
                     <span>Coach Info</span>
                   </button>
-                </div>
-              )}
-            </div>
+                  </div>
+                )}
+              </div>
 
             <div className="border-b border-teal-700">
               <div className="flex w-full items-stretch bg-teal-800 text-white">
@@ -2550,7 +2575,7 @@ export default function DarkSidebar({
 
             <div className="border-b border-teal-700">
               <div className="flex w-full items-stretch bg-teal-800 text-white">
-            <button
+                <button
                   type="button"
                   onClick={() => setNotificationsOpen((v) => !v)}
                   aria-expanded={notificationsOpen}
@@ -2581,7 +2606,7 @@ export default function DarkSidebar({
                     <span className="leading-snug">
                       Notifications from movesbook staff ({notificationCounts.movesbook})
                     </span>
-            </button>
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -2966,7 +2991,7 @@ export default function DarkSidebar({
                     )}
                   </div>
 
-                  <div className="py-3 bg-gray-850 border-t border-gray-700">
+                  <div className="py-3 bg-gray-850 border-t border-gray-700 space-y-2">
                     {showSuggestMovesbook ? (
                       <button
                         type="button"
@@ -2974,6 +2999,15 @@ export default function DarkSidebar({
                         className="w-full bg-red-600 hover:bg-red-700 text-white py-2.5 px-4 rounded text-sm font-medium transition-colors"
                       >
                         Suggest Movesbook to your friends
+                      </button>
+                    ) : null}
+                    {isClubAccountUserType(userType) || showSuggestMovesbook ? (
+                      <button
+                        type="button"
+                        onClick={handleClubCreditsClick}
+                        className="w-full bg-teal-700 hover:bg-teal-800 text-white py-2.5 px-4 rounded text-sm font-medium transition-colors"
+                      >
+                        Club Credits
                       </button>
                     ) : null}
                   </div>
@@ -3028,8 +3062,8 @@ export default function DarkSidebar({
                     (memberOfWorkspace?.id ||
                       selectedEntityId ||
                       displaySelectedClub?.id) ? (
-                      <button
-                        type="button"
+                    <button
+                      type="button"
                         onClick={openOwnMemberProfile}
                         className="w-full bg-teal-800 hover:bg-teal-700 text-white py-2.5 px-3 flex items-center justify-between transition-colors border-b border-teal-700"
                         title="Open your Member profile for this club"
@@ -3070,14 +3104,14 @@ export default function DarkSidebar({
                 {officialClubMyClub ? (
                   <ClubMembersDashboardSection
                     title="My Club Dashboard"
-                    clubId={displaySelectedClub?.id as string | undefined}
-                    youtubeChannelUrl={
-                      (displaySelectedClub as { youtubeChannelUrl?: string | null })
-                        ?.youtubeChannelUrl ?? null
-                    }
-                    canManageClub={clubWebsiteManage}
-                    onYoutubeChannelUrlSaved={handleClubYoutubeSaved}
-                    onClubBootstrapped={handleClubBootstrapped}
+                  clubId={displaySelectedClub?.id as string | undefined}
+                  youtubeChannelUrl={
+                    (displaySelectedClub as { youtubeChannelUrl?: string | null })
+                      ?.youtubeChannelUrl ?? null
+                  }
+                  canManageClub={clubWebsiteManage}
+                  onYoutubeChannelUrlSaved={handleClubYoutubeSaved}
+                  onClubBootstrapped={handleClubBootstrapped}
                   />
                 ) : null}
 
@@ -3120,25 +3154,25 @@ export default function DarkSidebar({
 
                 {officialClubMyClub ? null : (
                   <>
-                {/* Favourite Page */}
-                <div className="w-full bg-[#4b4b4b] text-white border-b border-teal-700">
-                  <div className="flex items-center justify-between py-2.5 px-3">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <Heart className="w-5 h-5 shrink-0 opacity-90" />
-                      <span className="font-semibold tracking-wide truncate">Favourite Page</span>
+                    {/* Favourite Page */}
+                    <div className="w-full bg-[#4b4b4b] text-white border-b border-teal-700">
+                      <div className="flex items-center justify-between py-2.5 px-3">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <Heart className="w-5 h-5 shrink-0 opacity-90" />
+                          <span className="font-semibold tracking-wide truncate">Favourite Page</span>
+                        </div>
+                        <ChevronDown className="w-4 h-4 opacity-90" />
+                      </div>
                     </div>
-                    <ChevronDown className="w-4 h-4 opacity-90" />
-                  </div>
-                </div>
-                <div className="w-full bg-[#4b4b4b] text-white border-b border-teal-700">
-                  <div className="flex items-center justify-between py-2.5 px-3">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <Heart className="w-5 h-5 shrink-0 opacity-90" />
-                      <span className="font-semibold tracking-wide truncate">My List</span>
+                    <div className="w-full bg-[#4b4b4b] text-white border-b border-teal-700">
+                      <div className="flex items-center justify-between py-2.5 px-3">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <Heart className="w-5 h-5 shrink-0 opacity-90" />
+                          <span className="font-semibold tracking-wide truncate">My List</span>
+                        </div>
+                        <ChevronDown className="w-4 h-4 opacity-90" />
+                      </div>
                     </div>
-                    <ChevronDown className="w-4 h-4 opacity-90" />
-                  </div>
-                </div>
                   </>
                 )}
 
@@ -3203,13 +3237,13 @@ export default function DarkSidebar({
 
                 <div className="border-b border-teal-700">
                   <div className="flex w-full items-stretch bg-teal-800 text-white">
-                <button
-                  type="button"
+                    <button
+                      type="button"
                       onClick={() => setNotificationsOpen((v) => !v)}
                       aria-expanded={notificationsOpen}
                       className="flex flex-1 items-center gap-2.5 min-w-0 py-2.5 pl-3 pr-2 text-left hover:bg-teal-700 transition-colors"
-                >
-                    <Mail className="w-5 h-5 shrink-0" />
+                    >
+                      <Mail className="w-5 h-5 shrink-0" />
                       <span className="font-semibold tracking-wide truncate">
                         Notifications({notificationCounts.total})
                       </span>
@@ -3236,7 +3270,7 @@ export default function DarkSidebar({
                         <span className="leading-snug">
                           Notifications from movesbook staff ({notificationCounts.movesbook})
                         </span>
-                </button>
+                      </button>
                       <button
                         type="button"
                         onClick={() => {
@@ -3754,15 +3788,15 @@ export default function DarkSidebar({
                   </>
                 ) : (
                   /* TRAINING section header */
-                <div className="w-full bg-[#7a0d1c] text-white border-b border-teal-700">
-                  <div className="flex items-center justify-between py-2 px-3">
-                    <div className="flex items-center gap-2.5">
-                      <BookOpen className="w-5 h-5" />
-                      <span className="font-bold tracking-wide text-sm">TRAINING</span>
+                  <div className="w-full bg-[#7a0d1c] text-white border-b border-teal-700">
+                    <div className="flex items-center justify-between py-2 px-3">
+                      <div className="flex items-center gap-2.5">
+                        <BookOpen className="w-5 h-5" />
+                        <span className="font-bold tracking-wide text-sm">TRAINING</span>
+                      </div>
+                      <ChevronDown className="w-4 h-4 opacity-90" />
                     </div>
-                    <ChevronDown className="w-4 h-4 opacity-90" />
-                  </div>                
-                </div>
+                  </div>
                 )}
 
                 {/* CLUB'S MANAGEMENT: CLUB + My Club — collapsed purple strip; expanded = red header + full submenu panel */}
@@ -4687,6 +4721,19 @@ export default function DarkSidebar({
                                 </button>
                               </div>
                             )}
+                                <button
+                                  type="button"
+                                  onClick={handleClubPromocodesMonitorClick}
+                                  className="flex w-full items-center justify-between gap-2 border-t border-gray-600/70 py-2 pl-3 pr-2 text-left transition-colors hover:bg-[#333]"
+                                >
+                                  <div className="flex min-w-0 items-center gap-2">
+                                    <Ticket className="h-4 w-4 shrink-0 text-white opacity-95" />
+                                    <span className="text-[13px] font-medium text-yellow-300">
+                                      Promocodes - promote the club
+                                    </span>
+                                  </div>
+                                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-white opacity-90" />
+                                </button>
                           </div>
 
                           <div className="border-b border-gray-600/90">
@@ -4884,30 +4931,30 @@ export default function DarkSidebar({
                                   ]
                                 ).map((item, index, list) => {
                                   const border = index < list.length - 1 ? 'border-b border-gray-600/50' : '';
-                                  if (item.kind === 'group') {
-                                    const GroupIcon = item.Icon;
-                                    return (
-                                      <div
-                                        key={item.label}
+                                      if (item.kind === 'group') {
+                                        const GroupIcon = item.Icon;
+                                        return (
+                                          <div
+                                            key={item.label}
                                         className={`flex w-full items-center gap-2 py-2 pl-3 pr-2 text-[11px] font-bold uppercase tracking-wide text-yellow-300 ${border}`}
                                       >
                                         <GroupIcon className="h-3.5 w-3.5 shrink-0 opacity-95" strokeWidth={2} />
                                         <span>{item.label}</span>
-                                      </div>
-                                    );
-                                  }
+                                          </div>
+                                        );
+                                      }
                                   const ItemIcon = item.Icon;
-                                  return (
-                                    <button
-                                      key={item.label}
-                                      type="button"
+                                      return (
+                                        <button
+                                          key={item.label}
+                                          type="button"
                                       title={item.title}
-                                      onClick={() => {
+                                          onClick={() => {
                                         const open = (path: string) => {
-                                          if (isClubAccountUserType(userType)) {
-                                            writeClubWorkspaceTab('my-entity');
-                                            setCurrentTab('my-entity');
-                                          }
+                                              if (isClubAccountUserType(userType)) {
+                                                writeClubWorkspaceTab('my-entity');
+                                                setCurrentTab('my-entity');
+                                              }
                                           router.push(path);
                                         };
                                         if (item.online) {
@@ -4932,9 +4979,9 @@ export default function DarkSidebar({
                                     >
                                       <ItemIcon className="h-3.5 w-3.5 shrink-0 opacity-95" strokeWidth={2} />
                                       <span className="leading-snug">{item.label}</span>
-                                    </button>
-                                  );
-                                })}
+                                        </button>
+                                      );
+                                    })}
                               </div>
                             )}
                           </div>
@@ -4944,7 +4991,7 @@ export default function DarkSidebar({
                               {
                                 Icon: ScanLine,
                                 label: 'Access Control',
-                                arrow: 'down' as const,
+                                arrow: 'down' as 'down' | 'right',
                                 yellow: true,
                               },
                             ] as const
@@ -5514,7 +5561,7 @@ export default function DarkSidebar({
 
                 {!officialClubMyClub
                   ? renderFriendsAndCommunitiesMenus({
-                      showEvents: true,
+                  showEvents: true,
                       titleCase: false,
                     })
                   : null}
@@ -5546,8 +5593,8 @@ export default function DarkSidebar({
                               <Settings className="h-5 w-5 shrink-0 text-white opacity-95" aria-hidden />
                             </div>
                             <ChevronDown className="h-4 w-4 text-white opacity-95" strokeWidth={2.5} aria-hidden />
-                      </div>
-                    </button>
+                          </div>
+                        </button>
                       ) : (
                         <div className="w-full bg-[#3a3a3a] text-white shadow-inner">
                           <button
@@ -5706,8 +5753,8 @@ export default function DarkSidebar({
                               <Settings className="h-5 w-5 shrink-0 text-white opacity-95" aria-hidden />
                             </div>
                             <ChevronDown className="h-4 w-4 text-white opacity-95" strokeWidth={2.5} aria-hidden />
-                      </div>
-                    </button>
+                          </div>
+                        </button>
                       ) : (
                         <div className="w-full bg-[#3a3a3a] text-white shadow-inner">
                           <button
@@ -5779,18 +5826,18 @@ export default function DarkSidebar({
                                     clubMarketingOpen ? 'rotate-180' : ''
                                   }`}
                                 />
-                              </div>
+                                          </div>
                             </button>
                             {clubMarketingOpen && (
                               <div className="text-white" style={{ background: CLUB_SUBMENU_BG }}>
-                                <button
-                                  type="button"
+                                        <button
+                                          type="button"
                                   onClick={() => router.push('/clubs/marketing/sponsors')}
                                   className="flex w-full items-center gap-2 border-b border-gray-600/50 py-2 pl-3 pr-2 text-left text-[12px] font-medium text-white transition-colors hover:bg-[#333]"
                                 >
                                   <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-sky-400" />
                                   <span className="leading-snug">Sponsor</span>
-                                </button>
+                                        </button>
                                 <button
                                   type="button"
                                   onClick={() => router.push('/clubs/events')}
@@ -5837,6 +5884,13 @@ export default function DarkSidebar({
                     </button>
                   </div>
                 )}
+                    <button
+                      type="button"
+                      onClick={handleClubCreditsClick}
+                      className="mt-2 w-full bg-teal-700 hover:bg-teal-800 text-white py-2.5 px-4 rounded text-sm font-medium transition-colors"
+                    >
+                      Club Credits
+                    </button>
               </>
             )}
           </>

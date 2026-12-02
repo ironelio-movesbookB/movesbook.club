@@ -14,6 +14,9 @@ import AdminPcuDatePicker, {
   parseIsoDate,
   toIsoDate,
 } from '@/components/admin/AdminPcuDatePicker';
+import ClubPromocodesMonitor from '@/components/club/promocodes/ClubPromocodesMonitor';
+import ClubPromoteStatsPanel from '@/components/club/promocodes/ClubPromoteStatsPanel';
+import type { ClubPromoStatisticsResult } from '@/lib/club/promocodes/clubApiFetch';
 import NewsCategoriesMultiSelect from '@/components/admin/NewsCategoriesMultiSelect';
 import { useSuperAdminPassword } from '@/components/admin/SuperAdminPasswordModal';
 import { getAdminBearerToken } from '@/lib/admin/clientAdminAuth';
@@ -104,6 +107,8 @@ const CLUB_EXTRA_TABS = [
   { id: 'cards', label: 'Cards Status' },
   { id: 'devices', label: 'Devices' },
   { id: 'posts', label: 'Delete posts' },
+  { id: 'promocode', label: 'Promocode' },
+  { id: 'promote', label: 'Promote the Club' },
 ] as const;
 
 type TopTabId = string;
@@ -284,6 +289,9 @@ export default function UserPcuControlPanel({
   const [activeTab, setActiveTab] = useState<TopTabId>(defaultActiveTab);
   const [profileSubTab, setProfileSubTab] = useState<'admin' | 'entity'>(defaultProfileSubTab);
   const [profileBarSection, setProfileBarSection] = useState<'members' | 'version'>('members');
+  const [promoteYear, setPromoteYear] = useState(() => new Date().getFullYear());
+  const [promoteStats, setPromoteStats] = useState<ClubPromoStatisticsResult | null>(null);
+  const [promoteStatsLoading, setPromoteStatsLoading] = useState(false);
 
   useEffect(() => {
     setProfileSubTab(defaultProfileSubTab);
@@ -1731,7 +1739,8 @@ export default function UserPcuControlPanel({
       }
       if (vip.priorityLevel) setVipPriorityLevel(vip.priorityLevel);
       setVipFavourite(Boolean(vip.favourite));
-      setVipEnabled(Boolean(vip.enabled));
+      // Match showcase: missing `enabled` means active (legacy rows).
+      setVipEnabled(vip.enabled !== false);
       if (vip.types) setVipTypes((prev) => mergeRecordFlags(prev, vip.types));
       if (vip.visibleToUserTypes) {
         setVipVisibleToUserTypes((prev) => mergeRecordFlags(prev, vip.visibleToUserTypes));
@@ -1781,6 +1790,31 @@ export default function UserPcuControlPanel({
     if (activeTab !== 'functions') return;
     void loadVersionSharingLimits();
   }, [activeTab, user.userId, loadVersionSharingLimits]);
+
+  useEffect(() => {
+    if (activeTab !== 'promote' || !pcuEntityId) return;
+    let cancelled = false;
+    setPromoteStatsLoading(true);
+    const token = getAdminBearerToken() || localStorage.getItem('token');
+    void fetch(
+      `/api/club/promocodes/statistics?year=${promoteYear}&clubId=${encodeURIComponent(pcuEntityId)}`,
+      { headers: token ? { Authorization: `Bearer ${token}` } : {} },
+    )
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Failed to load stats');
+        if (!cancelled) setPromoteStats(data as ClubPromoStatisticsResult);
+      })
+      .catch(() => {
+        if (!cancelled) setPromoteStats(null);
+      })
+      .finally(() => {
+        if (!cancelled) setPromoteStatsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, pcuEntityId, promoteYear]);
 
   const buildAdminSettingsPayload = useCallback(
     (): PcuSettings => ({
@@ -5683,6 +5717,28 @@ export default function UserPcuControlPanel({
                 </div>
               </div>
             </div>
+          </div>
+        ) : activeTab === 'promocode' ? (
+          <div className="p-4">
+            {pcuEntityId ? (
+              <ClubPromocodesMonitor clubId={pcuEntityId} />
+            ) : (
+              <p className="text-sm text-gray-600">Select a club entity to monitor promocodes.</p>
+            )}
+          </div>
+        ) : activeTab === 'promote' ? (
+          <div className="p-4">
+            <h3 className="text-base font-semibold text-gray-900 mb-3">Promote the Club — statistics</h3>
+            {pcuEntityId ? (
+              <ClubPromoteStatsPanel
+                data={promoteStats}
+                loading={promoteStatsLoading}
+                year={promoteYear}
+                onYearChange={setPromoteYear}
+              />
+            ) : (
+              <p className="text-sm text-gray-600">Select a club entity to view promote statistics.</p>
+            )}
           </div>
         ) : activeTab === 'alert' ? (
           <div className="p-0">

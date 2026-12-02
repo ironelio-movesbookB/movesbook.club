@@ -476,7 +476,10 @@ function ClubWorkspaceShellInner({ children }: { children: React.ReactNode }) {
     Boolean(pathname?.startsWith('/club/documents/shared'));
   /** Staff QR contact card — always bare (no sidebars), view-only. */
   const isStaffContactView = Boolean(pathname?.match(/^\/club\/staff\/[^/]+\/contact\/?$/));
-  const isPublicReadOnlyView = isSharedProfileView || isPublicDocumentsView || isStaffContactView;
+  /** Club promocode invite join — guests create/apply without club chrome. */
+  const isClubJoinPublic = Boolean(pathname?.startsWith('/club/join'));
+  const isPublicReadOnlyView =
+    isSharedProfileView || isPublicDocumentsView || isStaffContactView || isClubJoinPublic;
   const onManagedArchiveShell = Boolean(
     user && canAccessManagedArchiveShell(user.userType, pathname),
   );
@@ -861,16 +864,16 @@ function ClubWorkspaceShellInner({ children }: { children: React.ReactNode }) {
   const isCoachProfile = /^\/club\/coaches\/[^/]+$/.test(pathname ?? '') && pathname !== '/club/coaches/new';
   const isCoachStaffProfile = Boolean(pathname?.startsWith('/club/staff/') && searchParams?.get('coachId'));
   const compactTacticalLayout = isTacticalActionsPage || isCoachProfile || isCoachStaffProfile;
-  const shopManagementPage = pathname.startsWith('/clubs/shop');
+  const shopManagementPage = Boolean(pathname?.startsWith('/clubs/shop'));
   const showEntityBanner = shellActiveTab !== 'my-page' && Boolean(bannerClub) && !shopManagementPage;
   const entityVisual = useEntityVisual(
     showEntityBanner ? bannerClub?.id : null,
     bannerClub?.description,
   );
 
-  if (isStaffContactView || isSharedProfileView || isPublicDocumentsView) {
-    // QR member profile / staff contact / Get-link & shared documents — bare page (no toolbars/sidebars),
-    // even when a club admin is logged in. Document pages render brand strip + banner themselves.
+  if (isStaffContactView || isSharedProfileView || isPublicDocumentsView || isClubJoinPublic) {
+    // QR member profile / staff contact / Get-link & shared documents / promocode join —
+    // bare page (no toolbars/sidebars), even when a club admin is logged in.
     return <main className="min-h-screen w-full bg-white">{children}</main>;
   }
 
@@ -998,6 +1001,14 @@ function ClubWorkspaceShellInner({ children }: { children: React.ReactNode }) {
                 onIdentificationDevicesClick={() => goToDashboardPanel('identification-devices')}
                 onAccessOutcomeSettingsClick={() => goToDashboardPanel('outcome-settings')}
                 onSuggestMovesbookClick={() => goToDashboardPanel('suggest-movesbook')}
+                onClubCreditsClick={() => {
+                  const clubId = selectedClubId || searchParams?.get('clubId') || '';
+                  router.push(
+                    clubId
+                      ? `/club/credits?clubId=${encodeURIComponent(clubId)}`
+                      : '/club/credits',
+                  );
+                }}
                 onClubChatClick={() => goToDashboardPanel('chat')}
                 onClubMessagesClick={() => {
                   const clubId = selectedClubId || searchParams?.get('clubId') || '';

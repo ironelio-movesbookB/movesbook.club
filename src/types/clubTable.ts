@@ -21,6 +21,8 @@ export type Member = {
   memberType?: string;
   Localcity?: string;
   localCity?: string;
+  /** Club credit ledger display key (archive Credits column). */
+  credits?: string | number;
   phone?: string;
   insertDate?: Date | string;
   /** Display-ready insert date (e.g. DD/MM/YYYY) when insertDate is kept as ISO for filters. */
