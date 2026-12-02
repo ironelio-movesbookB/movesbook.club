@@ -8,6 +8,8 @@ import ClubMemberArchivePage, {
   memberTypeBadge,
   type MemberArchiveViewMode,
 } from '@/components/club/members/ClubMemberArchivePage';
+import ClubCreditDisplay from '@/components/club/promocodes/ClubCreditDisplay';
+import type { ClubCreditDisplayShape } from '@/lib/club/promocodes/clubApiFetch';
 import MemberArchiveGroupsCell from '@/components/club/members/MemberArchiveGroupsCell';
 import AddMemberModal from '@/components/AddMemberModal';
 import {
@@ -137,6 +139,7 @@ function MemberListPageContent() {
   const [addAvailableSlotsOpen, setAddAvailableSlotsOpen] = useState(false);
   /** Athletes toolbar → show Events-style share banner on the archive list. */
   const [showAutofillBanner, setShowAutofillBanner] = useState(false);
+  const [creditLedgers, setCreditLedgers] = useState<Record<string, ClubCreditDisplayShape>>({});
 
   const entityKind = useMemo(
     () => managedEntityKindFromUserType(user?.userType),
@@ -271,6 +274,40 @@ function MemberListPageContent() {
   }, [isTeamWorkspace, refreshKey]);
 
   const workspaceId = isCoachWorkspace ? user?.id ?? null : isTeamWorkspace ? teamId : clubId;
+
+  useEffect(() => {
+    if (!clubId || isTeamWorkspace || isCoachWorkspace) {
+      setCreditLedgers({});
+      return;
+    }
+    let cancelled = false;
+    const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+    void fetch(`/api/club/credits/ledger?all=1&clubId=${encodeURIComponent(clubId)}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    })
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || cancelled) return;
+        setCreditLedgers((data.ledgers || {}) as Record<string, ClubCreditDisplayShape>);
+      })
+      .catch(() => {
+        if (!cancelled) setCreditLedgers({});
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [clubId, isCoachWorkspace, isTeamWorkspace, refreshKey]);
+
+  const openMemberCredits = useCallback(
+    (member: Member) => {
+      const id = String(member.memberId || member.id || '');
+      if (!id || !clubId) return;
+      router.push(
+        `/club/credits?clubId=${encodeURIComponent(clubId)}&memberUserId=${encodeURIComponent(id)}`,
+      );
+    },
+    [clubId, router],
+  );
 
   const openMemberProfile = useCallback(
     (member: Member, mode: 'view' | 'edit') => {
@@ -511,6 +548,33 @@ function MemberListPageContent() {
   },
   { key: 'phone', header: 'Phone' },
   {
+    key: 'credits',
+    header: 'Credits',
+    render: (_value, row) => {
+      if (isTeamWorkspace || isCoachWorkspace || !clubId) {
+        return <span className="text-gray-400">-</span>;
+      }
+      const id = String(row.memberId || row.id || '');
+      const credits = creditLedgers[id];
+      if (!credits) {
+        return (
+          <button
+            type="button"
+            className="text-xs text-teal-700 hover:underline"
+            onClick={() => openMemberCredits(row)}
+          >
+            0+0+0\0
+          </button>
+        );
+      }
+      return (
+        <button type="button" onClick={() => openMemberCredits(row)} className="hover:opacity-80">
+          <ClubCreditDisplay {...credits} />
+        </button>
+      );
+    },
+  },
+  {
     key: 'insertDate',
     header: 'Insert Date',
         render: (_value, row) =>
@@ -526,9 +590,14 @@ function MemberListPageContent() {
             <div className="flex items-center justify-center gap-2 text-gray-600">
               <button
                 type="button"
-                title="Open member profile"
+                title="Open member profile (double-click for Club Credits)"
                 disabled={busy}
                 onClick={() => openMemberProfile(row, 'view')}
+                onDoubleClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  openMemberCredits(row);
+                }}
                 className="rounded p-1 hover:bg-blue-50 hover:text-blue-600 disabled:opacity-40"
               >
                 <Eye className="h-4 w-4" />
@@ -597,8 +666,11 @@ function MemberListPageContent() {
     [
       archiveViewMode,
       busyId,
+      clubId,
+      creditLedgers,
       isCoachWorkspace,
       isTeamWorkspace,
+      openMemberCredits,
       openMemberProfile,
       requestDeleteMember,
       selectedArchiveGroupId,
@@ -837,6 +909,9 @@ function MemberListPageContent() {
             onSelectedGroupIdChange={setSelectedArchiveGroupId}
             statusChangesEnabled={!isCoachWorkspace}
             clubChannelMessaging={!isTeamWorkspace && !isCoachWorkspace}
+            onRowDoubleClick={(row) => {
+              if (!isTeamWorkspace && !isCoachWorkspace) openMemberCredits(row);
+            }}
             footerHint={
               isCoachWorkspace
                 ? 'Athletes trained by you: added directly or members of your groups trained. Groups and the Group of training filter use your groups trained.'

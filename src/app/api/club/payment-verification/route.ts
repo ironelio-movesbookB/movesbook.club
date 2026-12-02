@@ -13,6 +13,7 @@ import {
   normalizeMoneyTransfer,
   savePaymentMoneyTransfer,
 } from '@/lib/procedures/moneyTransferStorage';
+import { settleCreditsOnPayment } from '@/lib/club/promocodes/clubPromocodeService';
 
 export const dynamic = 'force-dynamic';
 
@@ -34,7 +35,17 @@ export async function POST(request: NextRequest) {
 
     const payment = await prisma.procedurePayment.findFirst({
       where: { id: paymentId, procedureRecord: { clubId: auth.ctx.club.id } },
-      select: { id: true, notes: true },
+      select: {
+        id: true,
+        notes: true,
+        procedureRecord: {
+          select: {
+            memberId: true,
+            clubId: true,
+            procedureType: { select: { code: true } },
+          },
+        },
+      },
     });
     if (!payment) {
       return NextResponse.json({ error: 'Payment not found' }, { status: 404 });
@@ -75,6 +86,21 @@ export async function POST(request: NextRequest) {
     await sendShopInvoiceForConfirmedPayment(payment.id).catch((error) => {
       console.error('Payment confirmed, but the shop invoice email failed:', error);
     });
+
+    if (auth.ctx.workspaceKind === 'club' && payment.procedureRecord?.memberId) {
+      try {
+        const code = String(payment.procedureRecord.procedureType?.code || '').toLowerCase();
+        await settleCreditsOnPayment({
+          clubId: payment.procedureRecord.clubId || auth.ctx.club.id,
+          memberUserId: payment.procedureRecord.memberId,
+          paidMembership: code === 'membership',
+          paidSubscription: code === 'course_subscription' || code === 'event_subscription',
+        });
+      } catch (e) {
+        console.warn('settleCreditsOnPayment after verification:', e);
+      }
+    }
+
     return NextResponse.json({ ok: true });
   } catch (error) {
     console.error('POST payment verification:', error);

@@ -2616,8 +2616,6 @@ model OrgSponsorRow {
   banner_path    String?  @db.VarChar(255)
   logo_path      String?  @db.VarChar(255)
   placements_json String? @db.Text
-  /// User Homepage display options (delaySec, clickOpens, media, embedCode).
-  homepage_json  String?  @db.Text
   report_token   String   @unique(map: "org_sponsors_report_token") @db.VarChar(64)
   created_at     DateTime @default(now()) @db.DateTime(3)
   updated_at     DateTime @default(now()) @db.DateTime(3)
@@ -4748,7 +4746,7 @@ model ClubCardReaderRow {
   @@ignore
 }
 
-/// Admin-curated User Banner and/or Reference List rows (union with PCU vip flags).
+/// Admin-curated User Banner and/or Reference List rows (union with PCU VIP flags).
 model ShowcaseUserEntry {
   id            String   @id @default(cuid())
   /// banner | reference | both
@@ -4822,5 +4820,112 @@ model TestimonialListItem {
   @@unique([listId, testimonialId])
   @@index([testimonialId])
   @@map("testimonial_list_items")
+}
+
+/// Club-scoped promocode (univocal invite codes for club membership).
+model ClubPromocodeSetting {
+  id              String   @id @default(cuid())
+  clubId          String
+  code            String   @db.VarChar(64)
+  /// once | always | limited
+  usableBy        String   @default("once") @db.VarChar(16)
+  /// Max uses when usableBy = limited (ignored for once/always). Default 10 if null.
+  usageLimit      Int?
+  validFrom       DateTime @default(now())
+  validTo         DateTime
+  /// Comma-separated club subscription/package labels or IDs
+  subscriptionIds String   @default("") @db.VarChar(255)
+  expeditionName  String?  @db.VarChar(191)
+  enabled         Boolean  @default(true)
+  createdByUserId String?
+  usedCount       Int      @default(0)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  applies         ClubPromocodeApply[]
+
+  @@unique([clubId, code])
+  @@index([clubId, enabled])
+  @@map("club_promocode_settings")
+}
+
+model ClubPromocodeApply {
+  id                String   @id @default(cuid())
+  clubId            String
+  promocodeId       String
+  /// primary = direct invite; secondary = friend-of-friend
+  contactType       String   @default("primary") @db.VarChar(16)
+  senderUserId      String?
+  secondarySenderId String?
+  receiverUserId    String?
+  receiverEmail     String?  @db.VarChar(255)
+  inviteMode        String?  @db.VarChar(32)
+  registeredAt      DateTime?
+  locality          String?  @db.VarChar(120)
+  subscriptionLabel String?  @db.VarChar(191)
+  /// JSON earned parts: { registration, membership, subscription }
+  earnedJson        String   @default("{}") @db.Text
+  /// Sum of credits that became real after payment
+  assignedCredits   Float    @default(0)
+  /// membershipPaid | subscriptionPaid flags JSON
+  paymentJson       String   @default("{}") @db.Text
+  status            String   @default("invited") @db.VarChar(32)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  promocode         ClubPromocodeSetting @relation(fields: [promocodeId], references: [id], onDelete: Cascade)
+
+  @@index([clubId, status])
+  @@index([promocodeId])
+  @@index([receiverUserId])
+  @@index([senderUserId])
+  @@map("club_promocode_applies")
+}
+
+/// Per-club credit earn/spend rules (Club Credits Settings).
+model ClubCreditSettings {
+  id                         String   @id @default(cuid())
+  clubId                     String   @unique
+  /// percent_discount | money_voucher
+  creditMode                 String   @default("percent_discount") @db.VarChar(32)
+  percentEveryCredits        Int      @default(100)
+  percentDiscountValue       Float    @default(0)
+  moneyPerCredit             Float    @default(0)
+  creditSenderOnRegister     Float    @default(60)
+  creditReceiverOnRegister   Float    @default(60)
+  creditSenderOnFriendOfFriend Float  @default(20)
+  creditMembership           Float    @default(20)
+  creditSubscription         Float    @default(50)
+  /// JSON array of { days: number, credits: number }
+  subscriptionTiersJson      String   @default("[]") @db.Text
+  useForMembership           Boolean  @default(true)
+  useForSubscriptions        Boolean  @default(true)
+  useForServices             Boolean  @default(true)
+  useForProducts             Boolean  @default(true)
+  useForSpecialAccounts      Boolean  @default(false)
+  createdAt                  DateTime @default(now())
+  updatedAt                  DateTime @updatedAt
+
+  @@map("club_credit_settings")
+}
+
+/// Per-member club credit ledger (display Total\assigned).
+model ClubMemberCreditLedger {
+  id                 String   @id @default(cuid())
+  clubId             String
+  memberUserId       String
+  registrationEarned Float    @default(0)
+  membershipEarned   Float    @default(0)
+  subscriptionEarned Float    @default(0)
+  registrationAssigned Float  @default(0)
+  membershipAssigned Float    @default(0)
+  subscriptionAssigned Float  @default(0)
+  inviteSenderUserId String?
+  contactType        String?  @db.VarChar(16)
+  registeredAt       DateTime?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@unique([clubId, memberUserId])
+  @@index([clubId])
+  @@map("club_member_credit_ledgers")
 }
 

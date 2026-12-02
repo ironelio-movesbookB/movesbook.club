@@ -8,6 +8,7 @@ import {
 } from '@/lib/club/memberArchiveStatus';
 import { syncProfileAthleteStatusFromArchive } from '@/lib/club/memberProfileService';
 import { syncStaffDetailsFromArchiveStatus } from '@/lib/club/clubStaffNotMemberSync';
+import { settleCreditsOnApprove } from '@/lib/club/promocodes/clubPromocodeService';
 
 export const dynamic = 'force-dynamic';
 
@@ -84,6 +85,18 @@ export async function PATCH(request: NextRequest) {
     }
 
     await syncStaffDetailsFromArchiveStatus(ws, memberId, membershipStatus);
+
+    // Approving a pending member into Members settles club credit components.
+    if (
+      auth.ctx.workspaceKind !== 'team' &&
+      membershipStatus === 'member'
+    ) {
+      try {
+        await settleCreditsOnApprove(workspaceId, memberId);
+      } catch (e) {
+        console.warn('settleCreditsOnApprove:', e);
+      }
+    }
 
     return NextResponse.json({ ok: true, memberId, membershipStatus });
   } catch (error) {

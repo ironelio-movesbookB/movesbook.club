@@ -70,6 +70,8 @@ type Props = {
    * Team / Coach Send Msg uses email only (same Ionos path as Send mail / Send Data).
    */
   clubChannelMessaging?: boolean;
+  /** Double-click a row (e.g. open Club Credits). */
+  onRowDoubleClick?: (row: Member) => void;
 };
 
 function memberTypeBadge(value: unknown) {
@@ -191,6 +193,7 @@ export default function ClubMemberArchivePage({
   onSelectedGroupIdChange,
   statusChangesEnabled = true,
   clubChannelMessaging = true,
+  onRowDoubleClick,
 }: Props) {
   const [viewMode, setViewMode] = useState<ViewMode>('all');
 
@@ -1218,6 +1221,7 @@ export default function ClubMemberArchivePage({
             selectedIds={selectedIds}
             onToggleSelect={toggleSelect}
             onToggleSelectAll={toggleSelectAll}
+            onRowDoubleClick={onRowDoubleClick}
             getRowClassName={(row) =>
               memberArchiveStatusTextClass(
                 normalizeMemberArchiveStatus(row.membershipStatus),
