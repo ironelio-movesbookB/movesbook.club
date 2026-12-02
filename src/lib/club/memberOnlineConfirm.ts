@@ -2,17 +2,19 @@ import { prisma } from '@/lib/prisma';
 import {
   credentialsForMemberPayment,
   getMemberOnlinePayment,
+  getMemberOnlineSettlement,
   markMemberOnlinePaymentPaid,
   recordMemberPaymentError,
   settleMemberOnlinePayment,
   type MemberOnlinePayment,
 } from '@/lib/club/memberOnlinePayments';
+import { settleCreditsOnPayment } from '@/lib/club/promocodes/clubPromocodeService';
+import { clubAdminLanguage } from '@/lib/club/clubAdminLanguage';
 import { currencyMinorUnits, retrieveStripeCheckoutSession } from '@/lib/payments/stripeRest';
 import { capturePaypalOrder, currencyValue } from '@/lib/payments/paypalRest';
 import { retrieveSatispayPayment, type ActiveSatispayCredentials } from '@/lib/payments/satispayRest';
 import { payErrorCode, type PayErrorCode } from '@/lib/payments/paymentErrorCodes';
 import type { ActivePaypalCredentials, ActiveStripeCredentials } from '@/lib/payments/paymentSettings';
-import { clubAdminLanguage } from '@/lib/club/clubAdminLanguage';
 
 const PAID_CHAT = {
   en: (amount: string, provider: string, entity: string) =>
@@ -54,6 +56,9 @@ export async function confirmMemberOnlinePayment(
 ): Promise<ConfirmResult> {
   if (payment.status === 'paid') return { paid: true };
   const provider = payment.provider;
+  if (provider === 'money_transfer') {
+    return { paid: false, code: '99' };
+  }
   const credentials = await credentialsForMemberPayment(payment);
   if (!credentials) {
     const code = payErrorCode(provider, 'connect');
@@ -111,6 +116,21 @@ export async function confirmMemberOnlinePayment(
     console.error('club member settle:', payment.id, error);
     void recordMemberPaymentError(payment.id, 'settle', error instanceof Error ? error.message : String(error));
   });
+  try {
+    const settlement = await getMemberOnlineSettlement(payment.id);
+    const types = new Set(
+      (settlement?.lines || []).map((line) => String(line.procedureType || '').toLowerCase()),
+    );
+    await settleCreditsOnPayment({
+      clubId: payment.entityId,
+      memberUserId: payment.memberUserId,
+      paidMembership: types.has('membership'),
+      paidSubscription:
+        types.has('course_subscription') || types.has('event_subscription'),
+    });
+  } catch (e) {
+    console.warn('settleCreditsOnPayment after member online confirm:', e);
+  }
   const amountLabel = `${payment.currency === 'EUR' ? '€' : `${payment.currency} `}${payment.amountEur.toFixed(2)}`;
   const lang = await clubAdminLanguage(payment.entityId).catch(() => 'en' as const);
   await tellTheClub(

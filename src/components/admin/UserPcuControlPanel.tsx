@@ -4,7 +4,7 @@ import dynamic from 'next/dynamic';
 import Image from 'next/image';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
-import { CreditCard, Mail, User, X } from 'lucide-react';
+import { CalendarDays, CreditCard, Mail, User, X } from 'lucide-react';
 import { ALL_COUNTRIES } from '@/constants/countries.constants';
 import { COUNTRIES_WITH_CODES } from '@/lib/news/countries';
 import AdminPcuDatePicker, {
@@ -14,6 +14,9 @@ import AdminPcuDatePicker, {
   parseIsoDate,
   toIsoDate,
 } from '@/components/admin/AdminPcuDatePicker';
+import ClubPromocodesMonitor from '@/components/club/promocodes/ClubPromocodesMonitor';
+import ClubPromoteStatsPanel from '@/components/club/promocodes/ClubPromoteStatsPanel';
+import type { ClubPromoStatisticsResult } from '@/lib/club/promocodes/clubApiFetch';
 import NewsCategoriesMultiSelect from '@/components/admin/NewsCategoriesMultiSelect';
 import { useSuperAdminPassword } from '@/components/admin/SuperAdminPasswordModal';
 import { getAdminBearerToken } from '@/lib/admin/clientAdminAuth';
@@ -104,6 +107,8 @@ const CLUB_EXTRA_TABS = [
   { id: 'cards', label: 'Cards Status' },
   { id: 'devices', label: 'Devices' },
   { id: 'posts', label: 'Delete posts' },
+  { id: 'promocode', label: 'Promocode' },
+  { id: 'promote', label: 'Promote the Club' },
 ] as const;
 
 type TopTabId = string;
@@ -284,6 +289,9 @@ export default function UserPcuControlPanel({
   const [activeTab, setActiveTab] = useState<TopTabId>(defaultActiveTab);
   const [profileSubTab, setProfileSubTab] = useState<'admin' | 'entity'>(defaultProfileSubTab);
   const [profileBarSection, setProfileBarSection] = useState<'members' | 'version'>('members');
+  const [promoteYear, setPromoteYear] = useState(() => new Date().getFullYear());
+  const [promoteStats, setPromoteStats] = useState<ClubPromoStatisticsResult | null>(null);
+  const [promoteStatsLoading, setPromoteStatsLoading] = useState(false);
 
   useEffect(() => {
     setProfileSubTab(defaultProfileSubTab);
@@ -1783,6 +1791,31 @@ export default function UserPcuControlPanel({
     void loadVersionSharingLimits();
   }, [activeTab, user.userId, loadVersionSharingLimits]);
 
+  useEffect(() => {
+    if (activeTab !== 'promote' || !pcuEntityId) return;
+    let cancelled = false;
+    setPromoteStatsLoading(true);
+    const token = getAdminBearerToken() || localStorage.getItem('token');
+    void fetch(
+      `/api/club/promocodes/statistics?year=${promoteYear}&clubId=${encodeURIComponent(pcuEntityId)}`,
+      { headers: token ? { Authorization: `Bearer ${token}` } : {} },
+    )
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Failed to load stats');
+        if (!cancelled) setPromoteStats(data as ClubPromoStatisticsResult);
+      })
+      .catch(() => {
+        if (!cancelled) setPromoteStats(null);
+      })
+      .finally(() => {
+        if (!cancelled) setPromoteStatsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, pcuEntityId, promoteYear]);
+
   const buildAdminSettingsPayload = useCallback(
     (): PcuSettings => ({
       extend: { enabled: extendEnabled, months: extendMonths },
@@ -2588,8 +2621,10 @@ export default function UserPcuControlPanel({
                   value={accessStart}
                   disabled={pcuAccessSaving}
                   onChange={(iso) => void savePcuAccessSettings({ accessStartIso: iso })}
+                  className="w-32"
                 />
-                <CreditCard className="h-5 w-5 shrink-0 text-gray-600" aria-hidden />
+                <CalendarDays className="w-5 h-5 text-gray-600" />
+                <CreditCard className="w-5 h-5 text-gray-600" />
               </div>
               <div className="flex items-center gap-2 text-sm">
                 <span>End</span>
@@ -2598,8 +2633,9 @@ export default function UserPcuControlPanel({
                   minDateIso={accessStart || undefined}
                   disabled={pcuAccessSaving}
                   onChange={(iso) => void savePcuAccessSettings({ accessEndIso: iso })}
-                  inputClassName="w-28 px-2 py-1 border border-gray-300 bg-white text-sm text-red-600 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                  className="w-32 text-red-600"
                 />
+                <CalendarDays className="w-5 h-5 text-gray-600" />
                 {alreadyRenewed ? (
                   <span className="text-green-600 font-semibold">(already renewed)</span>
                 ) : null}
@@ -5681,6 +5717,28 @@ export default function UserPcuControlPanel({
                 </div>
               </div>
             </div>
+          </div>
+        ) : activeTab === 'promocode' ? (
+          <div className="p-4">
+            {pcuEntityId ? (
+              <ClubPromocodesMonitor clubId={pcuEntityId} />
+            ) : (
+              <p className="text-sm text-gray-600">Select a club entity to monitor promocodes.</p>
+            )}
+          </div>
+        ) : activeTab === 'promote' ? (
+          <div className="p-4">
+            <h3 className="text-base font-semibold text-gray-900 mb-3">Promote the Club — statistics</h3>
+            {pcuEntityId ? (
+              <ClubPromoteStatsPanel
+                data={promoteStats}
+                loading={promoteStatsLoading}
+                year={promoteYear}
+                onYearChange={setPromoteYear}
+              />
+            ) : (
+              <p className="text-sm text-gray-600">Select a club entity to view promote statistics.</p>
+            )}
           </div>
         ) : activeTab === 'alert' ? (
           <div className="p-0">

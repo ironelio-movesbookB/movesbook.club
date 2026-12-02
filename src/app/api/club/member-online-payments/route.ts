@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getClubAuthContext } from '@/lib/procedures/clubAuth';
 import {
+  applyCreditsToMemberOnlinePayment,
   cancelPendingLinksForRecords,
   createMemberOnlinePayment,
   emailMemberPayLink,
@@ -11,11 +12,16 @@ import {
   type MemberOnlineProvider,
   type OnlineReceiptIntent,
 } from '@/lib/club/memberOnlinePayments';
+import { settleCreditsOnPayment } from '@/lib/club/promocodes/clubPromocodeService';
 import { memberGatewayReady } from '@/lib/club/memberPaymentMethods';
 import { loadStoredMemberPaymentMethods } from '@/lib/club/memberPaymentMethodsStore';
 import { clubAdminLanguage } from '@/lib/club/clubAdminLanguage';
 import { getMemberPaymentMode } from '@/lib/payments/paymentSettings';
-import { PAY_BY_LINK_METHOD, PAY_LINK_METHODS, payModeLabel } from '@/lib/procedures/payModes';
+import {
+  isPayLinkChoiceMode,
+  PAY_LINK_METHODS,
+  payModeLabel,
+} from '@/lib/procedures/payModes';
 import { registrationOrigin } from '@/lib/registration/registrationFlow';
 
 export const dynamic = 'force-dynamic';
@@ -26,7 +32,7 @@ const STAFF_TEXT = {
       'Pay by link needs at least one connected method: Stripe, PayPal or Satispay. Connect it under Payment methods for members.',
     notConnected: (method: string) =>
       `${method} links are not connected yet. Use Credit card, Debit card, Prepaid card, Apple Pay, Google Pay, Stripe, PayPal, Satispay or Pay by link.`,
-    chooseRed: 'Choose a payment method marked in red.',
+    chooseRed: 'Choose a red (card/PayPal/Satispay) or blue (Bank transfer) payment method.',
     amount: 'Enter an amount greater than 0.',
     selectDeadline: 'Select at least one deadline to pay.',
     mismatch: 'The amount does not match the selected deadlines.',
@@ -41,7 +47,7 @@ const STAFF_TEXT = {
       'Pay by link richiede almeno un metodo collegato: Stripe, PayPal o Satispay. Collegalo in Metodi di pagamento per i membri.',
     notConnected: (method: string) =>
       `I link ${method} non sono ancora collegati. Usa Carta di credito, Carta di debito, Carta prepagata, Apple Pay, Google Pay, Stripe, PayPal, Satispay o Pay by link.`,
-    chooseRed: 'Scegli un metodo di pagamento segnato in rosso.',
+    chooseRed: 'Scegli un metodo rosso (carta/PayPal/Satispay) o blu (Bonifico).',
     amount: "Inserisci un importo maggiore di 0.",
     selectDeadline: 'Seleziona almeno una scadenza da pagare.',
     mismatch: "L'importo non corrisponde alle scadenze selezionate.",
@@ -120,13 +126,15 @@ export async function POST(request: NextRequest) {
       channel?: unknown;
       email?: unknown;
       receipt?: unknown;
+      /** When true, apply the member's assigned club credits to lower the payable amount. */
+      applyCredits?: unknown;
     };
 
     const t = STAFF_TEXT[await clubAdminLanguage(auth.ctx.club.id)];
     const memberUserId = String(body.memberUserId ?? '').trim();
     const payMode = String(body.payMode ?? '').trim();
     const procedureType = String(body.procedureType ?? '').trim();
-    const allowChoice = payMode === PAY_BY_LINK_METHOD;
+    const allowChoice = isPayLinkChoiceMode(payMode);
     let provider: MemberOnlineProvider | null = allowChoice ? null : onlineProviderForMethod(payMode);
     const amountEur = Math.round(Number(body.amountEur) * 100) / 100;
     const channelRaw = String(body.channel ?? 'mail').trim().toLowerCase();
@@ -191,7 +199,7 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // Stripe / PayPal / Satispay need club gateway keys. Money-transfer links do not.
+    // Stripe / PayPal / Satispay need club gateway keys. Money-transfer (blue) links do not.
     if (provider !== 'money_transfer') {
       const stored = await loadStoredMemberPaymentMethods(auth.ctx.club.id);
       const siteMode = await getMemberPaymentMode();
@@ -211,7 +219,7 @@ export async function POST(request: NextRequest) {
     const operatorId = String(body.operatorId ?? '').trim() || auth.ctx.userId;
 
     const replaced = await cancelPendingLinksForRecords(auth.ctx.club.id, [...grouped.keys()]);
-    const payment = await createMemberOnlinePayment({
+    let payment = await createMemberOnlinePayment({
       entityId: auth.ctx.club.id,
       entityName: auth.ctx.club.name,
       memberUserId,
@@ -233,14 +241,54 @@ export async function POST(request: NextRequest) {
       receipt: receiptIntent(body.receipt),
     });
 
+    let credits: {
+      applied: boolean;
+      discountEur: number;
+      creditsSpent: number;
+      amountAfter: number;
+      paidByCreditsOnly: boolean;
+    } | null = null;
+
+    if (body.applyCredits === true) {
+      try {
+        const applied = await applyCreditsToMemberOnlinePayment(payment.id);
+        payment = applied.payment;
+        credits = {
+          applied: true,
+          discountEur: applied.quote.discountEur,
+          creditsSpent: applied.quote.creditsToSpend,
+          amountAfter: applied.quote.amountAfter,
+          paidByCreditsOnly: applied.paidByCreditsOnly,
+        };
+        if (applied.paidByCreditsOnly) {
+          await settleCreditsOnPayment({
+            clubId: auth.ctx.club.id,
+            memberUserId,
+            paidMembership: procedureType === 'membership',
+            paidSubscription:
+              procedureType === 'course_subscription' || procedureType === 'event_subscription',
+          }).catch((e) => console.warn('settleCreditsOnPayment after credits-only link:', e));
+        }
+      } catch (e) {
+        console.warn('applyCredits on member online payment:', e);
+        credits = {
+          applied: false,
+          discountEur: 0,
+          creditsSpent: 0,
+          amountAfter: payment.amountEur,
+          paidByCreditsOnly: false,
+        };
+      }
+    }
+
     const payUrl = `${registrationOrigin(request)}/pay/club/${payment.id}`;
     let emailed = false;
-    if (channel === 'mail') {
+    if (channel === 'mail' && payment.status === 'pending') {
       emailed = await emailMemberPayLink({
         memberUserId,
         entityId: auth.ctx.club.id,
         entityName: auth.ctx.club.name,
-        amountEur,
+        amountEur: payment.amountEur,
         payUrl,
         description,
         to: text(body.email, 191) || undefined,
@@ -254,6 +302,9 @@ export async function POST(request: NextRequest) {
       channel,
       replacedLinks: replaced,
       entityName: auth.ctx.club.name,
+      amountEur: payment.amountEur,
+      status: payment.status,
+      credits,
     });
   } catch (error) {
     console.error('POST member online payment:', error);

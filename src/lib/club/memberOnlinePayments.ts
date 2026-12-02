@@ -16,6 +16,7 @@ import { getMemberPaymentMode } from '@/lib/payments/paymentSettings';
 import { procedureService } from '@/lib/procedures';
 import {
   EXTERNAL_VERIFY_METHODS,
+  isPayLinkChoiceMode,
   PAY_BY_LINK_METHOD,
   payLinkProviderForMethod,
   payModeLabel,
@@ -32,22 +33,28 @@ import {
   savePaymentMoneyTransfer,
 } from '@/lib/procedures/moneyTransferStorage';
 import { resolvePublicImageUrl } from '@/lib/profileImageUrl';
+import {
+  applyClubCreditSpend,
+  quoteClubCreditSpend,
+  restoreAssignedCredits,
+  type ClubCreditSpendQuote,
+  type ClubCreditSpendRecord,
+} from '@/lib/club/promocodes/clubCreditSpend';
 
-/** Gateways that can be connected by the club (Stripe, PayPal, Satispay). */
-export type MemberGatewayProvider = 'stripe' | 'paypal' | 'satispay';
+export type MemberOnlineProvider = 'stripe' | 'paypal' | 'satispay' | 'money_transfer';
 
-export type MemberOnlineProvider = MemberGatewayProvider | 'money_transfer';
+/** Gateway providers the payer can choose on a "Pay by link" page (not money transfer). */
+export const MEMBER_ONLINE_PROVIDERS: Exclude<MemberOnlineProvider, 'money_transfer'>[] = [
+  'stripe',
+  'paypal',
+  'satispay',
+];
 
-export const MEMBER_ONLINE_PROVIDERS: MemberGatewayProvider[] = ['stripe', 'paypal', 'satispay'];
-
-export function isMemberOnlineProvider(value: unknown): value is MemberGatewayProvider {
-  return value === 'stripe' || value === 'paypal' || value === 'satispay';
+export function isMemberOnlineProvider(value: unknown): value is MemberOnlineProvider {
+  return (
+    value === 'stripe' || value === 'paypal' || value === 'satispay' || value === 'money_transfer'
+  );
 }
-
-export type MemberPaymentCredentials =
-  | ActiveStripeCredentials
-  | ActivePaypalCredentials
-  | ActiveSatispayCredentials;
 
 export type MoneyTransferSubmission = {
   senderName: string;
@@ -59,6 +66,11 @@ export type MoneyTransferSubmission = {
   causal: string;
   photoDataUrl: string;
 };
+
+export type MemberPaymentCredentials =
+  | ActiveStripeCredentials
+  | ActivePaypalCredentials
+  | ActiveSatispayCredentials;
 
 export type MemberOnlinePayment = {
   id: string;
@@ -136,9 +148,145 @@ export type OnlineReceiptIntent = {
   serviceName?: string;
 };
 
-type StoredSettlement = { lines?: OnlineSettlementLine[]; receipt?: OnlineReceiptIntent | null };
+type StoredSettlement = {
+  lines?: OnlineSettlementLine[];
+  receipt?: OnlineReceiptIntent | null;
+  /** Club promocode credits applied to reduce the gateway amount. */
+  credits?: ClubCreditSpendRecord | null;
+};
 
-/** Card/wallets → Stripe, PayPal → PayPal, blue bank methods → money-transfer module. */
+function roundPayMoney(n: number): number {
+  return Math.round(Math.max(0, n) * 100) / 100;
+}
+
+export async function getMemberOnlineSettlement(paymentId: string): Promise<StoredSettlement | null> {
+  await ensureTable();
+  const rows = await prisma.$queryRawUnsafe<Array<{ settlement_json: string | null }>>(
+    `SELECT settlement_json FROM \`${TABLE}\` WHERE id = ? LIMIT 1`,
+    paymentId,
+  );
+  return parseSettlement(rows[0]?.settlement_json);
+}
+
+export async function quoteCreditsForMemberPayment(
+  payment: MemberOnlinePayment,
+): Promise<ClubCreditSpendQuote | null> {
+  const settlement = await getMemberOnlineSettlement(payment.id);
+  if (settlement?.credits?.spent) {
+    return {
+      allowed: false,
+      reason: 'Credits already applied to this payment',
+      creditMode: settlement.credits.creditMode,
+      assignedAvailable: 0,
+      creditsToSpend: settlement.credits.spent,
+      discountEur: settlement.credits.discountEur,
+      amountAfter: payment.amountEur,
+      originalAmount: settlement.credits.originalAmountEur,
+      category: settlement.credits.category,
+    };
+  }
+  const procedureType = settlement?.lines?.[0]?.procedureType || null;
+  return quoteClubCreditSpend({
+    clubId: payment.entityId,
+    memberUserId: payment.memberUserId,
+    amountEur: payment.amountEur,
+    procedureType,
+  });
+}
+
+/**
+ * Apply club credits to a pending pay link: deduct assigned credits, lower amount_eur,
+ * keep settlement line totals (full debt) and record the credit discount for settle split.
+ * If the remaining amount is 0, marks the payment paid and settles immediately.
+ */
+export async function applyCreditsToMemberOnlinePayment(
+  paymentId: string,
+  opts?: { creditsToSpend?: number | null },
+): Promise<{
+  payment: MemberOnlinePayment;
+  quote: ClubCreditSpendQuote;
+  paidByCreditsOnly: boolean;
+}> {
+  const payment = await getMemberOnlinePayment(paymentId);
+  if (!payment) throw new Error('Payment not found');
+  if (payment.status !== 'pending') throw new Error('Payment is not pending');
+
+  const settlement = await getMemberOnlineSettlement(paymentId);
+  if (!settlement) throw new Error('Payment has no settlement details');
+  if (settlement.credits?.spent) throw new Error('Credits already applied to this payment');
+
+  // Every settlement line category must allow spend (reject mixed carts that include a disabled type).
+  const lineTypes = [
+    ...new Set(
+      (settlement.lines || [])
+        .map((line) => String(line.procedureType || '').trim())
+        .filter(Boolean),
+    ),
+  ];
+  if (lineTypes.length === 0) throw new Error('Payment has no payable lines');
+
+  for (const procedureType of lineTypes) {
+    const typeQuote = await quoteClubCreditSpend({
+      clubId: payment.entityId,
+      memberUserId: payment.memberUserId,
+      amountEur: payment.amountEur,
+      procedureType,
+      creditsToSpend: opts?.creditsToSpend,
+    });
+    if (!typeQuote.allowed) {
+      throw new Error(typeQuote.reason || 'Club credits cannot be applied to this payment');
+    }
+  }
+
+  const { quote, record } = await applyClubCreditSpend({
+    clubId: payment.entityId,
+    memberUserId: payment.memberUserId,
+    amountEur: payment.amountEur,
+    procedureType: lineTypes[0],
+    creditsToSpend: opts?.creditsToSpend,
+  });
+
+  const nextSettlement: StoredSettlement = { ...settlement, credits: record };
+  const nextAmount = quote.amountAfter;
+  const changed = await prisma.$executeRaw`
+    UPDATE club_member_online_payments
+    SET amount_eur = ${nextAmount}, settlement_json = ${JSON.stringify(nextSettlement)}
+    WHERE id = ${paymentId} AND status = 'pending'
+  `;
+  if (!(Number(changed) > 0)) {
+    // Link cancelled/replaced after deduct — restore so credits are not burned.
+    await restoreAssignedCredits(payment.entityId, payment.memberUserId, quote.creditsToSpend);
+    throw new Error('Payment is not pending');
+  }
+
+  let paidByCreditsOnly = false;
+  if (nextAmount <= 0.001) {
+    const claimed = await markMemberOnlinePaymentPaid(paymentId, `club-credits:${paymentId}`);
+    if (claimed) {
+      const refreshed = await getMemberOnlinePayment(paymentId);
+      if (refreshed) {
+        await settleMemberOnlinePayment(refreshed);
+        paidByCreditsOnly = true;
+      }
+    }
+  }
+
+  const updated = await getMemberOnlinePayment(paymentId);
+  if (!updated) throw new Error('Payment not found after credit apply');
+  return { payment: updated, quote, paidByCreditsOnly };
+}
+
+async function releaseCreditsFromSettlement(
+  entityId: string,
+  memberUserId: string,
+  settlement: StoredSettlement | null,
+): Promise<void> {
+  const spent = Number(settlement?.credits?.spent || 0);
+  if (!(spent > 0)) return;
+  await restoreAssignedCredits(entityId, memberUserId, spent);
+}
+
+/** Card/wallets → Stripe, PayPal → PayPal, Satispay → Satispay, blue bank methods → money-transfer module. */
 export function onlineProviderForMethod(method: string): MemberOnlineProvider | null {
   const gateway = payLinkProviderForMethod(method);
   if (gateway) return gateway;
@@ -220,12 +368,7 @@ async function ensureTable() {
 }
 
 function mapRow(row: Row): MemberOnlinePayment {
-  const provider: MemberOnlineProvider =
-    row.provider === 'money_transfer'
-      ? 'money_transfer'
-      : isMemberOnlineProvider(row.provider)
-        ? row.provider
-        : 'stripe';
+  const provider: MemberOnlineProvider = isMemberOnlineProvider(row.provider) ? row.provider : 'stripe';
   return {
     id: row.id,
     entityId: row.entity_id,
@@ -360,10 +503,11 @@ function pendingOnlineLabel(
   allowChoice: boolean,
   payMode: string | null | undefined,
 ): string {
-  if (allowChoice || payMode === PAY_BY_LINK_METHOD) return 'Pending by link sent';
+  if (allowChoice || isPayLinkChoiceMode(payMode)) return 'Pending by link sent';
   if (provider === 'paypal') return 'Pending by PayPal';
   if (provider === 'stripe') return 'Pending by Stripe';
   if (provider === 'satispay') return 'Pending by Satispay';
+  if (provider === 'money_transfer') return 'Pending by Money Transfer';
   return 'Pending by link sent';
 }
 
@@ -412,19 +556,25 @@ export async function cancelPendingLinksForRecords(entityId: string, recordIds: 
   await ensureTable();
   const wanted = new Set(recordIds.filter(Boolean));
   if (wanted.size === 0) return 0;
-  const rows = await prisma.$queryRawUnsafe<Array<{ id: string; settlement_json: string | null }>>(
-    `SELECT id, settlement_json FROM \`${TABLE}\` WHERE entity_id = ? AND status = 'pending' AND settlement_json IS NOT NULL`,
+  const rows = await prisma.$queryRawUnsafe<
+    Array<{ id: string; member_user_id: string; settlement_json: string | null }>
+  >(
+    `SELECT id, member_user_id, settlement_json FROM \`${TABLE}\` WHERE entity_id = ? AND status = 'pending' AND settlement_json IS NOT NULL`,
     entityId,
   );
   let cancelled = 0;
   for (const row of rows) {
-    const lines = parseSettlement(row.settlement_json)?.lines ?? [];
+    const settlement = parseSettlement(row.settlement_json);
+    const lines = settlement?.lines ?? [];
     if (!lines.some((line) => wanted.has(line.recordId))) continue;
-    await prisma.$executeRaw`
+    const changed = await prisma.$executeRaw`
       UPDATE club_member_online_payments SET status = 'cancelled'
       WHERE id = ${row.id} AND status = 'pending'
     `;
-    cancelled += 1;
+    if (Number(changed) > 0) {
+      await releaseCreditsFromSettlement(entityId, row.member_user_id, settlement);
+      cancelled += 1;
+    }
   }
   return cancelled;
 }
@@ -452,10 +602,9 @@ export async function credentialsForMemberPayment(
   payment: MemberOnlinePayment,
   provider: MemberOnlineProvider = payment.provider,
 ): Promise<MemberPaymentCredentials | null> {
+  if (provider === 'money_transfer') return null;
   const stored = await loadStoredMemberPaymentMethods(payment.entityId);
   const siteMode = await getMemberPaymentMode();
-  // Money Transfer is not a gateway: it has no club API credentials.
-  if (provider === 'money_transfer') return null;
   if (provider === 'satispay') {
     const keys = satispayKeysForMode(stored, siteMode);
     if (!memberGatewayReady(stored, 'satispay', siteMode) || !keys) return null;
@@ -483,7 +632,7 @@ export async function credentialsForMemberPayment(
 export async function readyMemberProviders(
   entityId: string,
   currency = 'EUR',
-): Promise<MemberOnlineProvider[]> {
+): Promise<Exclude<MemberOnlineProvider, 'money_transfer'>[]> {
   const stored = await loadStoredMemberPaymentMethods(entityId);
   const siteMode = await getMemberPaymentMode();
   return MEMBER_ONLINE_PROVIDERS.filter(
@@ -500,14 +649,14 @@ const PROVIDER_PAY_MODE: Record<MemberOnlineProvider, string> = {
 
 function cashPayModeLabel(payMode: string, provider: MemberOnlineProvider): string {
   // Money Transfer keeps payMode bank_transfer for archive / cash movement display.
-  if (provider === 'money_transfer') return PROVIDER_PAY_MODE.money_transfer;
-  if (payMode && payMode !== PAY_BY_LINK_METHOD) return payModeLabel(payMode);
+  if (provider === 'money_transfer') return 'Money Transfer';
+  if (payMode && !isPayLinkChoiceMode(payMode)) return payModeLabel(payMode);
   return PROVIDER_PAY_MODE[provider];
 }
 
 /**
  * Writes the deadline payment after the member pays a link.
- * Stripe/PayPal: settle balances (+ receipt when Tax doc was ticked) immediately.
+ * Stripe/PayPal/Satispay: settle balances (+ receipt when Tax doc was ticked) immediately.
  * Money Transfer: create a to-be-verified payment; balances + receipt wait for operator confirm.
  */
 export async function settleMemberOnlinePayment(
@@ -533,10 +682,8 @@ export async function settleMemberOnlinePayment(
   const mtNote = options?.moneyTransfer
     ? moneyTransferArchiveNotes(options.moneyTransfer)
     : '';
-  let receiptNumberUsed = false;
-  const paymentIds: string[] = [];
   let documentType = receipt?.documentType?.trim() || '';
-  if (receipt && !documentType) {
+  if (receipt && !documentType && !external) {
     const { fetchTaxDocumentClubSettings } = await import('@/lib/club/otherSettingsReader');
     const settings = await fetchTaxDocumentClubSettings({
       userId: payment.createdByUserId,
@@ -544,55 +691,106 @@ export async function settleMemberOnlinePayment(
     }).catch(() => null);
     documentType = settings?.documentType || 'Tax receipt';
   }
-  for (const line of lines) {
+  let receiptNumberUsed = false;
+  const paymentIds: string[] = [];
+  const creditDiscount = roundPayMoney(Number(settlement.credits?.discountEur || 0));
+  const linesTotal = roundPayMoney(
+    lines.reduce((sum, line) => sum + (Number(line.amount) > 0 ? Number(line.amount) : 0), 0),
+  );
+  // Cash collected online (or 0 when fully covered by credits). Credit portion closes the rest.
+  const cashTotal = roundPayMoney(payment.amountEur);
+  let creditLeft = creditDiscount > 0 ? creditDiscount : roundPayMoney(Math.max(0, linesTotal - cashTotal));
+  let cashLeft = cashTotal;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
     if (!line.recordId || !(Number(line.amount) > 0) || !line.procedureType) continue;
     if (line.procedureType === 'expense') continue;
+    const lineAmount = roundPayMoney(Number(line.amount));
+    const isLast = i === lines.length - 1;
+    let creditPart = 0;
+    let cashPart = lineAmount;
+    if (creditLeft > 0 || cashLeft < linesTotal) {
+      if (isLast) {
+        creditPart = roundPayMoney(Math.min(lineAmount, creditLeft));
+        cashPart = roundPayMoney(lineAmount - creditPart);
+      } else {
+        const share = linesTotal > 0 ? lineAmount / linesTotal : 0;
+        creditPart = roundPayMoney(Math.min(lineAmount, creditLeft, creditDiscount * share));
+        cashPart = roundPayMoney(lineAmount - creditPart);
+        // Prefer matching remaining cash pool on non-last lines.
+        if (cashPart > cashLeft) {
+          cashPart = cashLeft;
+          creditPart = roundPayMoney(lineAmount - cashPart);
+        }
+      }
+      creditLeft = roundPayMoney(creditLeft - creditPart);
+      cashLeft = roundPayMoney(cashLeft - cashPart);
+    }
+
+    const paymentDate =
+      options?.moneyTransfer?.paymentDate ||
+      line.paymentDate ||
+      new Date().toISOString().slice(0, 10);
+    const operatorId = line.operatorId || payment.createdByUserId;
+    const baseNotes = mtNote || line.description || payment.description || null;
+    const receiptOpts =
+      !external && receipt
+        ? {
+            createReceipt: true as const,
+            taxDoc: true as const,
+            receiptDocumentType: documentType || undefined,
+            receiptAnnotations: receipt.annotations || undefined,
+            serviceName: receipt.serviceName || undefined,
+          }
+        : {};
+
     try {
-      const result = await procedureService.addPayment(ctx, line.procedureType, line.recordId, {
-        amount: Number(line.amount),
-        paymentDate:
-          options?.moneyTransfer?.paymentDate ||
-          line.paymentDate ||
-          new Date().toISOString().slice(0, 10),
-        notes: mtNote || line.description || payment.description || null,
-        operatorId: line.operatorId || payment.createdByUserId,
-        payMode: cashPayModeLabel(line.payMode, payment.provider),
-        ...(line.paymentType ? { paymentType: line.paymentType } : {}),
-        skipOperatorPassword: true,
-        // Defer balance/receipt updates until the operator confirms the transfer.
-        ...(external ? { deferSettlement: true } : {}),
-        ...(!external && receipt
-          ? {
-              createReceipt: true,
-              taxDoc: true,
-              receiptDocumentType: documentType || undefined,
-              // The number shown at Confirm was only a preview: the next free number of this
-              // document type is taken now, so a desk payment in between cannot get the same one.
-              receiptAnnotations: receipt.annotations || undefined,
-              serviceName: receipt.serviceName || undefined,
+      if (creditPart > 0) {
+        const creditResult = await procedureService.addPayment(ctx, line.procedureType, line.recordId, {
+          amount: creditPart,
+          paymentDate,
+          notes: baseNotes ? `${baseNotes} (club credits)` : 'Club credits',
+          operatorId,
+          payMode: 'Club Credits',
+          ...(line.paymentType ? { paymentType: line.paymentType } : {}),
+          skipOperatorPassword: true,
+          ...(external ? { deferSettlement: true } : {}),
+        });
+        if (creditResult?.paymentId) paymentIds.push(creditResult.paymentId);
+      }
+      if (cashPart > 0) {
+        const result = await procedureService.addPayment(ctx, line.procedureType, line.recordId, {
+          amount: cashPart,
+          paymentDate,
+          notes: baseNotes,
+          operatorId,
+          payMode: cashPayModeLabel(line.payMode, payment.provider),
+          ...(line.paymentType ? { paymentType: line.paymentType } : {}),
+          skipOperatorPassword: true,
+          ...(external ? { deferSettlement: true } : {}),
+          ...receiptOpts,
+        });
+        if (result?.paymentId) {
+          paymentIds.push(result.paymentId);
+          if (external) {
+            await setPaymentToBeVerified(result.paymentId, true);
+            if (options?.moneyTransfer) {
+              await savePaymentMoneyTransfer(result.paymentId, options.moneyTransfer, {
+                deferredSettlement: true,
+                pendingReceipt: receipt
+                  ? {
+                      documentType: receipt.documentType || undefined,
+                      documentNumber: receiptNumberUsed
+                        ? undefined
+                        : receipt.documentNumber || undefined,
+                      annotations: receipt.annotations || undefined,
+                      serviceName: receipt.serviceName || undefined,
+                    }
+                  : null,
+              });
+              if (receipt?.documentNumber) receiptNumberUsed = true;
             }
-          : {}),
-      });
-      if (!external && receipt?.documentNumber) receiptNumberUsed = true;
-      if (result?.paymentId) {
-        paymentIds.push(result.paymentId);
-        if (external) {
-          await setPaymentToBeVerified(result.paymentId, true);
-          if (options?.moneyTransfer) {
-            await savePaymentMoneyTransfer(result.paymentId, options.moneyTransfer, {
-              deferredSettlement: true,
-              pendingReceipt: receipt
-                ? {
-                    documentType: receipt.documentType || undefined,
-                    documentNumber: receiptNumberUsed
-                      ? undefined
-                      : receipt.documentNumber || undefined,
-                    annotations: receipt.annotations || undefined,
-                    serviceName: receipt.serviceName || undefined,
-                  }
-                : null,
-            });
-            if (receipt?.documentNumber) receiptNumberUsed = true;
           }
         }
       }
@@ -605,7 +803,16 @@ export async function settleMemberOnlinePayment(
   return paymentIds;
 }
 
-/** True when every settlement line still has enough open balance on the record. */
+/** Member photo for the public money-transfer / pay page. */
+export async function memberPayLinkPortrait(memberUserId: string): Promise<string | null> {
+  const user = await prisma.user.findUnique({
+    where: { id: memberUserId },
+    select: { image: true, name: true },
+  });
+  return resolvePublicImageUrl(user?.image) || null;
+}
+
+/** False once a linked deadline was paid another way or deleted: collecting the link would overcharge. */
 export async function memberOnlinePaymentStillDue(paymentId: string): Promise<boolean> {
   await ensureTable();
   const rows = await prisma.$queryRawUnsafe<Array<{ settlement_json: string | null }>>(
@@ -625,15 +832,6 @@ export async function memberOnlinePaymentStillDue(paymentId: string): Promise<bo
   });
   const balanceById = new Map(records.map((row) => [row.id, Number(row.balanceAmount)]));
   return [...owed.entries()].every(([id, amount]) => (balanceById.get(id) ?? 0) + 0.001 >= amount);
-}
-
-/** Member photo for the public money-transfer / pay page. */
-export async function memberPayLinkPortrait(memberUserId: string): Promise<string | null> {
-  const user = await prisma.user.findUnique({
-    where: { id: memberUserId },
-    select: { image: true, name: true },
-  });
-  return resolvePublicImageUrl(user?.image) || null;
 }
 
 /** Emails the pay link to the member's account address. Returns false when there is no email. */
@@ -750,3 +948,4 @@ export async function clubMoneyTransferInstructions(entityId: string): Promise<{
     bankDetails,
   };
 }
+

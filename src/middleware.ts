@@ -77,6 +77,10 @@ const publicApiRoutes = [
   '/api/registration-payments',
   /** Member pay link from the club payment module (no login required) */
   '/api/club-member-payments',
+  /** Club promocode invite join — guests validate code before signup */
+  '/api/club/promocodes/validate',
+  /** Club promocode invite join — create ATHLETE + apply code (no token yet) */
+  '/api/club/credits/register-signup',
 ];
 
 /** Public share links (read-only workout day / session). */
