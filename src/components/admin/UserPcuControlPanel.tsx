@@ -4,7 +4,7 @@ import dynamic from 'next/dynamic';
 import Image from 'next/image';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
-import { CalendarDays, CreditCard, Mail, User, X } from 'lucide-react';
+import { CreditCard, Mail, User, X } from 'lucide-react';
 import { ALL_COUNTRIES } from '@/constants/countries.constants';
 import { COUNTRIES_WITH_CODES } from '@/lib/news/countries';
 import AdminPcuDatePicker, {
@@ -1731,7 +1731,8 @@ export default function UserPcuControlPanel({
       }
       if (vip.priorityLevel) setVipPriorityLevel(vip.priorityLevel);
       setVipFavourite(Boolean(vip.favourite));
-      setVipEnabled(Boolean(vip.enabled));
+      // Match showcase: missing `enabled` means active (legacy rows).
+      setVipEnabled(vip.enabled !== false);
       if (vip.types) setVipTypes((prev) => mergeRecordFlags(prev, vip.types));
       if (vip.visibleToUserTypes) {
         setVipVisibleToUserTypes((prev) => mergeRecordFlags(prev, vip.visibleToUserTypes));
@@ -2587,10 +2588,8 @@ export default function UserPcuControlPanel({
                   value={accessStart}
                   disabled={pcuAccessSaving}
                   onChange={(iso) => void savePcuAccessSettings({ accessStartIso: iso })}
-                  className="w-32"
                 />
-                <CalendarDays className="w-5 h-5 text-gray-600" />
-                <CreditCard className="w-5 h-5 text-gray-600" />
+                <CreditCard className="h-5 w-5 shrink-0 text-gray-600" aria-hidden />
               </div>
               <div className="flex items-center gap-2 text-sm">
                 <span>End</span>
@@ -2599,9 +2598,8 @@ export default function UserPcuControlPanel({
                   minDateIso={accessStart || undefined}
                   disabled={pcuAccessSaving}
                   onChange={(iso) => void savePcuAccessSettings({ accessEndIso: iso })}
-                  className="w-32 text-red-600"
+                  inputClassName="w-28 px-2 py-1 border border-gray-300 bg-white text-sm text-red-600 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                 />
-                <CalendarDays className="w-5 h-5 text-gray-600" />
                 {alreadyRenewed ? (
                   <span className="text-green-600 font-semibold">(already renewed)</span>
                 ) : null}

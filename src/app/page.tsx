@@ -7,6 +7,8 @@ import AdminLoginModal from '@/components/AdminLoginModal';
 import { useAuth } from '@/hooks/useAuth';
 import { useEffect } from 'react';
 import { useLanguage } from '@/contexts/LanguageContext';
+import HomepageUserBanner from '@/components/showcase/HomepageUserBanner';
+import HomepageTestimonials from '@/components/showcase/HomepageTestimonials';
 
 
 // Sample data for image cards
@@ -323,6 +325,13 @@ export default function HomePage() {
 
       {/* Image Cards Sections */}
       <div className="bg-gray-50 dark:bg-gray-900 transition-colors">
+        <section className="bg-white py-10 dark:bg-gray-800 transition-colors">
+          <div className="mx-auto flex max-w-7xl flex-col gap-6 px-4 sm:px-6 lg:px-8">
+            <HomepageUserBanner />
+            <HomepageTestimonials />
+          </div>
+        </section>
+
         {/* Sports Categories */}
         <section className="py-16 bg-white dark:bg-gray-800 transition-colors">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">

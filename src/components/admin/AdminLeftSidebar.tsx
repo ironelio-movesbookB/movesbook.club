@@ -706,9 +706,8 @@ export default function AdminLeftSidebar({ isOpen, onToggle }: AdminSidebarProps
                        <div className="bg-white rounded-full p-0.5 flex items-center justify-center">
                            <Star className="w-3 h-3 text-black fill-black" />
                        </div>
-                       <span>List of refrence users</span>
+                       <span>List of reference users</span>
                    </div>
-                   <div className="bg-white text-black text-xs font-bold px-1.5 rounded-sm">12</div>
                 </Link>
     
                 <Link href="/admin/reference/testimonials" className="flex items-center justify-between px-3 py-2 bg-[#4f4f4f] border border-[#aeaeae] hover:bg-[#3d3d3d] transition text-sm text-white">
@@ -719,7 +718,6 @@ export default function AdminLeftSidebar({ isOpen, onToggle }: AdminSidebarProps
                        </div>
                        <span>Customer testimonials</span>
                    </div>
-                   <div className="bg-white text-black text-xs font-bold px-1.5 rounded-sm">5</div>
                 </Link>
     
                 <Link href="/admin/reference/feedbacks" className="flex items-center justify-between px-3 py-2 bg-[#4f4f4f] border border-[#aeaeae] hover:bg-[#3d3d3d] transition text-sm text-white">
@@ -727,7 +725,6 @@ export default function AdminLeftSidebar({ isOpen, onToggle }: AdminSidebarProps
                        <MessageSquare className="w-4 h-4 text-white" />
                        <span>Feedbacks posted</span>
                    </div>
-                   <div className="bg-white text-black text-xs font-bold px-1.5 rounded-sm">3</div>
                 </Link>
               </div>
             )}
