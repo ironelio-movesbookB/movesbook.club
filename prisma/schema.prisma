@@ -2616,6 +2616,7 @@ model OrgSponsorRow {
   banner_path    String?  @db.VarChar(255)
   logo_path      String?  @db.VarChar(255)
   placements_json String? @db.Text
+  /// Keep in schema: live DB already has data. Omitting this makes `prisma db push` try to DROP it.
   /// Homepage placement JSON (raw SQL in sponsorService / sponsorPlacementService).
   homepage_json  String?  @db.Text
   report_token   String   @unique(map: "org_sponsors_report_token") @db.VarChar(64)
@@ -4644,14 +4645,17 @@ model ClubMemberOnlinePaymentRow {
   @@ignore
 }
 
-/// src/lib/club/archives/archiveShares.ts — public read-only copy of checked archive rows
+/// src/lib/club/archives/archiveShares.ts — public read-only copy of checked archive rows.
+/// @@ignore: accessed via raw SQL; still listed here so `db push` does not drop live columns.
 model ClubArchiveShareRow {
   token       String    @id @db.VarChar(64)
   clubId      String    @map("club_id") @db.VarChar(191)
   title       String    @db.VarChar(255)
   columnsJson String    @map("columns_json") @db.Text
   rowsJson    String    @map("rows_json") @db.LongText
+  /// Keep in schema: live rows use this. Missing it → `db push` data-loss warning (DROP).
   rowIdsJson  String?   @map("row_ids_json") @db.Text
+  /// Keep in schema: live rows use this. Missing it → `db push` data-loss warning (DROP).
   rowLinksJson String?  @map("row_links_json") @db.Text
   createdBy   String    @map("created_by") @db.VarChar(191)
   createdAt   DateTime? @default(now()) @map("created_at") @db.DateTime(0)
@@ -4826,7 +4830,13 @@ model TestimonialListItem {
   @@map("testimonial_list_items")
 }
 
-/// Club-scoped promocode (univocal invite codes for club membership).
+// -----------------------------------------------------------------------------
+// Club Promocodes & Credits (club-scoped Suggest clone)
+// Used by: /club/promocodes/*, /club/credits, /club/join, pay-link credit spend.
+// After deploy: always `npx prisma generate` then `npx prisma db push` on the server.
+// -----------------------------------------------------------------------------
+
+/// Club-scoped promocode (univocal invite codes for club membership / courses).
 model ClubPromocodeSetting {
   id              String   @id @default(cuid())
   clubId          String
@@ -4834,6 +4844,7 @@ model ClubPromocodeSetting {
   /// once | always | limited
   usableBy        String   @default("once") @db.VarChar(16)
   /// Max uses when usableBy = limited (ignored for once/always). Default 10 if null.
+  /// Must stay in schema + generated client or create() fails with Unknown argument.
   usageLimit      Int?
   validFrom       DateTime @default(now())
   validTo         DateTime
@@ -4852,6 +4863,7 @@ model ClubPromocodeSetting {
   @@map("club_promocode_settings")
 }
 
+/// Invite / registration row for a club promocode (invited → registered_unpaid / registered_paid).
 model ClubPromocodeApply {
   id                String   @id @default(cuid())
   clubId            String
@@ -4868,10 +4880,11 @@ model ClubPromocodeApply {
   subscriptionLabel String?  @db.VarChar(191)
   /// JSON earned parts: { registration, membership, subscription }
   earnedJson        String   @default("{}") @db.Text
-  /// Sum of credits that became real after payment
+  /// Sum of credits that became real after payment / approve
   assignedCredits   Float    @default(0)
   /// membershipPaid | subscriptionPaid flags JSON
   paymentJson       String   @default("{}") @db.Text
+  /// invited | registered_unpaid | registered_paid
   status            String   @default("invited") @db.VarChar(32)
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
@@ -4884,7 +4897,8 @@ model ClubPromocodeApply {
   @@map("club_promocode_applies")
 }
 
-/// Per-club credit earn/spend rules (Club Credits Settings).
+/// Per-club credit earn/spend rules (Club Credits Settings UI).
+/// Spend: percent_discount (every X credits → Y%) or money_voucher (moneyPerCredit).
 model ClubCreditSettings {
   id                         String   @id @default(cuid())
   clubId                     String   @unique
@@ -4898,8 +4912,9 @@ model ClubCreditSettings {
   creditSenderOnFriendOfFriend Float  @default(20)
   creditMembership           Float    @default(20)
   creditSubscription         Float    @default(50)
-  /// JSON array of { days: number, credits: number }
+  /// JSON array of { days: number, credits: number } — used when subscriptionDays is known
   subscriptionTiersJson      String   @default("[]") @db.Text
+  /// Where assigned credits may be spent on member pay links
   useForMembership           Boolean  @default(true)
   useForSubscriptions        Boolean  @default(true)
   useForServices             Boolean  @default(true)
@@ -4911,7 +4926,8 @@ model ClubCreditSettings {
   @@map("club_credit_settings")
 }
 
-/// Per-member club credit ledger (display Total\assigned).
+/// Per-member club credit ledger (UI format: earnedParts\assignedTotal).
+/// Earned = grey until paid/approved; Assigned = green and spendable on pay links.
 model ClubMemberCreditLedger {
   id                 String   @id @default(cuid())
   clubId             String
@@ -4932,4 +4948,3 @@ model ClubMemberCreditLedger {
   @@index([clubId])
   @@map("club_member_credit_ledgers")
 }
-
