@@ -4879,11 +4879,12 @@ model ClubPromocodeApply {
   locality          String?  @db.VarChar(120)
   subscriptionLabel String?  @db.VarChar(191)
   /// JSON earned parts: { registration, membership, subscription }
-  earnedJson        String   @default("{}") @db.Text
+  /// No DB default: MySQL rejects DEFAULT on TEXT/BLOB (app always writes JSON).
+  earnedJson        String   @db.Text
   /// Sum of credits that became real after payment / approve
   assignedCredits   Float    @default(0)
-  /// membershipPaid | subscriptionPaid flags JSON
-  paymentJson       String   @default("{}") @db.Text
+  /// membershipPaid | subscriptionPaid flags JSON (app always writes; no TEXT default)
+  paymentJson       String   @db.Text
   /// invited | registered_unpaid | registered_paid
   status            String   @default("invited") @db.VarChar(32)
   createdAt         DateTime @default(now())
@@ -4912,8 +4913,9 @@ model ClubCreditSettings {
   creditSenderOnFriendOfFriend Float  @default(20)
   creditMembership           Float    @default(20)
   creditSubscription         Float    @default(50)
-  /// JSON array of { days: number, credits: number } — used when subscriptionDays is known
-  subscriptionTiersJson      String   @default("[]") @db.Text
+  /// JSON array of { days: number, credits: number } — used when subscriptionDays is known.
+  /// No DB default: MySQL rejects DEFAULT on TEXT (create path writes "[]").
+  subscriptionTiersJson      String   @db.Text
   /// Where assigned credits may be spent on member pay links
   useForMembership           Boolean  @default(true)
   useForSubscriptions        Boolean  @default(true)

@@ -17,7 +17,9 @@ function genCode(len = 9): string {
 export async function getOrCreateClubCreditSettings(clubId: string) {
   const existing = await prisma.clubCreditSettings.findUnique({ where: { clubId } });
   if (existing) return existing;
-  return prisma.clubCreditSettings.create({ data: { clubId } });
+  return prisma.clubCreditSettings.create({
+    data: { clubId, subscriptionTiersJson: '[]' },
+  });
 }
 
 export async function updateClubCreditSettings(
@@ -272,6 +274,8 @@ export async function sendClubPromocodeInvite(
       receiverEmail: input.receiverEmail.trim().toLowerCase(),
       inviteMode: input.inviteMode || 'email',
       locality: input.locality || null,
+      earnedJson: '{}',
+      paymentJson: '{}',
       status: 'invited',
     },
   });
