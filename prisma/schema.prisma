@@ -4782,7 +4782,8 @@ model CustomerTestimonial {
   photoUrl         String?               @db.LongText
   documentUrl      String?               @db.VarChar(500)
   /// JSON: { en?: string, it?: string, ... }
-  messagesJson     String                @default("{}") @db.LongText
+  /// No DB default: MySQL disallows defaults on LongText/BLOB.
+  messagesJson     String                @db.LongText
   displayUntil     DateTime?
   /// athlete | coach | team | club
   userType         String                @default("athlete") @db.VarChar(32)
