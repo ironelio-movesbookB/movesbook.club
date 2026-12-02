@@ -1,8 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Check, ClipboardList, Download, Pencil, Plus, Trash2, UserCircle2 } from 'lucide-react';
+import { Check, ClipboardList, Download, Goal, Pencil, Plus, Trash2, UserCircle2 } from 'lucide-react';
 import { clubApiFetch } from '@/lib/club/servicePurchasesClient';
 import { resolvePublicImageUrl } from '@/lib/profileImageUrl';
 import SocialShareModal from '@/components/news/SocialShareModal';
@@ -22,6 +23,8 @@ import {
   type ClubCoachGroupOption,
   type ClubCoachStatus,
 } from '@/lib/club/clubCoach.constants';
+
+import { WHITEBOARD_PATH } from '@/components/club/tactics-whiteboard/stories';
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50] as const;
 const PHOTO_PREF_KEY = 'clubCoachesShowPhoto';
@@ -428,6 +431,12 @@ export default function ClubCoachArchive({ embedded = false }: { embedded?: bool
             >
               Add a coach
             </button>
+            <Link
+              href={WHITEBOARD_PATH}
+              className="inline-flex h-9 items-center gap-1.5 rounded border border-violet-700 px-3 text-sm font-semibold text-violet-700 hover:bg-violet-50"
+            >
+              <Goal className="h-4 w-4" /> Tactical Actions
+            </Link>
             {embedded ? (
               <button
                 type="button"

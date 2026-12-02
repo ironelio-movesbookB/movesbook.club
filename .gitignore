@@ -105,3 +105,5 @@ package-lock.json
 branch_structure.json
 *.bak
 data/long-text-keys.json
+
+/private_uploads/tactical-actions/
