@@ -49,6 +49,7 @@ type ServiceItem = {
   currencyCode: string;
   imageUrl: string | null;
   howMany: number | null;
+  videoUrl: string;
   orderPosition: number;
   created: string | null;
   modified: string | null;
@@ -63,15 +64,30 @@ type ServiceDraft = {
   imageFile: File | null;
   imagePreview: string | null;
   howMany: string;
+  videoUrl: string;
   removeImage: boolean;
+  /** Image of the service loaded from the Services table ("Load an existing Service"). */
+  sourceImageUrl: string | null;
 };
 
-type FieldErrors = Partial<Record<'sectorId' | 'serviceName' | 'cost' | 'image', string>>;
+/** A row of the Services table (/club/settings/tables/services). */
+type ExistingService = {
+  id: string;
+  sectorId: string;
+  sectorName: string;
+  serviceName: string;
+  cost: string;
+  imageUrl: string | null;
+  howMany: string;
+};
+
+type FieldErrors = Partial<Record<'sectorId' | 'serviceName' | 'cost' | 'image' | 'howMany' | 'videoUrl', string>>;
 type PageItem = number | 'ellipsis-left' | 'ellipsis-right';
 type SortKey = 'order' | 'sector' | 'service' | 'cost' | 'modified';
 type SortDirection = 'asc' | 'desc';
 
 const API_PATH = '/api/club/settings/tables/special-services';
+const SERVICES_API_PATH = '/api/club/settings/tables/services';
 const PAGE_SIZE_OPTIONS = [5, 10, 15, 20] as const;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const ALLOWED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp']);
@@ -178,6 +194,8 @@ function makeEmptyDraft(): ServiceDraft {
     serviceName: '',
     cost: '',
     howMany: '',
+    videoUrl: '',
+    sourceImageUrl: null,
     currentImageUrl: null,
     imageFile: null,
     imagePreview: null,
@@ -208,6 +226,42 @@ export default function ClubTablesSpecialServicesPage() {
   const [draft, setDraft] = useState<ServiceDraft | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [deleteTarget, setDeleteTarget] = useState<ServiceItem | null>(null);
+  const [existingServices, setExistingServices] = useState<ExistingService[] | null>(null);
+  const [existingServicesLoading, setExistingServicesLoading] = useState(false);
+  const [existingServicesError, setExistingServicesError] = useState<string | null>(null);
+  const [selectedExistingId, setSelectedExistingId] = useState('');
+
+  const loadExistingServices = async () => {
+    if (existingServices || existingServicesLoading) return;
+    setExistingServicesLoading(true);
+    setExistingServicesError(null);
+    try {
+      const token = localStorage.getItem('token');
+      const response = await fetch(SERVICES_API_PATH, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {}
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data?.error || 'Unable to load the services.');
+      const list: ExistingService[] = (Array.isArray(data.items) ? data.items : [])
+        .map((row: Record<string, unknown>) => ({
+          id: String(row.id ?? ''),
+          sectorId: String(row.sectorId ?? ''),
+          sectorName: String(row.sectorName ?? ''),
+          serviceName: String(row.serviceName ?? ''),
+          cost: String(row.cost ?? ''),
+          imageUrl: typeof row.imageUrl === 'string' && row.imageUrl ? row.imageUrl : null,
+          howMany: row.howMany == null ? '' : String(row.howMany)
+        }))
+        .sort((a: ExistingService, b: ExistingService) =>
+          a.serviceName.localeCompare(b.serviceName, undefined, { sensitivity: 'base', numeric: true })
+        );
+      setExistingServices(list);
+    } catch (err) {
+      setExistingServicesError(err instanceof Error ? err.message : 'Unable to load the services.');
+    } finally {
+      setExistingServicesLoading(false);
+    }
+  };
 
   const loadItems = async (signal?: AbortSignal, options?: { silent?: boolean }) => {
     if (!options?.silent) setLoading(true);
@@ -375,6 +429,8 @@ export default function ClubTablesSpecialServicesPage() {
 
   const openAddModal = () => {
     setDraft(makeEmptyDraft());
+    setSelectedExistingId('');
+    void loadExistingServices();
     setFieldErrors({});
     setError(null);
     setSuccess(null);
@@ -386,7 +442,9 @@ export default function ClubTablesSpecialServicesPage() {
       sectorId: item.sectorId,
       serviceName: item.serviceName,
       cost: item.cost,
-      howMany: String(item.howMany ?? ''),
+      howMany: item.howMany == null ? '' : String(item.howMany),
+      videoUrl: item.videoUrl ?? '',
+      sourceImageUrl: null,
       currentImageUrl: item.imageUrl,
       imageFile: null,
       imagePreview: null,
@@ -410,6 +468,27 @@ export default function ClubTablesSpecialServicesPage() {
     setDraft({ ...draft, ...patch });
   };
 
+  /** Prefill the form with a service of the Services table. */
+  const applyExistingService = (serviceId: string) => {
+    setSelectedExistingId(serviceId);
+    if (!draft) return;
+    const service = existingServices?.find((entry) => entry.id === serviceId);
+    if (!service) return;
+    if (draft.imagePreview) URL.revokeObjectURL(draft.imagePreview);
+    setDraft({
+      ...draft,
+      sectorId: sectors.some((sector) => sector.id === service.sectorId) ? service.sectorId : draft.sectorId,
+      serviceName: service.serviceName,
+      cost: service.cost,
+      howMany: service.howMany,
+      imageFile: null,
+      imagePreview: null,
+      sourceImageUrl: service.imageUrl,
+      removeImage: Boolean(draft.currentImageUrl) && !service.imageUrl ? draft.removeImage : false
+    });
+    setFieldErrors({});
+  };
+
   const handleImageChange = (event: ChangeEvent<HTMLInputElement>) => {
     if (!draft) return;
 
@@ -422,6 +501,7 @@ export default function ClubTablesSpecialServicesPage() {
       ...draft,
       imageFile: file,
       imagePreview: file ? URL.createObjectURL(file) : null,
+      sourceImageUrl: file ? null : draft.sourceImageUrl,
       removeImage: false
     });
     setFieldErrors((current) => ({ ...current, image: undefined }));
@@ -459,10 +539,13 @@ export default function ClubTablesSpecialServicesPage() {
       formData.append('sectorId', draft.sectorId);
       formData.append('serviceName', draft.serviceName.trim());
       formData.append('cost', String(Number(draft.cost)));
-      formData.append('howMany', String(Number(draft.howMany) || 0));
+      formData.append('howMany', draft.howMany.trim() === '' ? '' : String(Number(draft.howMany)));
+      formData.append('videoUrl', draft.videoUrl.trim());
       formData.append('removeImage', draft.removeImage ? '1' : '0');
       if (draft.imageFile) {
         formData.append('image', draft.imageFile);
+      } else if (draft.sourceImageUrl) {
+        formData.append('sourceImage', draft.sourceImageUrl);
       }
 
       const token = localStorage.getItem('token');
@@ -666,6 +749,40 @@ export default function ClubTablesSpecialServicesPage() {
             </div>
 
             <div className="grid gap-4 px-5 py-5 md:grid-cols-2">
+              {!draft.id && (
+                <div className="rounded-md border border-blue-200 bg-blue-50 p-3 md:col-span-2">
+                  <label className="block text-sm">
+                    <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-blue-800">
+                      Load an existing Service
+                    </span>
+                    <select
+                      value={selectedExistingId}
+                      onChange={(event) => applyExistingService(event.target.value)}
+                      disabled={existingServicesLoading || !existingServices || existingServices.length === 0}
+                      className="h-10 w-full rounded-md border border-blue-200 bg-white px-3 text-sm text-gray-900 outline-none focus:border-blue-400 disabled:opacity-60"
+                    >
+                      <option value="">
+                        {existingServicesLoading
+                          ? 'Loading services…'
+                          : existingServices && existingServices.length === 0
+                            ? 'No services in the Services table'
+                            : 'Select a service to prefill the form'}
+                      </option>
+                      {(existingServices ?? []).map((service) => (
+                        <option key={service.id} value={service.id}>
+                          {service.serviceName}{service.sectorName ? ` — ${service.sectorName}` : ''}{service.cost ? ` (${formatCost(service.cost, currencyCode)})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <p className="mt-1 text-xs text-blue-700">
+                    {existingServicesError
+                      ? existingServicesError
+                      : 'Copies sector, name, cost, how many and image from the Services tab. You can still change every field before saving.'}
+                  </p>
+                </div>
+              )}
+
               <label className="block text-sm">
                 <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-gray-600">Sector</span>
                 <select
@@ -712,12 +829,30 @@ export default function ClubTablesSpecialServicesPage() {
               <Field
                 label="How many"
                 value={draft.howMany}
+                error={fieldErrors.howMany}
                 type="number"
                 min={0}
                 onChange={(value) => {
                   updateDraft({ howMany: value });
+                  setFieldErrors((current) => ({ ...current, howMany: undefined }));
                 }}
               />
+
+              <div className="md:col-span-2">
+                <Field
+                  label="URL to launch when you click on the image"
+                  value={draft.videoUrl}
+                  error={fieldErrors.videoUrl}
+                  placeholder="https://www.example.com"
+                  onChange={(value) => {
+                    updateDraft({ videoUrl: value });
+                    setFieldErrors((current) => ({ ...current, videoUrl: undefined }));
+                  }}
+                />
+                <span className="mt-1 block text-xs text-gray-500">
+                  Opened in a new popup window when the image is clicked in the Subscription Packages table.
+                </span>
+              </div>
 
               <div className="rounded-md border border-gray-200 bg-gray-50 p-3 md:row-span-2">
                 <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-gray-600">
@@ -727,9 +862,9 @@ export default function ClubTablesSpecialServicesPage() {
 
                 <div className="flex flex-col gap-3 sm:flex-row">
                   <div className="flex h-28 w-full items-center justify-center rounded-md border border-dashed border-gray-300 bg-white sm:w-40">
-                    {draft.imagePreview || (draft.currentImageUrl && !draft.removeImage) ? (
+                    {draft.imagePreview || draft.sourceImageUrl || (draft.currentImageUrl && !draft.removeImage) ? (
                       <Image
-                        src={draft.imagePreview || draft.currentImageUrl || ''}
+                        src={draft.imagePreview || draft.sourceImageUrl || draft.currentImageUrl || ''}
                         alt=""
                         className="h-full w-full rounded-md object-cover"
                         width={200}
@@ -749,6 +884,15 @@ export default function ClubTablesSpecialServicesPage() {
                       className="block w-full text-sm text-gray-700 file:mr-3 file:rounded-md file:border-0 file:bg-gray-900 file:px-3 file:py-2 file:text-sm file:font-semibold file:text-white hover:file:bg-gray-800"
                     />
                     <div className="flex flex-wrap gap-2">
+                      {draft.sourceImageUrl && !draft.imageFile && (
+                        <button
+                          type="button"
+                          onClick={() => updateDraft({ sourceImageUrl: null })}
+                          className="rounded-md border border-gray-300 px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-white"
+                        >
+                          Don&apos;t use the loaded image
+                        </button>
+                      )}
                       {draft.imageFile && (
                         <button
                           type="button"
@@ -758,7 +902,7 @@ export default function ClubTablesSpecialServicesPage() {
                           Clear selected image
                         </button>
                       )}
-                      {draft.currentImageUrl && !draft.imageFile && !draft.removeImage && (
+                      {draft.currentImageUrl && !draft.imageFile && !draft.sourceImageUrl && !draft.removeImage && (
                         <button
                           type="button"
                           onClick={() => updateDraft({ removeImage: true })}
@@ -1047,7 +1191,8 @@ function Field({
   error,
   type = 'text',
   min,
-  step
+  step,
+  placeholder
 }: {
   label: string;
   value: string;
@@ -1056,6 +1201,7 @@ function Field({
   type?: 'text' | 'number';
   min?: number;
   step?: string;
+  placeholder?: string;
 }) {
   return (
     <label className="block text-sm">
@@ -1064,9 +1210,10 @@ function Field({
         type={type}
         min={min}
         step={step}
+        placeholder={placeholder}
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        className={`h-10 w-full rounded-md border bg-white px-3 text-sm text-gray-900 outline-none transition ${
+        className={`h-10 w-full rounded-md border bg-white px-3 text-sm text-gray-900 outline-none transition placeholder:text-gray-400 ${
           error ? 'border-red-400 focus:border-red-500' : 'border-gray-300 focus:border-gray-500'
         }`}
       />

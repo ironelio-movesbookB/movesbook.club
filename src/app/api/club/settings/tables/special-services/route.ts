@@ -1,5 +1,5 @@
-import { mkdir, unlink, writeFile } from 'fs/promises';
-import { extname, join } from 'path';
+import { copyFile, mkdir, unlink, writeFile } from 'fs/promises';
+import { basename, extname, join } from 'path';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { verifyToken } from '@/lib/auth';
@@ -19,8 +19,10 @@ type ServicePayload = {
   serviceName: string;
   cost: string;
   howMany: string;
+  videoUrl: string;
   removeImage: boolean;
   image: File | null;
+  sourceImage: string;
 };
 
 type ServiceRow = {
@@ -408,8 +410,10 @@ function parsePayload(formData: FormData): ServicePayload {
     serviceName: text(formData.get('serviceName')),
     cost: text(formData.get('cost')),
     howMany: text(formData.get('howMany')),
+    videoUrl: text(formData.get('videoUrl')),
     removeImage: formData.get('removeImage') === '1',
-    image: fileFromForm(formData)
+    image: fileFromForm(formData),
+    sourceImage: text(formData.get('sourceImage'))
   };
 }
 
@@ -441,6 +445,14 @@ async function validatePayload(sectorTable: string, payload: ServicePayload): Pr
 
   if (payload.howMany && (!Number.isFinite(Number(payload.howMany)) || Number(payload.howMany) < 0)) {
     fieldErrors.howMany = 'How many must be a number greater than or equal to 0.';
+  }
+
+  if (payload.videoUrl) {
+    if (payload.videoUrl.length > 500) {
+      fieldErrors.videoUrl = 'The URL must be 500 characters or fewer.';
+    } else if (!normalizeExternalUrl(payload.videoUrl)) {
+      fieldErrors.videoUrl = 'Please enter a valid URL (e.g. https://www.example.com).';
+    }
   }
 
   if (payload.image) {
@@ -525,6 +537,44 @@ async function deleteServiceImage(value: unknown) {
   } catch {
     // Missing old images should not block the table update.
   }
+}
+
+/** Accepts "https://…", "http://…" or a bare "www.example.com" (https is added). */
+function normalizeExternalUrl(value: string): string | null {
+  const raw = value.trim();
+  if (!raw) return null;
+  const candidate = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+  try {
+    const url = new URL(candidate);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    if (!url.hostname.includes('.')) return null;
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * "Load an existing Service": copy the image of a row of the Services table
+ * (public/img/services) into public/img/special_services, so the two rows never share a file.
+ */
+async function copyServicesTableImage(source: string): Promise<string | null> {
+  const match = source.match(/^(?:\/api\/media)?\/?img\/services\/([^/\\?#]+)$/);
+  if (!match) return null;
+  const fileName = basename(match[1]);
+  if (!fileName || fileName.includes('..')) return null;
+  const extension = normalizeExtension(fileName);
+  if (!extension) return null;
+
+  const uploadDir = join(getServerPublicDir(), ...SERVICE_IMAGE_DIR);
+  await mkdir(uploadDir, { recursive: true });
+  const targetName = `SpecialService_${Date.now()}_${Math.round(Math.random() * 1_000_000)}_${safeBaseName(fileName)}${extension}`;
+  try {
+    await copyFile(join(getServerPublicDir(), 'img', 'services', fileName), join(uploadDir, targetName));
+  } catch {
+    return null;
+  }
+  return `/img/special_services/${targetName}`;
 }
 
 function getActualCost(cost: string) {
@@ -653,7 +703,7 @@ export async function GET(request: NextRequest) {
     const rows = await prisma.$queryRawUnsafe<ServiceRow[]>(
       `SELECT svc.id, svc.user_id, svc.club_id, svc.sector_id, svc.service_name,
               svc.club_currency_cost, svc.actual_cost, svc.club_currency_code,
-              svc.service_img, svc.service_available, svc.show_cost, svc.video_url,
+              svc.service_img, svc.service_qty, svc.service_available, svc.show_cost, svc.video_url,
               svc.order_position, svc.created, svc.modified,
               sector.sector_name
        FROM \`${serviceTable}\` svc
@@ -706,8 +756,11 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: imageResult.error, fieldErrors: { image: imageResult.error } }, { status: 400 });
       }
       imagePath = imageResult.path;
+    } else if (payload.sourceImage) {
+      imagePath = await copyServicesTableImage(payload.sourceImage);
     }
 
+    const videoUrl = payload.videoUrl ? normalizeExternalUrl(payload.videoUrl) : null;
     const storageUserId = context.legacyUserId ?? context.userId;
     const cost = String(Number(payload.cost));
     const actualCost = getActualCost(cost);
@@ -716,8 +769,8 @@ export async function POST(request: NextRequest) {
     await prisma.$executeRawUnsafe(
       `INSERT INTO \`${serviceTable}\`
          (user_id, club_id, sector_id, service_name, club_currency_cost, actual_cost,
-          club_currency_code, service_img, service_qty, order_position)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          club_currency_code, service_img, service_qty, video_url, order_position)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       storageUserId,
       context.club?.id ?? null,
       payload.sectorId,
@@ -727,6 +780,7 @@ export async function POST(request: NextRequest) {
       'EUR',
       imagePath,
       payload.howMany || null,
+      videoUrl,
       orderPosition
     );
 
@@ -743,8 +797,9 @@ export async function POST(request: NextRequest) {
         cost,
         actualCost,
         currencyCode: 'EUR',
-        imageUrl: imagePath,
-        howMany: payload.howMany ? Number(payload.howMany) : null
+        imageUrl: normalizeServiceImagePath(imagePath),
+        howMany: payload.howMany ? Number(payload.howMany) : null,
+        videoUrl: videoUrl ?? ''
       }
     }, { status: 201 });
   } catch (error) {
@@ -794,9 +849,17 @@ export async function PUT(request: NextRequest) {
       }
       uploadedImagePath = imageResult.path;
       imagePath = imageResult.path;
+    } else if (payload.sourceImage) {
+      const copied = await copyServicesTableImage(payload.sourceImage);
+      if (copied) {
+        uploadedImagePath = copied;
+        imagePath = copied;
+      }
     } else if (payload.removeImage) {
       imagePath = null;
     }
+
+    const videoUrl = payload.videoUrl ? normalizeExternalUrl(payload.videoUrl) : null;
 
     const cost = String(Number(payload.cost));
     const actualCost = getActualCost(cost);
@@ -811,6 +874,7 @@ export async function PUT(request: NextRequest) {
            club_currency_code = ?,
            service_img = ?,
            service_qty = ?,
+           video_url = ?,
            modified = CURRENT_TIMESTAMP
        WHERE id = ?`,
       payload.sectorId,
@@ -820,6 +884,7 @@ export async function PUT(request: NextRequest) {
       currencyCode,
       imagePath,
       payload.howMany || null,
+      videoUrl,
       id
     );
 
@@ -837,7 +902,8 @@ export async function PUT(request: NextRequest) {
         actualCost,
         currencyCode,
         imageUrl: imagePath,
-        howMany: payload.howMany ? Number(payload.howMany) : null
+        howMany: payload.howMany ? Number(payload.howMany) : null,
+        videoUrl: videoUrl ?? ''
       }
     });
   } catch (error) {

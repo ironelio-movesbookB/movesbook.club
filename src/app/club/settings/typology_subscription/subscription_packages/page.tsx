@@ -11,6 +11,7 @@ function SubscriptionPackagesContent() {
     <SubscriptionPackagesTable
       mode="club"
       fromPricelistId={fromPricelist && /^\d+$/.test(fromPricelist) ? fromPricelist : null}
+      initialTypologyId={searchParams?.get('typologyId') ?? null}
     />
   );
 }

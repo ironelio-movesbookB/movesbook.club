@@ -218,9 +218,14 @@ async function fetchListpriceRows(userIds: string[], clubId: string | null, typo
     userIds,
     clubId
   );
-  return rows.map((row) =>
-    mapDbRowToListpriceListRow(row, text(row.typology_name), packageNames.get(text(row.id)) ?? '')
-  );
+  // Always alphabetical by description (subscription name), independent of the packages' sorting.
+  return rows
+    .map((row) => mapDbRowToListpriceListRow(row, text(row.typology_name), packageNames.get(text(row.id)) ?? ''))
+    .sort(
+      (a, b) =>
+        a.subscriptionName.localeCompare(b.subscriptionName, undefined, { sensitivity: 'base', numeric: true }) ||
+        Number(a.id) - Number(b.id)
+    );
 }
 
 async function fetchListpriceById(id: string, userIds: string[], clubId: string | null) {

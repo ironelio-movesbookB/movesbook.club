@@ -14,6 +14,15 @@ import {
 type TypologyOption = { id: string; name: string };
 const LIST_PATH = '/club/settings/typology_subscription/pricelist';
 
+/** The list is always shown in alphabetical order of the description, whatever the packages' order. */
+function sortByDescription(list: TypologyListpriceListRow[]): TypologyListpriceListRow[] {
+  return [...list].sort(
+    (a, b) =>
+      a.subscriptionName.localeCompare(b.subscriptionName, undefined, { sensitivity: 'base', numeric: true }) ||
+      Number(a.id) - Number(b.id)
+  );
+}
+
 export default function ClubTypologyPriceListPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -49,7 +58,7 @@ export default function ClubTypologyPriceListPage() {
       const data = await response.json().catch(() => null);
       if (!response.ok) throw new Error(data?.error || 'Unable to load list prices.');
       setTypologies(Array.isArray(data.typologies) ? data.typologies : []);
-      setRows(Array.isArray(data.items) ? data.items : []);
+      setRows(sortByDescription(Array.isArray(data.items) ? data.items : []));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load list prices.');
       setRows([]);

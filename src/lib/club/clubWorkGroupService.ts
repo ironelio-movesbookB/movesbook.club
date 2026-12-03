@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto';
 import { prisma } from '@/lib/prisma';
+import { ensureDbColumn } from '@/lib/ensureDbColumn';
 import { sendIonosEmail } from '@/lib/ionosEmail';
 import { listClubCoaches, type CoachWorkspace } from '@/lib/club/clubCoachService';
 import { coachFullName } from '@/lib/club/clubCoach.constants';
@@ -124,11 +125,7 @@ async function ensureTables() {
     'announce_auto_delete TINYINT(1) NOT NULL DEFAULT 0',
     `announce_auto_delete_days INT NOT NULL DEFAULT ${DEFAULT_ANNOUNCEMENT_AUTO_DELETE_DAYS}`,
   ]) {
-    try {
-      await prisma.$executeRawUnsafe(`ALTER TABLE \`${GROUPS}\` ADD COLUMN ${ddl}`);
-    } catch {
-      /* column already exists */
-    }
+    await ensureDbColumn(GROUPS, ddl);
   }
   try {
     await prisma.$executeRawUnsafe(`ALTER TABLE \`${ANNOUNCEMENTS}\` MODIFY COLUMN message LONGTEXT NOT NULL`);

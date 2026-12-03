@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma';
+import { ensureDbColumn } from '@/lib/ensureDbColumn';
 import {
   OGP_SPONSOR_SETTINGS_ID,
   clampDelayMs,
@@ -14,17 +15,7 @@ let enabledColumnReady = false;
 
 async function ensureEnabledColumn() {
   if (enabledColumnReady) return;
-  try {
-    await prisma.$executeRawUnsafe(
-      'ALTER TABLE `ogp_news_sponsor_settings` ADD COLUMN `enabled` BOOLEAN NOT NULL DEFAULT true',
-    );
-  } catch (e) {
-    const code = typeof e === 'object' && e && 'code' in e ? String((e as { code?: string }).code) : '';
-    const message = e instanceof Error ? e.message : String(e);
-    if (!code.includes('ER_DUP_FIELDNAME') && !/Duplicate column|already exists/i.test(message)) {
-      throw e;
-    }
-  }
+  await ensureDbColumn('ogp_news_sponsor_settings', '`enabled` BOOLEAN NOT NULL DEFAULT true');
   enabledColumnReady = true;
 }
 

@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto';
 import { prisma, prismaConnect } from '@/lib/prisma';
+import { ensureDbColumn } from '@/lib/ensureDbColumn';
 import {
   bachecaLabelSlotIndex,
   createInitialBachecaLabels,
@@ -44,14 +45,7 @@ async function ensureBachecaSettingsTable(): Promise<void> {
         DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)
   `);
 
-  try {
-    await prisma.$executeRawUnsafe(`
-      ALTER TABLE \`${TABLE_NAME}\`
-        ADD COLUMN updated_on VARCHAR(64) NULL
-    `);
-  } catch {
-    // Column already exists
-  }
+  await ensureDbColumn(TABLE_NAME, 'updated_on VARCHAR(64) NULL');
 }
 
 function toBooleanFlag(value: unknown): boolean {

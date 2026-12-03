@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
+import { ensureDbColumn } from '@/lib/ensureDbColumn';
 import type { ClubAuthContext } from '@/lib/procedures/types';
 import { listTeamMemberGroups } from '@/lib/club/teamMemberLists';
 import {
@@ -64,13 +65,7 @@ async function ensureTable() {
       KEY club_coaches_user_id_idx (user_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
-  try {
-    await prisma.$executeRawUnsafe(
-      `ALTER TABLE \`${TABLE}\` ADD COLUMN club_roles_json TEXT NULL`,
-    );
-  } catch {
-    /* column already exists */
-  }
+  await ensureDbColumn(TABLE, 'club_roles_json TEXT NULL');
   tableReady = true;
 }
 

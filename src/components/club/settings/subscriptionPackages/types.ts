@@ -57,6 +57,7 @@ export type PackageTableRow = {
   id: string;
   listpriceId: string;
   packageName: string;
+  typologyId: string;
   typologyName: string;
   subscriptionName: string;
   packageFeature: string;
