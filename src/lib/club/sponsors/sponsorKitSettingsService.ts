@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma';
+import { ensureDbColumn } from '@/lib/ensureDbColumn';
 import { ensureSponsorTables, type SponsorWorkspace } from '@/lib/club/sponsors/sponsorService';
 import {
   DEFAULT_GRADIENT_FROM,
@@ -46,20 +47,8 @@ async function ensureKitSettingsTables(): Promise<void> {
       PRIMARY KEY (sponsor_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
-  try {
-    await prisma.$executeRawUnsafe(
-      `ALTER TABLE org_sponsor_settings ADD COLUMN user_homepage_slots TINYINT NOT NULL DEFAULT 1`,
-    );
-  } catch {
-    /* exists */
-  }
-  try {
-    await prisma.$executeRawUnsafe(
-      `ALTER TABLE org_sponsor_settings ADD COLUMN members_app_position VARCHAR(10) NOT NULL DEFAULT 'bottom'`,
-    );
-  } catch {
-    /* exists */
-  }
+  await ensureDbColumn('org_sponsor_settings', 'user_homepage_slots TINYINT NOT NULL DEFAULT 1');
+  await ensureDbColumn('org_sponsor_settings', "members_app_position VARCHAR(10) NOT NULL DEFAULT 'bottom'");
   tablesReady = true;
 }
 

@@ -84,6 +84,8 @@ export type PackageTableRow = {
   id: string;
   listpriceId: string;
   packageName: string;
+  /** Typology (course) of the related list price: the table shows one typology at a time. */
+  typologyId: string;
   typologyName: string;
   subscriptionName: string;
   packageFeature: string;
@@ -514,7 +516,8 @@ export async function fetchPackagesTable(context: PackageContext) {
   const saleSelect = await listpriceSaleSelect(listpriceTable);
   const rows = await prisma.$queryRawUnsafe<Record<string, unknown>[]>(
     `SELECT p.id, p.listprice_id, p.package_name, p.package_feature, p.service_ids, p.package_cost,
-            lp.subscription_name, lp.cost, lp.discount, CAST(lp.expiry_date AS CHAR) AS expiry_date, ${typologyName} AS typology_name${saleSelect}
+            lp.subscription_name, lp.cost, lp.discount, CAST(lp.expiry_date AS CHAR) AS expiry_date,
+            lp.typology_id, ${typologyName} AS typology_name${saleSelect}
      FROM \`${packageTable}\` p
      INNER JOIN \`${listpriceTable}\` lp ON lp.id = p.listprice_id
      ${typologyJoin}
@@ -529,6 +532,7 @@ export async function fetchPackagesTable(context: PackageContext) {
     id: text(row.id),
     listpriceId: text(row.listprice_id),
     packageName: text(row.package_name),
+    typologyId: text(row.typology_id),
     typologyName: text(row.typology_name),
     subscriptionName: text(row.subscription_name),
     packageFeature: sanitizePackageFeature(row.package_feature),

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { closestCenter, DndContext, DragEndEvent, PointerSensor, useSensor, useSensors } from '@dnd-kit/core';
 import {
@@ -11,9 +11,24 @@ import {
   verticalListSortingStrategy
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { Check, Copy, Flag, GripVertical, Loader2, MapPin, MoveHorizontal, Trophy, UserCog, Users, X } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  Copy,
+  Flag,
+  GripVertical,
+  Loader2,
+  MapPin,
+  MoveHorizontal,
+  Trophy,
+  UserCog,
+  Users,
+  X
+} from 'lucide-react';
 import { authFetch, formatMoney, type PackageService, type PackageTableRow, type SubscriptionReference } from './types';
 import StatusToast, { type Toast } from './StatusToast';
+import ShareChannelModal from './ShareChannelModal';
 
 /** Club banner of the shared view (same as the hero of the club website). */
 type ClubBanner = {
@@ -38,23 +53,34 @@ type Props = {
   fromPricelistId?: string | null;
   shareData?: string;
   shareToken?: string;
+  /** Course (typology) to show first; else the course of fromPricelistId, else the first one. */
+  initialTypologyId?: string | null;
 };
 
+type TypologyTab = { id: string; name: string };
+
+/** Adds the course shown to a shareable link, so the link opens on the same course. */
+function linkWithTypology(link: string, typologyId: string): string {
+  if (!typologyId) return link;
+  const url = new URL(link);
+  url.searchParams.set('typologyId', typologyId);
+  return url.toString();
+}
+
 /** "All subscription packages" table. Legacy: clubsetting_subscription_packages.ctp */
-export default function SubscriptionPackagesTable({ mode, fromPricelistId, shareData, shareToken }: Props) {
+export default function SubscriptionPackagesTable({ mode, fromPricelistId, shareData, shareToken, initialTypologyId }: Props) {
   const editable = mode === 'club';
   const [services, setServices] = useState<PackageService[]>([]);
   const [packages, setPackages] = useState<PackageTableRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [activePackageId, setActivePackageId] = useState<string | null>(null);
-  const [popupService, setPopupService] = useState<{ service: PackageService; top: number; left: number } | null>(null);
-  const [imageUrl, setImageUrl] = useState<string | null>(null);
-  const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const [shareLink, setShareLink] = useState<string | null>(null);
   const [reordering, setReordering] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
   const [banner, setBanner] = useState<ClubBanner | null>(null);
+  const [selectedTypologyId, setSelectedTypologyId] = useState<string | null>(initialTypologyId || null);
+  const [shareOpen, setShareOpen] = useState(false);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
 
   useEffect(() => {
@@ -86,17 +112,48 @@ export default function SubscriptionPackagesTable({ mode, fromPricelistId, share
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
-      setPopupService(null);
-      setImageUrl(null);
-      setVideoUrl(null);
       setShareLink(null);
+      setShareOpen(false);
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, []);
 
   const currency = services.find((s) => s.currencyCode)?.currencyCode || 'EUR';
-  const activePackage = packages.find((p) => p.id === activePackageId) ?? null;
+
+  /** Only the courses that have Special Packages, in alphabetical order. */
+  const typologies = useMemo<TypologyTab[]>(() => {
+    const byId = new Map<string, string>();
+    for (const pkg of packages) {
+      if (!byId.has(pkg.typologyId)) byId.set(pkg.typologyId, pkg.typologyName || 'Other');
+    }
+    return [...byId.entries()]
+      .map(([id, name]) => ({ id, name }))
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }));
+  }, [packages]);
+
+  const currentTypology = useMemo<TypologyTab | null>(() => {
+    if (typologies.length === 0) return null;
+    const chosen = typologies.find((t) => t.id === selectedTypologyId);
+    if (chosen) return chosen;
+    const fromPricelist = fromPricelistId ? packages.find((p) => p.listpriceId === fromPricelistId) : undefined;
+    return typologies.find((t) => t.id === fromPricelist?.typologyId) ?? typologies[0];
+  }, [typologies, selectedTypologyId, fromPricelistId, packages]);
+
+  const visiblePackages = useMemo(
+    () => (currentTypology ? packages.filter((p) => p.typologyId === currentTypology.id) : []),
+    [packages, currentTypology]
+  );
+
+  const moveTypology = (step: number) => {
+    if (!currentTypology || typologies.length < 2) return;
+    const index = typologies.findIndex((t) => t.id === currentTypology.id);
+    const next = typologies[(index + step + typologies.length) % typologies.length];
+    setSelectedTypologyId(next.id);
+    setActivePackageId(null);
+  };
+
+  const activePackage = visiblePackages.find((p) => p.id === activePackageId) ?? null;
 
   const handleColumnDragEnd = async (event: DragEndEvent) => {
     const { active, over } = event;
@@ -158,20 +215,27 @@ export default function SubscriptionPackagesTable({ mode, fromPricelistId, share
         method: 'POST',
         body: JSON.stringify({ action: 'share-link' })
       });
-      setShareLink(response.link);
+      setShareLink(linkWithTypology(response.link, currentTypology?.id ?? ''));
       setToast({ type: 'success', message: 'Shareable link generated' });
     } catch (e) {
       setToast({ type: 'error', message: e instanceof Error ? `Error generating link: ${e.message}` : 'Error generating link' });
     }
   };
 
-  const openServicePopup = (event: React.MouseEvent<HTMLElement>, service: PackageService) => {
-    event.stopPropagation();
-    const rect = event.currentTarget.getBoundingClientRect();
-    const panelWidth = 320;
-    let left = rect.right + 10;
-    if (left + panelWidth > window.innerWidth) left = Math.max(8, rect.left - panelWidth - 10);
-    setPopupService({ service, top: Math.max(8, rect.top - 80), left });
+  /** Share: same link as "Get link", on the course shown. */
+  const createShareLink = async () => {
+    const response = await authFetch<{ link: string; clubName?: string }>('/api/club/settings/subscription-packages', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'share-link' })
+    });
+    return { link: linkWithTypology(response.link, currentTypology?.id ?? ''), clubName: response.clubName };
+  };
+
+  const mailShareLink = async (email: string, link: string) => {
+    await authFetch('/api/club/settings/subscription-packages', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'share-mail', email, link, typologyName: currentTypology?.name ?? '' })
+    });
   };
 
   return (
@@ -181,8 +245,45 @@ export default function SubscriptionPackagesTable({ mode, fromPricelistId, share
       <section className="rounded-md border border-gray-200 bg-white shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-md bg-[#0060c0] px-4 py-2 text-sm font-bold text-white">
           <span>Subscription Packages</span>
+          {currentTypology && (
+            <span className="flex items-center gap-3">
+              {typologies.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => moveTypology(-1)}
+                  className="rounded p-0.5 text-yellow-300 hover:bg-white/15"
+                  aria-label="Previous course"
+                  title={`Previous course (${typologies.length} courses with Special Packages)`}
+                >
+                  <ArrowLeft className="h-5 w-5" strokeWidth={3} />
+                </button>
+              )}
+              <span>
+                Special Packages of <span className="text-yellow-300">{currentTypology.name}</span>
+                {typologies.length > 1 && (
+                  <span className="ml-2 text-xs font-normal text-white/80">
+                    ({typologies.findIndex((t) => t.id === currentTypology.id) + 1}/{typologies.length})
+                  </span>
+                )}
+              </span>
+              {typologies.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => moveTypology(1)}
+                  className="rounded p-0.5 text-yellow-300 hover:bg-white/15"
+                  aria-label="Next course"
+                  title={`Next course (${typologies.length} courses with Special Packages)`}
+                >
+                  <ArrowRight className="h-5 w-5" strokeWidth={3} />
+                </button>
+              )}
+            </span>
+          )}
           {editable && (
             <span className="flex items-center gap-5">
+              <button type="button" onClick={() => setShareOpen(true)} className="text-yellow-300 hover:underline">
+                Share
+              </button>
               <button type="button" onClick={generateLink} className="hover:underline">
                 Get link
               </button>
@@ -233,7 +334,6 @@ export default function SubscriptionPackagesTable({ mode, fromPricelistId, share
                               key={service.id}
                               service={service}
                               editable={editable && !reordering}
-                              onImageClick={openServicePopup}
                             />
                           ))}
                         </tr>
@@ -241,23 +341,23 @@ export default function SubscriptionPackagesTable({ mode, fromPricelistId, share
                     </DndContext>
                   </thead>
                   <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleRowDragEnd}>
-                    <SortableContext items={packages.map((p) => p.id)} strategy={verticalListSortingStrategy}>
+                    <SortableContext items={visiblePackages.map((p) => p.id)} strategy={verticalListSortingStrategy}>
                       <tbody>
-                        {packages.length === 0 ? (
+                        {visiblePackages.length === 0 ? (
                           <tr>
                             <td colSpan={services.length + 3} className="px-4 py-8 text-center text-gray-500">
                               No subscription packages found with &quot;put_table&quot; enabled.
                             </td>
                           </tr>
                         ) : (
-                          packages.map((pkg) => (
+                          visiblePackages.map((pkg) => (
                             <PackageRow
                               key={pkg.id}
                               pkg={pkg}
                               services={services}
                               currency={currency}
                               active={pkg.id === activePackageId}
-                              draggable={editable && !reordering && packages.length > 1}
+                              draggable={editable && !reordering && visiblePackages.length > 1}
                               onSelect={() => setActivePackageId(pkg.id)}
                             />
                           ))
@@ -310,58 +410,20 @@ export default function SubscriptionPackagesTable({ mode, fromPricelistId, share
         .package-feature-html .media-embed iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
       `}</style>
 
-      {popupService && (
-        <ServicePopup
-          {...popupService}
-          onClose={() => setPopupService(null)}
-          onImage={(url) => {
-            setPopupService(null);
-            setImageUrl(url);
-          }}
-          onVideo={(url) => {
-            setPopupService(null);
-            setVideoUrl(url);
+      {shareLink && <ShareLinkModal link={shareLink} onClose={() => setShareLink(null)} />}
+
+      {shareOpen && (
+        <ShareChannelModal
+          typologyName={currentTypology?.name ?? ''}
+          onClose={() => setShareOpen(false)}
+          createLink={createShareLink}
+          mailLink={mailShareLink}
+          onSent={(message) => {
+            setShareOpen(false);
+            setToast({ type: 'success', message });
           }}
         />
       )}
-
-      {imageUrl && (
-        <Overlay onClose={() => setImageUrl(null)} dark>
-          <div className="relative max-h-[90vh] max-w-[90vw] bg-white p-2" onClick={(e) => e.stopPropagation()}>
-            <button
-              type="button"
-              onClick={() => setImageUrl(null)}
-              className="absolute -top-10 right-0 text-3xl font-bold text-white hover:text-red-500"
-              aria-label="Close"
-            >
-              &times;
-            </button>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={imageUrl} alt="Service" className="max-h-[85vh] min-w-[150px] rounded-md object-contain" />
-          </div>
-        </Overlay>
-      )}
-
-      {videoUrl && (
-        <Overlay onClose={() => setVideoUrl(null)}>
-          <div
-            className="relative w-[90vw] max-w-3xl rounded-lg bg-black p-10"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button
-              type="button"
-              onClick={() => setVideoUrl(null)}
-              className="absolute right-2 top-2 rounded bg-black/40 px-2 text-2xl font-bold text-white hover:bg-red-600"
-              aria-label="Close"
-            >
-              &times;
-            </button>
-            <VideoPlayer url={videoUrl} />
-          </div>
-        </Overlay>
-      )}
-
-      {shareLink && <ShareLinkModal link={shareLink} onClose={() => setShareLink(null)} />}
     </div>
   );
 }
@@ -554,15 +616,31 @@ function ReferenceCell({ reference, currency }: { reference: SubscriptionReferen
   );
 }
 
-function ServiceHeader({
-  service,
-  editable,
-  onImageClick
-}: {
-  service: PackageService;
-  editable: boolean;
-  onImageClick: (event: React.MouseEvent<HTMLElement>, service: PackageService) => void;
-}) {
+/** Absolute http(s) URL of the service link ("www.x.com" gets https), or null. */
+function serviceLink(value: string): string | null {
+  const raw = (value || '').trim();
+  if (!raw) return null;
+  const candidate = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+  try {
+    const url = new URL(candidate);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Opens the service link in a separate popup window (not a tab of the current one). */
+function openServiceLinkPopup(url: string) {
+  const width = Math.min(1100, Math.round(window.screen.availWidth * 0.8));
+  const height = Math.min(800, Math.round(window.screen.availHeight * 0.8));
+  const left = Math.max(0, Math.round((window.screen.availWidth - width) / 2));
+  const top = Math.max(0, Math.round((window.screen.availHeight - height) / 2));
+  const popup = window.open(url, 'service-link', `popup=yes,width=${width},height=${height},left=${left},top=${top}`);
+  if (popup) popup.opener = null;
+}
+
+function ServiceHeader({ service, editable }: { service: PackageService; editable: boolean }) {
+  const link = serviceLink(service.videoUrl);
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: service.id,
     disabled: !editable
@@ -587,120 +665,32 @@ function ServiceHeader({
           <MoveHorizontal className="h-4 w-4" />
         </button>
       )}
-      {service.imageUrl && (
-        <button type="button" onClick={(e) => onImageClick(e, service)} className="inline-block">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={service.imageUrl}
-            alt={service.serviceName}
-            className="mx-auto mt-1 h-12 w-[60px] object-contain transition hover:scale-110 hover:shadow-md"
-          />
-        </button>
-      )}
+      <div className={`text-[13px] font-bold leading-tight text-gray-800 ${editable ? 'px-5' : ''}`}>{service.serviceName}</div>
+      {service.imageUrl &&
+        (link ? (
+          <button
+            type="button"
+            onClick={() => openServiceLinkPopup(link)}
+            className="inline-block"
+            title={`Open ${link}`}
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={service.imageUrl}
+              alt=""
+              className="mx-auto mt-1 h-12 w-[60px] cursor-pointer object-contain transition hover:scale-110 hover:shadow-md"
+            />
+          </button>
+        ) : (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={service.imageUrl} alt="" className="mx-auto mt-1 h-12 w-[60px] object-contain" />
+        ))}
       {service.showCost && service.actualCost && (
         <div className="mt-1 text-[13px] font-bold text-red-600">
           Cost <span className="line-through">{service.actualCost} {service.currencyCode}</span>
         </div>
       )}
     </th>
-  );
-}
-
-function ServicePopup({
-  service,
-  top,
-  left,
-  onClose,
-  onImage,
-  onVideo
-}: {
-  service: PackageService;
-  top: number;
-  left: number;
-  onClose: () => void;
-  onImage: (url: string) => void;
-  onVideo: (url: string) => void;
-}) {
-  useEffect(() => {
-    const onClick = () => onClose();
-    const timer = window.setTimeout(() => document.addEventListener('click', onClick), 0);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener('click', onClick);
-    };
-  }, [onClose]);
-
-  const images = [service.image1Url, service.image2Url].filter(Boolean) as string[];
-
-  return (
-    <div
-      className="fixed z-[9999] min-w-[200px] rounded-md border-2 border-gray-300 bg-white p-4 shadow-xl"
-      style={{ top, left }}
-      onClick={(e) => e.stopPropagation()}
-    >
-      <div className="mb-2 flex items-center justify-between gap-4 border-b border-gray-200 pb-2">
-        <span className="text-sm font-bold text-gray-800">{service.serviceName || 'Service Details'}</span>
-        <button type="button" onClick={onClose} className="text-xl font-bold leading-none text-gray-400 hover:text-red-600" aria-label="Close">
-          &times;
-        </button>
-      </div>
-      <div className="flex items-center gap-3">
-        {images.length > 0 && (
-          <div className="flex items-center gap-2">
-            {images.map((src) => (
-              <button key={src} type="button" onClick={() => onImage(src)} title="Click to view larger image">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={src} alt={service.serviceName} className="h-16 w-[75px] rounded border border-gray-300 object-cover transition hover:scale-105" />
-              </button>
-            ))}
-          </div>
-        )}
-        <div className={images.length > 0 ? 'border-l border-gray-300 pl-3' : ''}>
-          {service.videoUrl ? (
-            <button
-              type="button"
-              onClick={() => onVideo(service.videoUrl)}
-              className="whitespace-nowrap rounded bg-blue-600 px-4 py-2 text-xs text-white hover:bg-blue-700"
-            >
-              View Video
-            </button>
-          ) : (
-            <span className="whitespace-nowrap text-xs italic text-gray-400">No link</span>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function Overlay({ children, onClose, dark = false }: { children: React.ReactNode; onClose: () => void; dark?: boolean }) {
-  return (
-    <div
-      className={`fixed inset-0 z-[10001] flex items-center justify-center p-5 ${dark ? 'bg-black/90' : 'bg-black/70'}`}
-      onClick={onClose}
-    >
-      {children}
-    </div>
-  );
-}
-
-/** YouTube links become embeds; direct mp4/webm/ogg play natively; other http(s) links load in an iframe. */
-function VideoPlayer({ url }: { url: string }) {
-  const trimmed = url.trim();
-  if (/\.(mp4|webm|ogg)(\?.*)?$/i.test(trimmed)) {
-    return <video src={trimmed} controls autoPlay className="max-h-[70vh] w-full rounded-md" />;
-  }
-  const src = toYouTubeEmbed(trimmed) ?? (/^https?:\/\//i.test(trimmed) ? trimmed : null);
-  if (!src) return <p className="text-center text-white">Invalid video link.</p>;
-  return (
-    <div className="relative w-full overflow-hidden rounded-md pb-[56.25%]">
-      <iframe
-        src={src}
-        className="absolute inset-0 h-full w-full border-0"
-        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-        allowFullScreen
-      />
-    </div>
   );
 }
 

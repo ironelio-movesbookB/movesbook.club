@@ -1,5 +1,6 @@
 import { randomBytes } from 'crypto';
 import { prisma } from '@/lib/prisma';
+import { ensureDbColumn } from '@/lib/ensureDbColumn';
 import { getOrCreateReceiptShareToken, receiptSharePath } from '@/lib/procedures/receiptShares';
 
 const TABLE = 'club_archive_shares';
@@ -40,13 +41,7 @@ async function ensureTable() {
   `);
   // Older DBs created without these columns.
   for (const col of ['row_ids_json', 'row_links_json'] as const) {
-    try {
-      await prisma.$executeRawUnsafe(
-        `ALTER TABLE \`${TABLE}\` ADD COLUMN ${col} TEXT NULL`,
-      );
-    } catch {
-      /* column already exists */
-    }
+    await ensureDbColumn(TABLE, `${col} TEXT NULL`);
   }
   tableReady = true;
 }

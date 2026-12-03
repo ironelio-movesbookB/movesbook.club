@@ -7,6 +7,7 @@ import {
   updatePackageOrder,
   updateServiceOrder
 } from '@/lib/clubSubscriptionPackages.server';
+import { sendIonosEmail } from '@/lib/ionosEmail';
 
 export const dynamic = 'force-dynamic';
 
@@ -55,15 +56,57 @@ export async function PUT(request: NextRequest) {
   }
 }
 
-/** "Get link": signed read-only link valid 30 days. Legacy: generate_shareable_link. */
+function escapeHtml(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+/**
+ * "Get link" / "Share": signed read-only link valid 30 days. Legacy: generate_shareable_link.
+ * `action: 'share-mail'` mails a link created here to `email` (Share → Mail).
+ */
 export async function POST(request: NextRequest) {
   try {
     const context = await getAuthorizedContext(request);
     if ('error' in context) return context.error;
-    const { data, token } = createShareToken(context);
+    const body = await request.json().catch(() => ({}));
     const origin = request.headers.get('origin') || request.nextUrl.origin;
+    const clubName = context.club?.name?.trim() || '';
+
+    if (body?.action === 'share-mail') {
+      const email = text(body.email);
+      const link = text(body.link);
+      const typologyName = text(body.typologyName).slice(0, 120);
+      if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email) || email.length > 191) {
+        return NextResponse.json({ success: false, error: 'Enter a valid email address.' }, { status: 400 });
+      }
+      // Only links of this feature, created on this site, can be mailed.
+      if (!link.startsWith(`${origin}/shared/subscription_packages?`) || link.length > 2000) {
+        return NextResponse.json({ success: false, error: 'Invalid link.' }, { status: 400 });
+      }
+      const sender = clubName || 'Movesbook';
+      const title = typologyName ? `Special Packages of ${typologyName}` : 'Special Packages';
+      try {
+        await sendIonosEmail({
+          to: email,
+          subject: `${sender}: ${title}`,
+          text: `${sender}: ${title}. Open this link to see them: ${link}`,
+          html: `<p><strong>${escapeHtml(sender)}</strong>: ${escapeHtml(title)}.</p>
+<p><a href="${escapeHtml(link)}">Open this link to see them</a></p>
+<p style="color:#6b7280;font-size:12px">${escapeHtml(link)}</p>`
+        });
+      } catch (mailError) {
+        console.error('POST subscription-packages share-mail:', mailError);
+        return NextResponse.json(
+          { success: false, error: 'The mail could not be sent. Choose another channel.' },
+          { status: 502 }
+        );
+      }
+      return NextResponse.json({ success: true, emailed: true });
+    }
+
+    const { data, token } = createShareToken(context);
     const link = `${origin}/shared/subscription_packages?data=${encodeURIComponent(data)}&token=${encodeURIComponent(token)}`;
-    return NextResponse.json({ success: true, link });
+    return NextResponse.json({ success: true, link, clubName });
   } catch (error) {
     console.error('POST subscription-packages:', error);
     return NextResponse.json({ success: false, error: 'Error generating link' }, { status: 500 });
