@@ -32,6 +32,7 @@
         "db:add-moveframe-fields": "node scripts/add-moveframe-fields.js",
         "db:check-manual": "node scripts/check-manual-moveframes.js",
         "db:seed-outcome-settings": "node scripts/seed-outcome-settings-dev.js",
+        "db:seed-expense-payment-examples": "ts-node -r tsconfig-paths/register --transpile-only -P prisma/tsconfig.seed.json prisma/seed-expense-payment-examples.ts",
         "db:seed-procedures": "ts-node -r tsconfig-paths/register --transpile-only -P prisma/tsconfig.seed.json prisma/seed-procedure-types.ts",
         "db:seed-outcomes": "ts-node -r tsconfig-paths/register --transpile-only -P prisma/tsconfig.seed.json prisma/seed-outcomes.ts",
         "db:export-sport-translations": "ts-node -r tsconfig-paths/register --transpile-only -P prisma/tsconfig.seed.json prisma/export-sport-translations.ts",

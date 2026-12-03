@@ -9,6 +9,7 @@ const INCOMING = [
   { id: 'services', label: 'Services', href: '/clubs/dead_line', procedureType: 'service_sale' },
   { id: 'sellings', label: 'Sellings', href: '/ArchiveSeles/product_deadline', procedureType: 'product_sale' },
   { id: 'member_debts', label: 'Member debts', href: '/clubs/member_debt_dead_line', procedureType: 'member_debt' },
+  { id: 'sponsors', label: 'Sponsors', href: '/clubs/archive_deadlines?procedureType=sponsor_advertising', procedureType: 'sponsor_advertising' },
   { id: 'events', label: 'Sellings of events', href: '/clubs/events/deadlines', procedureType: 'event_subscription' },
 ] as const;
 
@@ -95,29 +96,6 @@ export default function DeadlineTypologyNav({
             <span className="mr-2 text-xs font-bold text-[#064e3b]">
               Deadlines incoming - Payment will be IN
             </span>
-            {INCOMING.map((b) => (
-              <TypologyPill
-                key={b.id}
-                href={b.href}
-                label={b.label}
-                active={onSelectProcedureType
-                  ? selectedProcedureType === b.procedureType
-                  : Boolean(activeHref && activeHref === b.href)}
-                direction="in"
-                procedureType={b.procedureType}
-                onSelectProcedureType={onSelectProcedureType}
-              />
-            ))}
-            {onSelectDirection && (
-              <button
-                type="button"
-                onClick={() => onSelectDirection('IN')}
-                aria-pressed={selectedDirection === 'IN'}
-                className={`rounded border border-green-800 px-3 py-1 text-[13px] font-semibold text-green-900 hover:bg-green-50 ${selectedDirection === 'IN' ? 'ring-2 ring-yellow-400' : ''}`}
-              >
-                All expenses IN
-              </button>
-            )}
           </>
         )}
         {onSelectDirection && (
@@ -127,9 +105,22 @@ export default function DeadlineTypologyNav({
             aria-pressed={selectedDirection === 'IN'}
             className={`rounded border border-green-800 px-3 py-1 text-[13px] font-semibold text-green-900 hover:bg-green-50 ${selectedDirection === 'IN' ? 'ring-2 ring-yellow-400' : ''}`}
           >
-            All expenses IN
+            All deadlines IN
           </button>
         )}
+        {!hideIncoming && INCOMING.map((b) => (
+          <TypologyPill
+            key={b.id}
+            href={b.href}
+            label={b.label}
+            active={onSelectProcedureType
+              ? selectedProcedureType === b.procedureType
+              : Boolean(activeHref && activeHref === b.href)}
+            direction="in"
+            procedureType={b.procedureType}
+            onSelectProcedureType={onSelectProcedureType}
+          />
+        ))}
         <label className="ml-auto inline-flex items-center gap-1.5 whitespace-nowrap text-xs text-[#064e3b]">
           <input
             type="checkbox"
@@ -146,6 +137,16 @@ export default function DeadlineTypologyNav({
             <span className="mr-2 text-xs font-bold text-red-700">
               Deadlines outgoing - Payment will be OUT
             </span>
+            {onSelectDirection && (
+              <button
+                type="button"
+                onClick={() => onSelectDirection('OUT')}
+                aria-pressed={selectedDirection === 'OUT'}
+                className={`rounded border border-red-600 px-3 py-1 text-[13px] font-semibold text-red-700 hover:bg-red-50 ${selectedDirection === 'OUT' ? 'ring-2 ring-yellow-400' : ''}`}
+              >
+                All deadlines OUT
+              </button>
+            )}
             {OUTGOING.map((b) => (
               <TypologyPill
                 key={b.id}
@@ -175,16 +176,6 @@ export default function DeadlineTypologyNav({
               >
                 All other expenses
               </Link>
-            )}
-            {onSelectDirection && (
-              <button
-                type="button"
-                onClick={() => onSelectDirection('OUT')}
-                aria-pressed={selectedDirection === 'OUT'}
-                className={`rounded border border-red-600 px-3 py-1 text-[13px] font-semibold text-red-700 hover:bg-red-50 ${selectedDirection === 'OUT' ? 'ring-2 ring-yellow-400' : ''}`}
-              >
-                All expenses OUT
-              </button>
             )}
           </>
         )}

@@ -5,7 +5,13 @@ import { useRouter } from 'next/navigation';
 import {
   Area,
   AreaChart,
+  Bar,
+  BarChart,
   CartesianGrid,
+  Cell,
+  Legend,
+  Pie,
+  PieChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -107,6 +113,7 @@ export default function ClubMonitoringDashboard({
   const [error, setError] = useState('');
   const [courseId, setCourseId] = useState('all');
   const [chartArchive, setChartArchive] = useState<ArchiveSectionId>('subscriptions');
+  const [chartMode, setChartMode] = useState<'bars' | 'pie' | 'curve'>('curve');
   const [detail, setDetail] = useState<Preview | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [openSection, setOpenSection] = useState<string | null>(null);
@@ -253,7 +260,28 @@ export default function ClubMonitoringDashboard({
       ) : null}
 
       <section className="mb-6 rounded border border-gray-200 p-3" aria-label="Dashboard chart">
-        <div className="mb-2 flex justify-end">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
+          <div
+            className="inline-flex rounded border border-gray-300 bg-white p-0.5"
+            role="group"
+            aria-label="Payment chart type"
+          >
+            {(['bars', 'pie', 'curve'] as const).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                aria-pressed={chartMode === mode}
+                onClick={() => setChartMode(mode)}
+                className={`min-w-16 rounded px-3 py-1 text-xs font-semibold capitalize transition ${
+                  chartMode === mode
+                    ? 'bg-gray-900 text-white'
+                    : 'text-gray-700 hover:bg-gray-100'
+                }`}
+              >
+                {mode === 'bars' ? 'Bars' : mode === 'pie' ? 'Pie' : 'Curve'}
+              </button>
+            ))}
+          </div>
           <label className="flex items-center gap-2 text-sm text-gray-700">
             Select a course:
             <select
@@ -317,13 +345,43 @@ export default function ClubMonitoringDashboard({
             </div>
             <div className="h-72 w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={series?.points ?? []} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-                  <CartesianGrid stroke="#e5e7eb" />
-                  <XAxis dataKey="label" tick={{ fontSize: 11 }} />
-                  <YAxis domain={[0, maxCount === 0 ? 1 : 'auto']} allowDecimals={false} tick={{ fontSize: 11 }} width={32} />
-                  <Tooltip />
-                  <Area type="monotone" dataKey="count" name={legend} stroke="#7cb342" fill="#d9f0a8" />
-                </AreaChart>
+                {chartMode === 'bars' ? (
+                  <BarChart data={series?.points ?? []} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                    <CartesianGrid stroke="#e5e7eb" />
+                    <XAxis dataKey="label" tick={{ fontSize: 11 }} />
+                    <YAxis domain={[0, maxCount === 0 ? 1 : 'auto']} allowDecimals={false} tick={{ fontSize: 11 }} width={32} />
+                    <Tooltip />
+                    <Bar dataKey="count" name={legend} fill="#c6e48b" radius={[3, 3, 0, 0]} />
+                  </BarChart>
+                ) : chartMode === 'pie' ? (
+                  <PieChart>
+                    <Pie
+                      data={series?.points ?? []}
+                      dataKey="count"
+                      nameKey="label"
+                      cx="50%"
+                      cy="45%"
+                      outerRadius="68%"
+                    >
+                      {(series?.points ?? []).map((point, index) => (
+                        <Cell
+                          key={point.key}
+                          fill={['#0f766e', '#b45309', '#2563eb', '#be123c', '#4d7c0f', '#7c3aed'][index % 6]}
+                        />
+                      ))}
+                    </Pie>
+                    <Tooltip />
+                    <Legend verticalAlign="bottom" height={48} wrapperStyle={{ fontSize: '11px' }} />
+                  </PieChart>
+                ) : (
+                  <AreaChart data={series?.points ?? []} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                    <CartesianGrid stroke="#e5e7eb" />
+                    <XAxis dataKey="label" tick={{ fontSize: 11 }} />
+                    <YAxis domain={[0, maxCount === 0 ? 1 : 'auto']} allowDecimals={false} tick={{ fontSize: 11 }} width={32} />
+                    <Tooltip />
+                    <Area type="monotone" dataKey="count" name={legend} stroke="#7cb342" fill="#d9f0a8" />
+                  </AreaChart>
+                )}
               </ResponsiveContainer>
             </div>
           </div>

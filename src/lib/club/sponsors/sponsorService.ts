@@ -900,6 +900,7 @@ export async function listSponsorArchiveDeadlines(ws: SponsorWorkspace): Promise
       name: r.sponsor_name,
       typology: 'Advertising',
       procedureType: 'sponsor_advertising',
+      direction: 'IN',
       service: 'Sponsoring',
       detail: 'Sponsoring',
       insertDate: dbYmd(r.due_date),

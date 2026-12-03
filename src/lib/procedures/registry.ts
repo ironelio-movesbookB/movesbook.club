@@ -175,9 +175,8 @@ const MEMBER_DEBT: ProcedureDefinition = {
     newRecordButton: '+ New debit',
   },
   form: {
-    title: 'Add a credit',
-    subtitle:
-      "How you can add a debt beside the 'classic' debts of subscription and purchasest",
+    title: 'Add a member debt',
+    subtitle: 'Record an amount due from a member and choose its date and reason.',
   },
 };
 
@@ -388,7 +387,10 @@ export function getProcedureTabs(
   return (['records', 'deadlines', 'payments', 'receipts'] as const).map(
     (tabId) => ({
       id: tabId,
-      label: TAB_LABELS[tabId],
+      label:
+        code === PROCEDURE_TYPE_CODES.EXPENSE && tabId === 'deadlines'
+          ? 'Payment Deadlines'
+          : TAB_LABELS[tabId],
       href:
         tabId === 'records'
           ? def.routes.records

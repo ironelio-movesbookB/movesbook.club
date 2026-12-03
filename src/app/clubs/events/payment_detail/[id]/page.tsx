@@ -120,6 +120,7 @@ export default function EventSubscriptionPaymentDetailPage() {
         taxDoc: values.taxDoc,
         operatorId: values.operatorId,
         operatorPassword: values.operatorPassword,
+        requireOperatorPassword: values.requireOperatorPassword,
         debtTotal: values.debtTotal,
         debtExpire: values.debtExpire,
         payWith: values.payWith,

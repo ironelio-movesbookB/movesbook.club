@@ -17,6 +17,7 @@ import {
   ensureDefaultInstallment,
   applyPaymentToInstallments,
   reversePaymentOnInstallments,
+  adjustInstallmentsForRecordTotalChange,
 } from "./installmentService";
 import { PROCEDURE_TYPE_CODES } from "./types";
 import { updateTaxDocumentCounter } from "@/lib/club/otherSettingsReader";
@@ -355,19 +356,21 @@ async function assertOperatorPassword(
   password: string | null | undefined,
   clubId?: string,
   userId?: string,
+  requirePasswordOverride = false,
 ): Promise<void> {
   const requiresPassword =
     procedureTypeCode === PROCEDURE_TYPE_CODES.SERVICE_SALE ||
     procedureTypeCode === PROCEDURE_TYPE_CODES.PRODUCT_SALE ||
     procedureTypeCode === PROCEDURE_TYPE_CODES.EXPENSE;
-  let passwordRequired = requiresPassword;
+  let passwordRequired = requiresPassword || requirePasswordOverride;
   if (clubId) {
     const setting = await getOtherSetting(
       clubId,
       "operator_pass_status",
       userId,
     );
-    passwordRequired = isPasswordEnabledSetting(setting ?? "");
+    passwordRequired =
+      isPasswordEnabledSetting(setting ?? "") || requirePasswordOverride;
   }
   const trimmed = password?.trim();
   if (!trimmed) {
@@ -419,6 +422,8 @@ export class ProcedureService {
   ) {
     const procedureType = await this.getProcedureTypeByCode(procedureTypeCode);
     if (!procedureType) throw new Error("Unknown procedure type");
+    const receiptAllowed =
+      procedureTypeCode !== PROCEDURE_TYPE_CODES.MEMBER_CREDIT;
 
     const deadlineStatus = await getOtherSetting(
       ctx.club.id,
@@ -461,8 +466,12 @@ export class ProcedureService {
 
     const baseMetadata = mergeMetadata(input.metadata ?? null, {
       ...(input.paymentType ? { paymentType: input.paymentType } : {}),
-      ...(input.taxDoc != null ? { taxDoc: input.taxDoc } : {}),
-      ...(input.taxDocument ? { taxDocument: input.taxDocument } : {}),
+      ...(receiptAllowed && input.taxDoc != null
+        ? { taxDoc: input.taxDoc }
+        : {}),
+      ...(receiptAllowed && input.taxDocument
+        ? { taxDocument: input.taxDocument }
+        : {}),
     });
     const recurrence = input.expenseRecurrence;
     if (
@@ -528,7 +537,7 @@ export class ProcedureService {
       }
 
       let receiptId: string | null = null;
-      if (input.createReceipt && initialPayment > 0) {
+      if (receiptAllowed && input.createReceipt && initialPayment > 0) {
         const documentType = input.receiptDocumentType ?? "Invoice";
         const documentNumber =
           input.receiptNumber ??
@@ -599,6 +608,8 @@ export class ProcedureService {
   ) {
     const procedureType = await this.getProcedureTypeByCode(procedureTypeCode);
     if (!procedureType) throw new Error("Unknown procedure type");
+    const receiptAllowed =
+      procedureTypeCode !== PROCEDURE_TYPE_CODES.MEMBER_CREDIT;
 
     const amount = roundMoney(input.amount);
     if (amount <= 0) throw new Error("Payment amount must be greater than 0");
@@ -625,6 +636,7 @@ export class ProcedureService {
         input.operatorPassword,
         ctx.club.id,
         ctx.userId,
+        input.requireOperatorPassword,
       );
     }
 
@@ -636,8 +648,12 @@ export class ProcedureService {
       (record.metadata as Record<string, unknown> | null) ?? null;
     const metadata = mergeMetadata(existingMetadata, {
       ...(input.paymentType ? { paymentType: input.paymentType } : {}),
-      ...(input.taxDoc != null ? { taxDoc: input.taxDoc } : {}),
-      ...(input.taxDocument ? { taxDocument: input.taxDocument } : {}),
+      ...(receiptAllowed && input.taxDoc != null
+        ? { taxDoc: input.taxDoc }
+        : {}),
+      ...(receiptAllowed && input.taxDocument
+        ? { taxDocument: input.taxDocument }
+        : {}),
     });
 
     // Commit payment first so a receipt failure cannot roll back the tracked payment.
@@ -689,8 +705,9 @@ export class ProcedureService {
     });
 
     let receiptId: string | null = null;
+    let receiptCreationFailed = false;
     // Only create receipt when explicitly requested at Confirm (tagged from tax modal).
-    if (input.createReceipt) {
+    if (receiptAllowed && input.createReceipt) {
       try {
         const documentType =
           input.receiptDocumentType ??
@@ -735,6 +752,7 @@ export class ProcedureService {
           );
         }
       } catch (receiptError) {
+        receiptCreationFailed = true;
         console.error(
           "addPayment: receipt create failed (payment was saved):",
           receiptError,
@@ -746,6 +764,7 @@ export class ProcedureService {
     return {
       paymentId: paymentResult.paymentId,
       receiptId,
+      receiptCreationFailed,
       balanceAmount: paymentResult.balanceAmount,
     };
   }
@@ -894,6 +913,7 @@ export class ProcedureService {
       notes?: string;
       operatorId?: string;
       totalAmount?: number;
+      adjustInstallments?: boolean;
       activateRecurrent?: boolean;
     },
   ) {
@@ -917,6 +937,7 @@ export class ProcedureService {
     }
 
     const data: Record<string, unknown> = {};
+    let totalAmountDifference = 0;
     if (input.recordDate) data.recordDate = toDateOnly(input.recordDate);
     if (input.dueDate !== undefined)
       data.dueDate = input.dueDate ? toDateOnly(input.dueDate) : null;
@@ -932,8 +953,9 @@ export class ProcedureService {
           : {};
       const nextMetadata = { ...metadata };
       if (input.expenseExpirationDate !== undefined) {
-        nextMetadata.expenseExpirationDate =
-          input.expenseExpirationDate || null;
+        const expirationDate = input.expenseExpirationDate || null;
+        nextMetadata.expenseExpirationDate = expirationDate;
+        data.dueDate = expirationDate ? toDateOnly(expirationDate) : null;
       }
       if (input.activateRecurrent) {
         if (nextMetadata.expenseRecurrence !== undefined) {
@@ -959,6 +981,7 @@ export class ProcedureService {
         );
       }
       const diff = input.totalAmount - decimalToNumber(record.totalAmount);
+      totalAmountDifference = diff;
       data.totalAmount = input.totalAmount;
       data.balanceAmount =
         procedureTypeCode === PROCEDURE_TYPE_CODES.EXPENSE
@@ -966,9 +989,21 @@ export class ProcedureService {
           : decimalToNumber(record.balanceAmount) + diff;
     }
 
-    await prisma.procedureRecord.update({
-      where: { id: recordId },
-      data: data as Prisma.ProcedureRecordUpdateInput,
+    await prisma.$transaction(async (tx) => {
+      await tx.procedureRecord.update({
+        where: { id: recordId },
+        data: data as Prisma.ProcedureRecordUpdateInput,
+      });
+      if (
+        procedureTypeCode === PROCEDURE_TYPE_CODES.EXPENSE &&
+        input.adjustInstallments !== false
+      ) {
+        await adjustInstallmentsForRecordTotalChange(
+          recordId,
+          totalAmountDifference,
+          tx,
+        );
+      }
     });
 
     return { success: true };

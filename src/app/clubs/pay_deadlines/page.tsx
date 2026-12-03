@@ -139,6 +139,7 @@ function PayDeadlinesPageInner() {
           taxDoc: makeReceipt ? values.taxDoc : false,
           operatorId: values.operatorId,
           operatorPassword: values.operatorPassword,
+          requireOperatorPassword: values.requireOperatorPassword,
           debtTotal: values.debtTotal,
           debtExpire: values.debtExpire,
           payWith: values.payWith,

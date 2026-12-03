@@ -1,6 +1,7 @@
 'use client';
 
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import ProcedureArchiveShell from '@/components/procedures/ProcedureArchiveShell';
 import ProcedureArchiveTable from '@/components/procedures/ProcedureArchiveTable';
 import ProcedurePagination from '@/components/procedures/ProcedurePagination';
@@ -43,8 +44,12 @@ function toPaymentRow(
     service: payment.primaryLabel,
     insertDate: payment.paymentDate ?? undefined,
     paid: payment.paid,
+    paymentOut:
+      (payment.direction ?? 'OUT') === 'OUT' ? payment.paid : null,
+    paymentIn: payment.direction === 'IN' ? payment.paid : null,
     originalDebt: payment.originalDebt,
     residualDebt: payment.residualDebt,
+    direction: payment.direction,
     rest: payment.balance,
     casual: payment.description,
     operator: payment.operatorName,
@@ -177,6 +182,16 @@ function ProcedurePaymentsArchiveInner({ procedureCode, activeTab }: Props) {
       title={def.archiveTitles.payments}
       activeTab={activeTab}
       tabs={getProcedureTabs(procedureCode, activeTab, scope.recordId, scope.memberId)}
+      headerAction={
+        isExpense ? (
+          <Link
+            href="/clubs/expense_dead_line"
+            className="rounded border border-white/80 px-3 py-1 text-sm text-white hover:bg-white/10"
+          >
+            Planned expenses
+          </Link>
+        ) : undefined
+      }
       tabsTrailing={
         <ArchiveScopeRadios state={scope} name="paymentsScope" onChange={() => setPage(1)} />
       }

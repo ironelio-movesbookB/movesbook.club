@@ -39,7 +39,7 @@ function normalizeServiceImagePath(value: unknown): string | null {
 export type ServiceSaleFormOptions = {
   sectors: { id: string; name: string }[];
   services: { id: string; name: string; sectorId: string; cost: number; imageUrl: string | null }[];
-  members: { id: string; name: string }[];
+  members: { id: string; name: string; image?: string | null }[];
   operators: { id: string; name: string }[];
   currentOperatorId: string | null;
 };

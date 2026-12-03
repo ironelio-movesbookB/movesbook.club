@@ -6,6 +6,7 @@ import type {
   ProcedureReceiptDto,
   ProcedureRecordDto,
   ExpenseInvoiceImage,
+  MemberCreditReceiptDocument,
 } from '@/lib/procedures/types';
 
 export const SERVICE_SALE_TYPE = 'service_sale';
@@ -34,6 +35,7 @@ export type ServiceSalePurchase = {
   operatorName: string;
   lastPaymentDate: string | null;
   expenseInvoice?: ExpenseInvoiceImage | null;
+    memberCreditReceiptDocument?: MemberCreditReceiptDocument | null;
   /** Tax doc label from metadata when present (Simple Receipt / Tax Receipt / Invoice). */
   docType?: string;
 };
@@ -72,9 +74,14 @@ export type ServiceSaleReceipt = {
 };
 
 export type ServiceSaleFormOptions = {
+  clubName?: string;
+  clubAddress?: string;
+  clubCity?: string;
+  clubVatNumber?: string;
+  receiptLanguage?: string;
   sectors: { id: string; name: string }[];
   services: { id: string; name: string; sectorId: string; cost: number; imageUrl: string | null }[];
-  members: { id: string; name: string }[];
+  members: { id: string; name: string; image?: string | null }[];
   operators: { id: string; name: string }[];
   currentOperatorId: string | null;
 };
@@ -140,6 +147,18 @@ export function mapRecord(record: ProcedureRecordDto): ServiceSalePurchase {
             url: String((invoice as Record<string, unknown>).url),
           }
         : null,
+        memberCreditReceiptDocument:
+          meta?.memberCreditReceiptDocument &&
+          typeof meta.memberCreditReceiptDocument === 'object' &&
+          typeof (meta.memberCreditReceiptDocument as Record<string, unknown>).name === 'string' &&
+          typeof (meta.memberCreditReceiptDocument as Record<string, unknown>).url === 'string' &&
+          typeof (meta.memberCreditReceiptDocument as Record<string, unknown>).contentType === 'string'
+            ? {
+                name: String((meta.memberCreditReceiptDocument as Record<string, unknown>).name),
+                url: String((meta.memberCreditReceiptDocument as Record<string, unknown>).url),
+                contentType: String((meta.memberCreditReceiptDocument as Record<string, unknown>).contentType),
+              }
+            : null,
     docType: docType || undefined,
   };
 }

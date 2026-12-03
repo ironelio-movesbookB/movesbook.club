@@ -1474,6 +1474,7 @@ export async function listCashMovements(
   await pushPayments(PROCEDURE_TYPE_CODES.MEMBERSHIP, 'min-');
   await pushPayments(PROCEDURE_TYPE_CODES.COURSE_SUBSCRIPTION, 'cin-');
   await pushPayments(PROCEDURE_TYPE_CODES.EVENT_SUBSCRIPTION, 'evin-');
+  await pushPayments(PROCEDURE_TYPE_CODES.MEMBER_CREDIT, 'mcout-');
   await pushPayments(PROCEDURE_TYPE_CODES.EXPENSE, 'out-');
 
   if (direction === 'all' || direction === 'IN') {
@@ -1626,6 +1627,7 @@ const UNIFIED_PROCEDURE_TYPES = [
   PROCEDURE_TYPE_CODES.MEMBER_DEBT,
   PROCEDURE_TYPE_CODES.MEMBERSHIP,
   PROCEDURE_TYPE_CODES.COURSE_SUBSCRIPTION,
+  PROCEDURE_TYPE_CODES.MEMBER_CREDIT,
   PROCEDURE_TYPE_CODES.EVENT_SUBSCRIPTION,
 ] as const;
 
@@ -1804,21 +1806,31 @@ export async function listUnifiedDeadlines(
     );
   }
 
-  try {
-    const { listSponsorArchiveDeadlines } =
-      await import('@/lib/club/sponsors/sponsorService');
-    let sponsorDeadlines = await listSponsorArchiveDeadlines({
-      kind: ctx.workspaceKind === 'team' ? 'team' : 'club',
-      id: ctx.club.id,
-    });
-    if (!params.includePaid) {
-      sponsorDeadlines = sponsorDeadlines.filter(
-        (row) => Number(row.rest) > 0.005,
-      );
+  const sponsorViewSelected =
+    params.procedureType === 'sponsor_advertising';
+  const sponsorIncludedInView =
+    !params.procedureType || sponsorViewSelected;
+
+  if (
+    params.direction !== 'OUT' &&
+    (sponsorIncludedInView || sponsorViewSelected)
+  ) {
+    try {
+      const { listSponsorArchiveDeadlines } =
+        await import('@/lib/club/sponsors/sponsorService');
+      let sponsorDeadlines = await listSponsorArchiveDeadlines({
+        kind: ctx.workspaceKind === 'team' ? 'team' : 'club',
+        id: ctx.club.id,
+      });
+      if (!params.includePaid) {
+        sponsorDeadlines = sponsorDeadlines.filter(
+          (row) => Number(row.rest) > 0.005,
+        );
+      }
+      items.push(...sponsorDeadlines);
+    } catch {
+      /* sponsor tables may be unavailable */
     }
-    items.push(...sponsorDeadlines);
-  } catch {
-    /* sponsor tables may be unavailable */
   }
 
   // Stable sort keeps the deadlines of one record together, oldest expire date first.

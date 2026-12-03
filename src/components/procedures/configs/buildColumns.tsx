@@ -83,32 +83,61 @@ export function buildProcedureColumns(def: ProcedureDefinition) {
     { key: 'delete', header: 'Delete', sortable: false },
   ];
 
+  const paymentAmountColumns: Column[] =
+    def.code === 'expense'
+      ? [
+          {
+            key: 'paymentOut',
+            header: 'Payment OUT',
+            render: (value) =>
+              value == null ? (
+                '—'
+              ) : (
+                <span className="font-bold text-red-700">{formatEuro(value)}</span>
+              ),
+          },
+          {
+            key: 'paymentIn',
+            header: 'Payment IN',
+            render: (value) =>
+              value == null ? (
+                '—'
+              ) : (
+                <span className="font-bold text-green-700">{formatEuro(value)}</span>
+              ),
+          },
+        ]
+      : [
+          {
+            key: 'paid',
+            header: def.metadataKeys.direction === 'OUT' ? 'Payment OUT' : 'Payment IN',
+            render: (value) => (
+              <span
+                className="font-bold"
+                style={{ color: def.metadataKeys.direction === 'OUT' ? '#b91c1c' : '#166534' }}
+              >
+                {formatEuro(value)}
+              </span>
+            ),
+          },
+        ];
+
   const paymentColumns: Column[] = [
     { key: 'name', header: 'Full Name' },
     { key: 'typology', header: 'Typology' },
     primaryCol,
     { key: 'insertDate', header: 'Date', render: (v) => formatDate(v) },
-    {
-      key: 'paid',
-      header: def.metadataKeys.direction === 'OUT' ? 'Payment OUT' : 'Payment IN',
-      render: (v) => (
-        <span
-          className="font-bold"
-          style={{
-            color: def.metadataKeys.direction === 'OUT' ? '#b91c1c' : '#166534',
-          }}
-        >
-          {formatEuro(v)}
-        </span>
-      ),
-    },
+    ...paymentAmountColumns,
     {
       key: 'originalDebt',
       header: 'OF..',
-      render: (_, row) =>
-        `${Number(
-          def.metadataKeys.direction === 'OUT' ? row.paid ?? 0 : row.rest ?? 0
-        ).toFixed(2)} / ${Number(row.originalDebt ?? 0).toFixed(2)}`,
+      render: (_, row) => {
+        const isOutgoing =
+          def.code === 'expense'
+            ? row.direction !== 'IN'
+            : def.metadataKeys.direction === 'OUT';
+        return `${Number(isOutgoing ? row.paid ?? 0 : row.rest ?? 0).toFixed(2)} / ${Number(row.originalDebt ?? 0).toFixed(2)}`;
+      },
     },
     { key: 'rest', header: 'Rest', render: (v) => formatEuro(v) },
     { key: 'casual', header: 'Notes' },

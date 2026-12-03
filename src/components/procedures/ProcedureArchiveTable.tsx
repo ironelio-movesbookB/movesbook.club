@@ -209,36 +209,36 @@ export default function ProcedureArchiveTable({
               const expenseDirection = row.expenseDirection ?? row.direction;
               const isRecurringExpense =
                 isExpense && (row.isRecurrent || row.isRecurringOccurrence);
-              const isOutgoingExpense =
-                isExpense && expenseDirection !== 'IN';
-              const isIncomingExpense =
-                isExpense && expenseDirection === 'IN';
+              const isOutgoingExpense = expenseDirection === 'OUT';
+              const isIncomingExpense = expenseDirection === 'IN';
               const rowBg = isRecurringExpense
                 ? 'bg-gray-100'
-                : isOutgoingExpense
-                  ? 'bg-red-50'
-                  : row.isDuplicate
-                    ? 'bg-red-100'
-                    : isChecked
-                      ? 'bg-amber-50'
-                      : isSelected
-                        ? 'bg-amber-100'
+                : isChecked
+                  ? 'bg-amber-50'
+                  : isSelected
+                    ? 'bg-amber-100'
+                    : isOutgoingExpense
+                      ? 'bg-red-50'
+                      : row.isDuplicate
+                        ? 'bg-red-100'
                         : 'bg-white';
               const rowHover = isRecurringExpense
                 ? 'hover:bg-gray-200'
-                : isOutgoingExpense
-                  ? 'hover:bg-red-100'
-                  : row.isDuplicate
-                    ? 'hover:bg-red-200'
-                    : 'hover:bg-teal-50';
+                : isChecked || isSelected
+                  ? 'hover:bg-amber-200'
+                  : isOutgoingExpense
+                    ? 'hover:bg-red-100'
+                    : row.isDuplicate
+                      ? 'hover:bg-red-200'
+                      : 'hover:bg-teal-50';
               const actionHover = isRecurringExpense
                 ? 'group-hover:bg-gray-200'
-                : isOutgoingExpense
-                  ? 'group-hover:bg-red-100'
-                  : row.isDuplicate
-                    ? 'group-hover:bg-red-200'
-                    : isChecked
-                      ? 'group-hover:bg-amber-100'
+                : isChecked || isSelected
+                  ? 'group-hover:bg-amber-200'
+                  : isOutgoingExpense
+                    ? 'group-hover:bg-red-100'
+                    : row.isDuplicate
+                      ? 'group-hover:bg-red-200'
                       : 'group-hover:bg-teal-50';
               const statusClass = getRowClassName?.(row) ?? '';
               const cellTextClass = isIncomingExpense
