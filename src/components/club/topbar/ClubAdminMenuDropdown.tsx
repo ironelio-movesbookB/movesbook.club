@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import { Bell, ChevronDown, Radio, Shield, Star, User } from 'lucide-react';
 import {
@@ -56,6 +57,8 @@ type Props = {
   memberId?: string | null;
 };
 
+type MenuPos = { top: number; left: number };
+
 export default function ClubAdminMenuDropdown({
   variant,
   tone = 'dark',
@@ -64,15 +67,45 @@ export default function ClubAdminMenuDropdown({
 }: Props) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<MenuPos | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const btnRef = useRef<HTMLButtonElement>(null);
+
+  const updatePos = () => {
+    const btn = btnRef.current;
+    if (!btn) return;
+    const rect = btn.getBoundingClientRect();
+    const width = 320;
+    const left = Math.min(rect.left, Math.max(8, window.innerWidth - width - 8));
+    setPos({ top: rect.bottom + 4, left });
+  };
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setPos(null);
+      return;
+    }
+    updatePos();
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
     const onDoc = (e: MouseEvent) => {
-      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
+      const target = e.target as Node;
+      if (rootRef.current?.contains(target)) return;
+      if (menuRef.current?.contains(target)) return;
+      setOpen(false);
     };
+    const onReposition = () => updatePos();
     document.addEventListener('mousedown', onDoc);
-    return () => document.removeEventListener('mousedown', onDoc);
+    window.addEventListener('resize', onReposition);
+    window.addEventListener('scroll', onReposition, true);
+    return () => {
+      document.removeEventListener('mousedown', onDoc);
+      window.removeEventListener('resize', onReposition);
+      window.removeEventListener('scroll', onReposition, true);
+    };
   }, [open]);
 
   const label = variant === 'insert' ? 'Insert data' : 'Archive data';
@@ -93,51 +126,70 @@ export default function ClubAdminMenuDropdown({
       ? 'h-[28px] shrink-0 whitespace-nowrap px-3 bg-[#333333] text-white rounded-sm text-[13px] flex items-center gap-1 hover:bg-[#444]'
       : 'h-[28px] shrink-0 whitespace-nowrap px-3 bg-white border border-gray-300 rounded-sm text-[13px] flex items-center gap-1 hover:bg-gray-50';
 
+  const menu =
+    open && pos && typeof document !== 'undefined'
+      ? createPortal(
+          <div
+            ref={menuRef}
+            className={`fixed z-[9999] max-h-[70vh] w-[320px] overflow-y-auto rounded-sm border border-gray-600 shadow-xl ${
+              variant === 'archive' ? 'bg-[#2a2a2a]' : ''
+            }`}
+            style={{
+              top: pos.top,
+              left: pos.left,
+              ...(variant === 'insert' ? { background: CLUB_SUBMENU_BG } : {}),
+            }}
+          >
+            {variant === 'archive' ? (
+              <ClubAdminArchiveGroupsNav groups={CLUB_ADMIN_ARCHIVE_GROUPS} onNavigate={go} />
+            ) : (
+              insertGroups.map((group, gi) => (
+                <div key={gi} className={gi > 0 ? 'border-t border-gray-600/70' : ''}>
+                  {group.map((item, ii) => {
+                    const path = 'path' in item && item.path ? item.path : undefined;
+                    return (
+                      <button
+                        key={item.label}
+                        type="button"
+                        disabled={!path}
+                        onClick={() => {
+                          if (path) go(path);
+                        }}
+                        className={`flex w-full items-center gap-2 py-2 pl-3 pr-2 text-left text-[13px] font-medium text-white transition-colors hover:bg-[#333] disabled:cursor-default disabled:opacity-80 ${
+                          ii < group.length - 1 ? 'border-b border-gray-600/50' : ''
+                        }`}
+                      >
+                        <InsertLeading item={item as ClubAdminInsertItem} />
+                        <span className="min-w-0 leading-snug">
+                          {memberOverview ? memberOverviewInsertLabel(item.label) : item.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ))
+            )}
+          </div>,
+          document.body,
+        )
+      : null;
+
   return (
     <div className="relative shrink-0" ref={rootRef}>
-      <button type="button" className={btnClass} onClick={() => setOpen((v) => !v)}>
+      <button
+        ref={btnRef}
+        type="button"
+        className={btnClass}
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
         {label}
-        <ChevronDown size={14} className={`shrink-0 ${open ? 'rotate-180 transition-transform' : 'transition-transform'}`} />
+        <ChevronDown
+          size={14}
+          className={`shrink-0 ${open ? 'rotate-180 transition-transform' : 'transition-transform'}`}
+        />
       </button>
-
-      {open ? (
-        <div
-          className={`absolute left-0 top-[calc(100%+4px)] z-50 max-h-[70vh] w-[320px] overflow-y-auto rounded-sm border border-gray-600 shadow-xl ${
-            variant === 'archive' ? 'bg-[#2a2a2a]' : ''
-          }`}
-          style={variant === 'insert' ? { background: CLUB_SUBMENU_BG } : undefined}
-        >
-          {variant === 'archive' ? (
-            <ClubAdminArchiveGroupsNav groups={CLUB_ADMIN_ARCHIVE_GROUPS} onNavigate={go} />
-          ) : (
-            insertGroups.map((group, gi) => (
-              <div key={gi} className={gi > 0 ? 'border-t border-gray-600/70' : ''}>
-                {group.map((item, ii) => {
-                  const path = 'path' in item && item.path ? item.path : undefined;
-                  return (
-                    <button
-                      key={item.label}
-                      type="button"
-                      disabled={!path}
-                      onClick={() => {
-                        if (path) go(path);
-                      }}
-                      className={`flex w-full items-center gap-2 py-2 pl-3 pr-2 text-left text-[13px] font-medium text-white transition-colors hover:bg-[#333] disabled:cursor-default disabled:opacity-80 ${
-                        ii < group.length - 1 ? 'border-b border-gray-600/50' : ''
-                      }`}
-                    >
-                      <InsertLeading item={item as ClubAdminInsertItem} />
-                      <span className="min-w-0 leading-snug">
-                        {memberOverview ? memberOverviewInsertLabel(item.label) : item.label}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            ))
-          )}
-        </div>
-      ) : null}
+      {menu}
     </div>
   );
 }

@@ -241,9 +241,9 @@ export default function MemberOverviewPanel({ clubId: clubIdProp }: Props) {
   }
 
   return (
-    <div className="mt-3 mb-8 space-y-0">
-      {/* Top tabs */}
-      <div className="flex flex-wrap gap-1">
+    <div className="relative z-0 mb-8 mt-2 w-full min-w-0 space-y-0">
+      {/* Top tabs — sit below club TopBar (do not share its row) */}
+      <div className="relative z-0 flex w-full flex-wrap gap-1">
         {(
           [
             { id: 'overview' as const, label: 'Member Overview' },
