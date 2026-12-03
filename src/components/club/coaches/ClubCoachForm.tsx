@@ -158,6 +158,8 @@ export default function ClubCoachForm({ mode, coachId }: Props) {
             &gt; {meta ? <span translate="no">{meta.workspace.name}</span> : null}
           </p>
         </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {mode === 'edit' && <Link href="#tactical-actions" className="rounded-md border border-violet-700 px-3 py-2 text-sm font-semibold text-violet-700">Tactical Actions</Link>}
         <button
           type="button"
           onClick={() => void save()}
@@ -166,6 +168,7 @@ export default function ClubCoachForm({ mode, coachId }: Props) {
         >
           {saving ? 'Saving…' : 'Save'}
         </button>
+        </div>
       </div>
 
       {error ? <p className="mb-3 rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p> : null}

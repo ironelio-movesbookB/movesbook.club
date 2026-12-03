@@ -11,6 +11,7 @@ import SimpleFooter from '@/components/SimpleFooter';
 import DisplayOptionsToolbar from '@/app/my-page/components/DisplayOptionsToolbar';
 import { useDisplayLayoutOptions } from '@/hooks/useDisplayLayoutOptions';
 import { useAuth } from '@/hooks/useAuth';
+import { WHITEBOARD_PATH } from '@/components/club/tactics-whiteboard/stories';
 import { useLanguage } from '@/contexts/LanguageContext';
 import {
   canAccessClubMembersArchive,
@@ -859,6 +860,10 @@ function ClubWorkspaceShellInner({ children }: { children: React.ReactNode }) {
       : ownEntityWorkspace?.profileKind === 'group'
         ? 'group'
         : 'club';
+  const isTacticalActionsPage = pathname === WHITEBOARD_PATH || Boolean(pathname?.startsWith(`${WHITEBOARD_PATH}/`));
+  const isCoachProfile = /^\/club\/coaches\/[^/]+$/.test(pathname ?? '') && pathname !== '/club/coaches/new';
+  const isCoachStaffProfile = Boolean(pathname?.startsWith('/club/staff/') && searchParams?.get('coachId'));
+  const compactTacticalLayout = isTacticalActionsPage || isCoachProfile || isCoachStaffProfile;
   const shopManagementPage = Boolean(pathname?.startsWith('/clubs/shop'));
   const showEntityBanner = shellActiveTab !== 'my-page' && Boolean(bannerClub) && !shopManagementPage;
   const entityVisual = useEntityVisual(
@@ -958,9 +963,9 @@ function ClubWorkspaceShellInner({ children }: { children: React.ReactNode }) {
           />
         )}
 
-        <div className="flex-1 flex gap-0 min-h-0 py-2 px-4">
+        <div className={`flex-1 flex gap-0 min-h-0 py-2 ${compactTacticalLayout ? 'px-0 sm:px-2 xl:px-4' : 'px-4'}`}>
           {showLeftSidebar && (
-            <aside className="w-80 flex-shrink-0 sticky top-0 self-start">
+            <aside className={`w-80 flex-shrink-0 sticky top-0 self-start ${compactTacticalLayout ? 'hidden xl:block' : ''}`}>
               <DarkSidebar
                 userType={
                   onClubDashboard &&
@@ -1094,7 +1099,7 @@ function ClubWorkspaceShellInner({ children }: { children: React.ReactNode }) {
             </aside>
           )}
 
-          <main className="flex-1 min-w-0 flex flex-col px-4 overflow-y-auto">
+          <main className={`flex-1 min-w-0 flex flex-col overflow-y-auto ${compactTacticalLayout ? 'px-0 sm:px-2 xl:px-4' : 'px-4'}`}>
             <TopBar onChatPanelClick={handleChatPanelClick} />
             {memberInfoPanel && user?.id ? (
               <MemberInfoMyPageCenter
@@ -1145,16 +1150,18 @@ function ClubWorkspaceShellInner({ children }: { children: React.ReactNode }) {
           </main>
 
           {showRightSidebar && (
-            <RightSidebar
-              context={shellActiveTab === 'my-entity' ? 'my-club' : 'my-page'}
-              activeTab={shellActiveTab}
-              onAddMember={() => undefined}
-              isClubAccount
-              athleteMyPageRightSidebar={shellActiveTab === 'my-page'}
-              athleteMyClubRightSidebar={shellActiveTab === 'my-entity'}
-              clubId={selectedClubId ?? formClubs[0]?.id ?? null}
-              orgKind={isTeamWorkspaceUser ? 'team' : 'club'}
-            />
+            <div className={compactTacticalLayout ? 'hidden xl:contents' : 'contents'}>
+              <RightSidebar
+                context={shellActiveTab === 'my-entity' ? 'my-club' : 'my-page'}
+                activeTab={shellActiveTab}
+                onAddMember={() => undefined}
+                isClubAccount
+                athleteMyPageRightSidebar={shellActiveTab === 'my-page'}
+                athleteMyClubRightSidebar={shellActiveTab === 'my-entity'}
+                clubId={selectedClubId ?? formClubs[0]?.id ?? null}
+                orgKind={isTeamWorkspaceUser ? 'team' : 'club'}
+              />
+            </div>
           )}
         </div>
       </div>

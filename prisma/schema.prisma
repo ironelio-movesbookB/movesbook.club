@@ -4950,3 +4950,22 @@ model ClubMemberCreditLedger {
   @@index([clubId])
   @@map("club_member_credit_ledgers")
 }
+
+model TacticalAction {
+  id            String   @id @default(uuid()) @db.VarChar(36)
+  workspaceKind String   @db.VarChar(10)
+  workspaceId   String   @db.VarChar(191)
+  coachId       String   @db.VarChar(191)
+  coachName     String   @db.VarChar(255)
+  name          String   @db.VarChar(160)
+  title         String   @db.VarChar(160)
+  subtitle      String   @db.VarChar(255)
+  description   String   @db.Text
+  createdAt     DateTime @default(now())
+  revision      String   @db.VarChar(36)
+  media         Json
+
+  @@index([workspaceKind, workspaceId, createdAt], map: "tactical_actions_workspace_idx")
+  @@index([workspaceKind, workspaceId, coachId, createdAt], map: "tactical_actions_coach_idx")
+  @@map("tactical_actions")
+}

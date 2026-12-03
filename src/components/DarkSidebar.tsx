@@ -1054,8 +1054,9 @@ export default function DarkSidebar({
     const onArchiveRoute =
       !onShopRoute &&
       (pathname.startsWith('/clubMembers') ||
-      pathname.startsWith('/clubs/') ||
-        pathname.startsWith('/club/staff'));
+        pathname.startsWith('/clubs/') ||
+        pathname.startsWith('/club/staff') ||
+        pathname.startsWith('/club/coaches'));
     if (!onArchiveRoute) return;
     if (
       isTeamManagerUser ||

@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import AutoTranslate from '@/components/i18n/AutoTranslate';
+import TacticalActionsArchive from '@/components/club/tactics-whiteboard/TacticalActionsArchive';
 import ClubCoachForm from '@/components/club/coaches/ClubCoachForm';
 import { clubApiFetch } from '@/lib/club/servicePurchasesClient';
 
@@ -31,7 +32,7 @@ export default function EditClubCoachPage({ params }: { params: { id: string } }
         );
         if (cancelled) return;
         if (staff?.id) {
-          router.replace(`/club/staff/${encodeURIComponent(staff.id)}`);
+          router.replace(`/club/staff/${encodeURIComponent(staff.id)}?coachId=${encodeURIComponent(coachId)}`);
           return;
         }
         throw new Error('Staff profile was not created');
@@ -73,6 +74,7 @@ export default function EditClubCoachPage({ params }: { params: { id: string } }
           </div>
         ) : null}
         <ClubCoachForm mode="edit" coachId={coachId} />
+        <TacticalActionsArchive coachId={coachId} />
       </div>
     </AutoTranslate>
   );

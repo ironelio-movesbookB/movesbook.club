@@ -26,6 +26,9 @@ build
 .DS_Store
 Thumbs.db
 
+# User-generated private media
+private_uploads/tactical-actions/
+
 # Git
 .git
 .gitignore
