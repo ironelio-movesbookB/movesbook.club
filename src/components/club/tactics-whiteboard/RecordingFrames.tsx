@@ -1,7 +1,17 @@
+import type { ReactNode } from 'react';
 import { Play } from 'lucide-react';
-import FrameAttachment, { type SavedFrameAttachment } from './FrameAttachment';
+import FrameAttachment, { type SavedFrameAttachment, type SharedFrameImages } from './FrameAttachment';
 import { secondaryAction } from './WhiteboardLayout';
 import type { SavedRecordingFrame } from './usePitchRecording';
+
+export type TacticalPlaybackFrame = Omit<SavedRecordingFrame, 'attachment'> & {
+  attachment?: SavedFrameAttachment | SharedFrameImages;
+};
+
+const pointColors = {
+  freeze: 'rgb(228, 228, 176)',
+  capture: 'rgb(195, 195, 195)',
+};
 
 export function formatRecordingTime(timestampMs: number) {
   const centiseconds = Math.round(timestampMs / 10);
@@ -28,7 +38,7 @@ export function FrozenFrameComment({
   onResume: () => void;
 }) {
   return (
-    <div className="mt-4 rounded-lg border border-violet-200 bg-violet-50 p-3">
+    <div className="mt-4 rounded-lg border border-slate-200 p-3" style={{ backgroundColor: pointColors.freeze }}>
       <label className="flex flex-col gap-2 text-sm font-semibold text-slate-700">
         <span>Frozen frame · <FrameTime timestampMs={frame.timestampMs} /></span>
         <textarea
@@ -49,17 +59,21 @@ export function FrozenFrameComment({
 }
 
 export default function RecordingFrames({
-  frames, onCommentChange, onAttachmentChange, activeIndex, onSeek,
+  frames, onCommentChange, onAttachmentChange, activeIndex, onSeek, headerAction,
 }: {
-  frames: readonly SavedRecordingFrame[];
+  frames: readonly TacticalPlaybackFrame[];
   activeIndex?: number | null;
+  headerAction?: ReactNode;
   onSeek?: (timestampMs: number) => void;
   onCommentChange?: (index: number, comment: string) => void;
   onAttachmentChange?: (index: number, attachment: SavedFrameAttachment | undefined) => void;
 }) {
   return (
     <section aria-labelledby="saved-recording-frames-heading" className="mt-4 border-t border-slate-200 pt-4">
-      <h3 id="saved-recording-frames-heading" className="mb-3 text-base font-bold">Saved frames</h3>
+      <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+        <h3 id="saved-recording-frames-heading" className="text-base font-bold">Saved frames</h3>
+        {headerAction}
+      </div>
       {frames.length === 0 ? (
         <p className="text-sm text-slate-600">No saved frames yet. Use Freeze or Capture while recording to add a frame.</p>
       ) : (
@@ -70,7 +84,11 @@ export default function RecordingFrames({
             // eslint-disable-next-line @next/next/no-img-element
             const image = <img src={frame.image} alt={`Pitch at saved frame ${index + 1}`} width={1002} height={600} className="w-full max-w-[10rem] rounded" />;
             return (
-              <li key={index} className="grid gap-3 rounded-lg border border-slate-200 p-3 sm:grid-cols-[10rem_minmax(0,1fr)]">
+              <li
+                key={index}
+                className="grid gap-3 rounded-lg border border-slate-200 p-3 sm:grid-cols-[10rem_minmax(0,1fr)]"
+                style={{ backgroundColor: frame.point ? pointColors[frame.point] : undefined }}
+              >
                 {onSeek ? (
                   <button
                     type="button"
@@ -84,7 +102,10 @@ export default function RecordingFrames({
                 ) : image}
                 <div className="grid min-w-0 gap-2">
                   <label className="grid gap-2">
-                    <FrameTime timestampMs={frame.timestampMs} />
+                    <span className="flex flex-wrap items-baseline gap-x-2 text-sm text-slate-700">
+                      <FrameTime timestampMs={frame.timestampMs} />
+                      {frame.point && <span>{frame.point === 'freeze' ? 'Freeze point' : 'Capture point'}</span>}
+                    </span>
                     <textarea
                       aria-label={`Comment for saved frame ${index + 1}`}
                       value={frame.comment}
@@ -92,7 +113,7 @@ export default function RecordingFrames({
                       readOnly={!onCommentChange}
                       onChange={(event) => onCommentChange?.(index, event.target.value)}
                       rows={2}
-                      className={`w-full rounded-md border p-2 text-sm ${active && frame.comment.trim() ? 'border-red-300 bg-red-50 text-red-700' : 'border-slate-300'}`}
+                      className={`w-full rounded-md border p-2 text-sm ${active && frame.comment.trim() ? 'border-red-300 bg-red-50 text-red-700' : 'border-slate-300 bg-white'}`}
                     />
                   </label>
                   <FrameAttachment

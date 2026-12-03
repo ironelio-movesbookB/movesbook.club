@@ -85,6 +85,7 @@ export function canAccessManagedArchiveShell(
     pathname.startsWith('/clubMembers') ||
     pathname.startsWith('/clubs/') ||
     pathname.startsWith('/club/staff') ||
+    (userType === 'COACH' && /^\/club\/coaches\/tactics-whiteboard(?:\/|$)/.test(pathname)) ||
     pathname.startsWith('/club/settings/documents') ||
     pathname.startsWith('/club/documents-editor') ||
     pathname.startsWith('/club/documents/') ||

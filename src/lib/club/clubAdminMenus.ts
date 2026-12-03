@@ -281,9 +281,12 @@ export const CLUB_ADMIN_ARCHIVE_GROUPS: ClubAdminArchiveItem[][] = [
 
 /** Coaches and Groups of work are managed by clubs and teams only. Billing is available to Club, Team and Coach. */
 const CLUB_TEAM_ONLY_GROUPS = new Set(['Coaches', 'Groups of work', 'Administration']);
-export const COACH_ADMIN_ARCHIVE_GROUPS = CLUB_ADMIN_ARCHIVE_GROUPS.filter(
-  (group) => !group.some((item) => item.kind === 'group' && CLUB_TEAM_ONLY_GROUPS.has(item.label)),
-);
+export const COACH_ADMIN_ARCHIVE_GROUPS: ClubAdminArchiveItem[][] = [
+  ...CLUB_ADMIN_ARCHIVE_GROUPS.filter(
+    (group) => !group.some((item) => item.kind === 'group' && CLUB_TEAM_ONLY_GROUPS.has(item.label)),
+  ),
+  [{ kind: 'icon', Icon: ClipboardCheck, label: 'Tactical Actions', path: '/club/coaches/tactics-whiteboard' }],
+];
 
 /** Insert-data rows hidden on Member Overview only. */
 export const MEMBER_OVERVIEW_OMIT_INSERT_LABELS = new Set([

@@ -47,6 +47,7 @@ next-env.d.ts
 
 # Database
 *.sql
+!/prisma/migrations/20261203000000_tactical_action_document/migration.sql
 *.sql.gz
 /prisma/dev.db
 /prisma/prod.db
