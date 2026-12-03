@@ -1,16 +1,20 @@
-import { formatDate, formatEuro } from '@/lib/club/servicePurchasesClient';
-
 /**
  * Receipt for an OUT payment (expense, member credit): the person receiving the money
  * signs it to accept the payment. Printed in two copies — one kept by the club, one for the recipient.
  */
 export type AcceptanceReceiptData = {
   clubName?: string | null;
+  clubAddress?: string | null;
+  clubCity?: string | null;
+  clubVatNumber?: string | null;
   recipientName: string;
   amount: number;
+  language?: string | null;
+  currency?: string | null;
   paymentDate?: string | null;
   /** What is being paid, e.g. the expense name. */
   detail?: string | null;
+  description?: string | null;
   notes?: string | null;
   payMode?: string | null;
   operatorName?: string | null;
@@ -22,6 +26,69 @@ export type AcceptanceReceiptData = {
   typology?: string | null;
 };
 
+const RECEIPT_TRANSLATIONS: Record<string, {
+  title: string;
+  signature: string;
+  copyClub: string;
+  copyRecipient: string;
+  cut: string;
+  declaration: (name: string, date: string, club: string, address: string, city: string, vat: string, amount: string, description: string) => string;
+}> = {
+  en: {
+    title: 'Receipt of payment', signature: 'Signature', copyClub: 'Copy for the club', copyRecipient: 'Copy for the recipient', cut: 'cut here',
+    declaration: (name, date, club, address, city, vat, amount, description) => `I, the undersigned ${name}, declare that on ${date} I received from ${club}, located at ${address} in ${city} — a sports organization with VAT number ${vat} — the total amount of ${amount} as compensation for ${description}.`,
+  },
+  fr: {
+    title: 'Reçu de paiement', signature: 'Signature', copyClub: 'Exemplaire du club', copyRecipient: 'Exemplaire du bénéficiaire', cut: 'découper ici',
+    declaration: (name, date, club, address, city, vat, amount, description) => `Je soussigné(e) ${name} déclare avoir reçu le ${date} de ${club}, situé à ${address}, à ${city} — une organisation sportive portant le numéro de TVA ${vat} — le montant total de ${amount} à titre de rémunération pour ${description}.`,
+  },
+  it: {
+    title: 'Ricevuta di pagamento', signature: 'Firma', copyClub: 'Copia per il club', copyRecipient: 'Copia per il beneficiario', cut: 'tagliare qui',
+    declaration: (name, date, club, address, city, vat, amount, description) => `Il/La sottoscritto/a ${name} dichiara di aver ricevuto in data ${date} da ${club}, con sede in ${address}, a ${city} — organizzazione sportiva con partita IVA ${vat} — l’importo complessivo di ${amount} a titolo di compenso per ${description}.`,
+  },
+  de: {
+    title: 'Zahlungsbestätigung', signature: 'Unterschrift', copyClub: 'Ausfertigung für den Verein', copyRecipient: 'Ausfertigung für den Empfänger', cut: 'hier abtrennen',
+    declaration: (name, date, club, address, city, vat, amount, description) => `Ich, der/die Unterzeichnende ${name}, erkläre, am ${date} von ${club}, ansässig in ${address} in ${city} — einer Sportorganisation mit der Umsatzsteuer-Identifikationsnummer ${vat} — den Gesamtbetrag von ${amount} als Vergütung für ${description} erhalten zu haben.`,
+  },
+  es: {
+    title: 'Justificante de pago', signature: 'Firma', copyClub: 'Copia para el club', copyRecipient: 'Copia para el beneficiario', cut: 'cortar aquí',
+    declaration: (name, date, club, address, city, vat, amount, description) => `Yo, ${name}, declaro que el ${date} recibí de ${club}, con domicilio en ${address}, en ${city} — una organización deportiva con número de IVA ${vat} — el importe total de ${amount} en concepto de compensación por ${description}.`,
+  },
+  pt: {
+    title: 'Comprovativo de pagamento', signature: 'Assinatura', copyClub: 'Cópia para o clube', copyRecipient: 'Cópia para o beneficiário', cut: 'cortar aqui',
+    declaration: (name, date, club, address, city, vat, amount, description) => `Eu, abaixo-assinado/a ${name}, declaro que em ${date} recebi de ${club}, com sede em ${address}, em ${city} — uma organização desportiva com o número de IVA ${vat} — o valor total de ${amount} como compensação por ${description}.`,
+  },
+  ru: {
+    title: 'Подтверждение платежа', signature: 'Подпись', copyClub: 'Копия для клуба', copyRecipient: 'Копия для получателя', cut: 'разрезать здесь',
+    declaration: (name, date, club, address, city, vat, amount, description) => `Я, нижеподписавшийся/-аяся ${name}, подтверждаю, что ${date} получил(а) от ${club}, расположенной по адресу ${address}, г. ${city} — спортивной организации с номером плательщика НДС ${vat}, — общую сумму ${amount} в качестве вознаграждения за ${description}.`,
+  },
+  hi: {
+    title: 'भुगतान की रसीद', signature: 'हस्ताक्षर', copyClub: 'क्लब की प्रति', copyRecipient: 'प्राप्तकर्ता की प्रति', cut: 'यहाँ काटें',
+    declaration: (name, date, club, address, city, vat, amount, description) => `मैं, अधोहस्ताक्षरी ${name}, घोषणा करता/करती हूँ कि ${date} को मुझे ${club} से, जिसका पता ${address}, ${city} है — VAT नंबर ${vat} वाला एक खेल संगठन — ${description} के लिए पारिश्रमिक के रूप में कुल ${amount} प्राप्त हुआ।`,
+  },
+  zh: {
+    title: '收款证明', signature: '签名', copyClub: '俱乐部留存联', copyRecipient: '收款人留存联', cut: '请沿此处裁开',
+    declaration: (name, date, club, address, city, vat, amount, description) => `本人 ${name}（签署人）声明，于 ${date} 收到 ${club} 支付的款项。该体育组织位于 ${city}，街道地址为 ${address}，增值税号为 ${vat}。收到的总金额为 ${amount}，作为 ${description} 的报酬。`,
+  },
+  ar: {
+    title: 'إيصال استلام دفعة', signature: 'التوقيع', copyClub: 'نسخة للنادي', copyRecipient: 'نسخة للمستلم', cut: 'قص هنا',
+    declaration: (name, date, club, address, city, vat, amount, description) => `أنا الموقّع أدناه ${name} أقرّ بأنني استلمت بتاريخ ${date} من ${club}، الكائن في ${address} بمدينة ${city} — وهي منظمة رياضية تحمل رقم ضريبة القيمة المضافة ${vat} — المبلغ الإجمالي ${amount} تعويضًا عن ${description}.`,
+  },
+  ja: {
+    title: '支払受領書', signature: '署名', copyClub: 'クラブ控え', copyRecipient: '受取人控え', cut: 'ここで切り離してください',
+    declaration: (name, date, club, address, city, vat, amount, description) => `署名者 ${name} は、${date} に ${club} から、${city} の ${address} に所在する VAT 番号 ${vat} のスポーツ団体より、${description} の報酬として総額 ${amount} を受領したことをここに申告します。`,
+  },
+  id: {
+    title: 'Bukti penerimaan pembayaran', signature: 'Tanda tangan', copyClub: 'Salinan untuk klub', copyRecipient: 'Salinan untuk penerima', cut: 'potong di sini',
+    declaration: (name, date, club, address, city, vat, amount, description) => `Saya yang bertanda tangan di bawah ini, ${name}, menyatakan bahwa pada ${date} saya menerima dari ${club}, beralamat di ${address}, ${city} — sebuah organisasi olahraga dengan nomor PPN ${vat} — jumlah total ${amount} sebagai kompensasi untuk ${description}.`,
+  },
+};
+
+const RECEIPT_LOCALES: Record<string, string> = {
+  en: 'en-GB', fr: 'fr-FR', it: 'it-IT', de: 'de-DE', es: 'es-ES', pt: 'pt-PT',
+  ru: 'ru-RU', hi: 'hi-IN', zh: 'zh-CN', ar: 'ar', ja: 'ja-JP', id: 'id-ID',
+};
+
 function escapeHtml(value: unknown): string {
   return String(value ?? '')
     .replace(/&/g, '&amp;')
@@ -31,59 +98,48 @@ function escapeHtml(value: unknown): string {
     .replace(/'/g, '&#39;');
 }
 
-function row(label: string, value: string): string {
-  return value && value !== '-'
-    ? `<tr><th>${escapeHtml(label)}</th><td>${escapeHtml(value)}</td></tr>`
-    : '';
-}
-
 function receiptCopy(data: AcceptanceReceiptData, copyLabel: string): string {
-  const club = data.clubName?.trim() || 'the club';
-  const date = data.paymentDate ? formatDate(data.paymentDate) : formatDate(new Date());
-  const docLabel = [data.documentType, data.documentNumber].filter(Boolean).join(' n. ');
-  const hasResidual = data.residualAmount != null && data.residualAmount > 0.005;
+  const language = data.language && RECEIPT_TRANSLATIONS[data.language]
+    ? data.language
+    : 'en';
+  const text = RECEIPT_TRANSLATIONS[language];
+  const locale = RECEIPT_LOCALES[language] ?? 'en-GB';
+  const club = data.clubName?.trim() || '________________';
+  const address = data.clubAddress?.trim() || '________________';
+  const city = data.clubCity?.trim() || '________________';
+  const vat = data.clubVatNumber?.trim() || '________________';
+  const recipient = data.recipientName?.trim() || '________________';
+  const description = data.description?.trim() || data.notes?.trim() || data.detail?.trim() || '________________';
+  const dateValue = data.paymentDate ? new Date(`${data.paymentDate.slice(0, 10)}T12:00:00`) : new Date();
+  const date = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long', year: 'numeric' }).format(dateValue);
+  const amount = new Intl.NumberFormat(locale, {
+    style: 'currency',
+    currency: data.currency || 'EUR',
+  }).format(data.amount);
+  const today = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date());
+  const declaration = text.declaration(recipient, date, club, address, city, vat, amount, description);
 
   return `
   <section class="copy">
     <header>
       <div>
         <div class="club">${escapeHtml(club)}</div>
-        <div class="title">Receipt of payment</div>
-        <div class="subtitle">Signature for acceptance of the payment</div>
+        <div class="title">${escapeHtml(text.title)}</div>
       </div>
       <div class="meta">
         <div>${escapeHtml(copyLabel)}</div>
-        ${docLabel ? `<div>${escapeHtml(docLabel)}</div>` : ''}
-        <div>Date: ${escapeHtml(date)}</div>
       </div>
     </header>
 
     <p class="statement">
-      The undersigned <strong>${escapeHtml(data.recipientName || '________________')}</strong>
-      declares to have received from <strong>${escapeHtml(club)}</strong>
-      the sum of <strong class="amount">${escapeHtml(formatEuro(data.amount))}</strong>
-      ${data.detail && data.detail !== '-' ? `as payment for <strong>${escapeHtml(data.detail)}</strong>` : ''}
-      and accepts it.
+      ${escapeHtml(declaration)}
     </p>
 
-    <table>
-      ${row('Typology', data.typology ?? '')}
-      ${row('Reason', data.notes ?? '')}
-      ${row('Payment method', data.payMode ?? '')}
-      ${data.totalAmount != null ? row('Total amount', formatEuro(data.totalAmount)) : ''}
-      ${row('Amount of this payment', formatEuro(data.amount))}
-      ${hasResidual ? row('Still to be paid', formatEuro(data.residualAmount)) : ''}
-      ${row('Operator', data.operatorName ?? '')}
-    </table>
-
-    <div class="signatures">
-      <div>
+    <div class="receipt-footer">
+      <div class="place-date">${escapeHtml(city)} · ${escapeHtml(today)}</div>
+      <div class="signature">
         <div class="line"></div>
-        <div>Signature of the recipient for acceptance</div>
-      </div>
-      <div>
-        <div class="line"></div>
-        <div>Signature of the operator${data.operatorName ? ` (${escapeHtml(data.operatorName)})` : ''}</div>
+        <div>${escapeHtml(text.signature)}</div>
       </div>
     </div>
   </section>`;
@@ -110,21 +166,18 @@ export function printAcceptanceReceipt(data: AcceptanceReceiptData): boolean {
     .title { font-size: 18px; font-weight: bold; text-transform: uppercase; margin-top: 4px; }
     .subtitle { font-size: 12px; color: #444; }
     .meta { text-align: right; font-size: 12px; line-height: 1.6; }
-    .statement { line-height: 1.7; margin: 0 0 14px; }
-    .amount { font-size: 15px; }
-    table { width: 100%; border-collapse: collapse; margin-bottom: 36px; }
-    th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid #ddd; vertical-align: top; }
-    th { width: 34%; color: #444; font-weight: normal; }
-    .signatures { display: flex; gap: 48px; }
-    .signatures > div { flex: 1; text-align: center; font-size: 11px; color: #444; }
+    .statement { line-height: 1.8; margin: 20px 0 56px; }
+    .receipt-footer { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; min-height: 76px; }
+    .place-date { font-size: 12px; }
+    .signature { width: 220px; text-align: center; font-size: 12px; }
     .line { border-bottom: 1px solid #111; height: 40px; margin-bottom: 6px; }
     @media print { body { padding: 0; } }
   </style>
 </head>
 <body>
-  ${receiptCopy(data, 'Copy for the club')}
-  <div class="cut"><span>cut here</span></div>
-  ${receiptCopy(data, 'Copy for the recipient')}
+  ${receiptCopy(data, RECEIPT_TRANSLATIONS[data.language ?? 'en']?.copyClub ?? RECEIPT_TRANSLATIONS.en.copyClub)}
+  <div class="cut"><span>${escapeHtml(RECEIPT_TRANSLATIONS[data.language ?? 'en']?.cut ?? RECEIPT_TRANSLATIONS.en.cut)}</span></div>
+  ${receiptCopy(data, RECEIPT_TRANSLATIONS[data.language ?? 'en']?.copyRecipient ?? RECEIPT_TRANSLATIONS.en.copyRecipient)}
   <script>window.onload = function () { window.focus(); window.print(); };</script>
 </body>
 </html>`);

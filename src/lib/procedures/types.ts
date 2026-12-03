@@ -25,6 +25,11 @@ export type ExpenseInvoiceImage = {
   name: string;
   url: string;
 };
+export type MemberCreditReceiptDocument = {
+  name: string;
+  url: string;
+  contentType: string;
+};
 
 export type ExpenseRecurrenceInterval =
   | "7d"
@@ -175,6 +180,7 @@ export type AddProcedurePaymentInput = {
   notes?: string | null;
   operatorId?: string | null;
   operatorPassword?: string | null;
+  requireOperatorPassword?: boolean;
   /** Set only when the member pay link is confirmed. The desk already checked the password. */
   skipOperatorPassword?: boolean;
   payMode?: string | null;

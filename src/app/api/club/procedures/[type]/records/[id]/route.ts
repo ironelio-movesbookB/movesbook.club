@@ -45,6 +45,7 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
       notes?: string;
       operatorId?: string;
       totalAmount?: number;
+      adjustInstallments?: boolean;
       activateRecurrent?: boolean;
     };
 
@@ -75,6 +76,7 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
       notes: body.notes,
       operatorId: body.operatorId,
       totalAmount: body.totalAmount,
+      adjustInstallments: body.adjustInstallments,
       activateRecurrent: body.activateRecurrent,
     });
 

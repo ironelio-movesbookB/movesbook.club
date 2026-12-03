@@ -208,6 +208,7 @@ export function parseAddPayment(
     notes: data.description?.trim() || data.notes?.trim() || null,
     operatorId: data.operatorId,
     operatorPassword: data.operatorPassword,
+    requireOperatorPassword: data.requireOperatorPassword,
     payMode: data.payMode,
     paymentType: data.paymentType,
     taxDoc: data.taxDoc,

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
+import { Eye } from 'lucide-react';
 import ProcedureArchiveShell from '@/components/procedures/ProcedureArchiveShell';
 import PaymentForm from '@/components/procedures/PaymentForm';
 import { createProcedureClient } from '@/lib/club/procedureClient';
@@ -45,6 +46,8 @@ export default function ProcedurePaymentDetail({ procedureCode }: Props) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [receiptId, setReceiptId] = useState<string | null>(null);
+  const [receiptCreationFailed, setReceiptCreationFailed] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -73,6 +76,8 @@ export default function ProcedurePaymentDetail({ procedureCode }: Props) {
   async function handleSubmit(values: PaymentFormValues) {
     setError('');
     setSuccess('');
+    setReceiptId(null);
+    setReceiptCreationFailed(false);
 
     if (record && values.amountPaid > record.rest) {
       setError('Payment exceeds remaining balance.');
@@ -81,7 +86,7 @@ export default function ProcedurePaymentDetail({ procedureCode }: Props) {
 
     setSaving(true);
     try {
-      await client.addPayment(id, {
+      const result = await client.addPayment(id, {
         amountPaid: values.amountPaid,
         paymentDate: values.paymentDate,
         notes: values.notes,
@@ -96,6 +101,10 @@ export default function ProcedurePaymentDetail({ procedureCode }: Props) {
         taxDocument: values.taxDocument,
         serviceName: record?.primaryLabel,
       });
+      setReceiptId(result.receiptId);
+      setReceiptCreationFailed(
+        Boolean(values.createReceipt && result.receiptCreationFailed),
+      );
       setSuccess('Payment saved successfully.');
       await load();
     } catch (err) {
@@ -154,6 +163,26 @@ export default function ProcedurePaymentDetail({ procedureCode }: Props) {
                 : undefined
             }
           />
+        )}
+
+        {receiptCreationFailed && (
+          <p role="alert" className="mt-3 rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+            Payment saved, but the receipt could not be created. Please contact your administrator before retrying the payment.
+          </p>
+        )}
+        {receiptId && (
+          <button
+            type="button"
+            onClick={() =>
+              router.push(
+                `${def.routes.receipts}?recordId=${encodeURIComponent(id)}`,
+              )
+            }
+            className="mt-3 inline-flex items-center gap-2 rounded bg-teal-700 px-4 py-2 text-sm font-medium text-white hover:bg-teal-800"
+          >
+            <Eye className="h-4 w-4" aria-hidden="true" />
+            View receipt
+          </button>
         )}
 
         {record && record.rest <= 0 && (

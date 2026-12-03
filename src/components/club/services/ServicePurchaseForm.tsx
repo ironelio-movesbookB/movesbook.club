@@ -3,7 +3,7 @@ import Image from 'next/image';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Eye, EyeOff } from 'lucide-react';
+import { Eye, EyeOff, User } from 'lucide-react';
 import ProcedureFormSection, {
   ProcedureFormCell,
   ProcedureFormGrid,
@@ -35,6 +35,7 @@ import {
 } from '@/lib/club/serviceSaleClient';
 import { fetchCompanies } from '@/lib/club/archives/clubArchiveClient';
 import { fetchOtherSettings } from '@/lib/club/otherSettingsClient';
+import { resolvePublicImageUrl } from '@/lib/profileImageUrl';
 
 type Props = {
   initialMemberId?: string;
@@ -156,6 +157,7 @@ export default function ServicePurchaseForm({ initialMemberId }: Props) {
   }, [options, sectorId]);
 
   const selectedMember = options?.members.find((m) => m.id === memberId);
+  const memberImageUrl = resolvePublicImageUrl(selectedMember?.image);
   const selectedService = options?.services.find((s) => s.id === serviceId);
   const total = Number(value) || 0;
   const paid = pay === '' ? 0 : Number(pay);
@@ -338,16 +340,38 @@ export default function ServicePurchaseForm({ initialMemberId }: Props) {
         <ProcedureFormSection title="Movement data">
           <ProcedureFormGrid>
             <ProcedureFormCell label="User Selected">
-              <select
-                className={procedureInputClass}
-                value={memberId}
-                onChange={(e) => setMemberId(e.target.value)}
-              >
-                <option value="">Select user</option>
-                {options?.members.map((m) => (
-                  <option key={m.id} value={m.id}>{m.name}</option>
-                ))}
-              </select>
+              <div className="flex items-center gap-3">
+                <select
+                  className={`${procedureInputClass} min-w-0 flex-1`}
+                  value={memberId}
+                  onChange={(e) => setMemberId(e.target.value)}
+                >
+                  <option value="">Select user</option>
+                  {options?.members.map((m) => (
+                    <option key={m.id} value={m.id}>{m.name}</option>
+                  ))}
+                </select>
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-md border border-gray-200 bg-gray-50 text-gray-400">
+                  {memberImageUrl ? (
+                    <Image
+                      src={memberImageUrl}
+                      alt={selectedMember?.name ?? 'Selected member'}
+                      className="h-full w-full object-cover"
+                      width={48}
+                      height={48}
+                      unoptimized
+                      onError={(e) => {
+                        e.currentTarget.style.display = 'none';
+                        const fallback = e.currentTarget.nextElementSibling as HTMLElement | null;
+                        if (fallback) fallback.classList.remove('hidden');
+                      }}
+                    />
+                  ) : null}
+                  <div className={`flex h-full w-full items-center justify-center bg-gray-100 ${memberImageUrl ? 'hidden' : ''}`}>
+                    <User aria-hidden="true" className="h-6 w-6" />
+                  </div>
+                </div>
+              </div>
             </ProcedureFormCell>
             <ProcedureFormCell label="Discount">
               <div className="flex items-center gap-2">

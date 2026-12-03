@@ -6,6 +6,7 @@ import type {
   ProcedureReceiptDto,
   ProcedureRecordDto,
   ExpenseInvoiceImage,
+  MemberCreditReceiptDocument,
 } from '@/lib/procedures/types';
 
 export const SERVICE_SALE_TYPE = 'service_sale';
@@ -21,6 +22,9 @@ export type ServiceSalePurchase = {
   typology: string;
   sectorName: string;
   serviceName: string;
+  sellingNumber?: string;
+  productCount?: number;
+  purchaseLines?: { name: string; quantity: number }[];
   recordDate: string | null;
   paydate: string | null;
   expireDate: string | null;
@@ -34,6 +38,7 @@ export type ServiceSalePurchase = {
   operatorName: string;
   lastPaymentDate: string | null;
   expenseInvoice?: ExpenseInvoiceImage | null;
+    memberCreditReceiptDocument?: MemberCreditReceiptDocument | null;
   /** Tax doc label from metadata when present (Simple Receipt / Tax Receipt / Invoice). */
   docType?: string;
 };
@@ -73,9 +78,14 @@ export type ServiceSaleReceipt = {
 };
 
 export type ServiceSaleFormOptions = {
+  clubName?: string;
+  clubAddress?: string;
+  clubCity?: string;
+  clubVatNumber?: string;
+  receiptLanguage?: string;
   sectors: { id: string; name: string }[];
   services: { id: string; name: string; sectorId: string; cost: number; imageUrl: string | null }[];
-  members: { id: string; name: string }[];
+  members: { id: string; name: string; image?: string | null }[];
   operators: { id: string; name: string }[];
   currentOperatorId: string | null;
 };
@@ -119,6 +129,17 @@ export function mapRecord(record: ProcedureRecordDto): ServiceSalePurchase {
     typology: SERVICES_TYPOLOGY,
     sectorName: metaString(meta, 'sectorName') || '-',
     serviceName: metaString(meta, 'serviceName') || '-',
+    sellingNumber: metaString(meta, 'sellingNumber'),
+    productCount: Number(meta?.productCount) || 0,
+    purchaseLines: Array.isArray(meta?.products)
+      ? meta.products.flatMap((line) => {
+          if (!line || typeof line !== 'object') return [];
+          const item = line as Record<string, unknown>;
+          const name = String(item.name ?? '').trim();
+          const quantity = Number(item.quantity) || 0;
+          return name && quantity > 0 ? [{ name, quantity }] : [];
+        })
+      : [],
     recordDate: record.recordDate,
     // Legacy `paydate` doubles as a generic movement date for callers that predate `expireDate`.
     paydate: record.dueDate ?? record.recordDate,
@@ -141,6 +162,18 @@ export function mapRecord(record: ProcedureRecordDto): ServiceSalePurchase {
             url: String((invoice as Record<string, unknown>).url),
           }
         : null,
+        memberCreditReceiptDocument:
+          meta?.memberCreditReceiptDocument &&
+          typeof meta.memberCreditReceiptDocument === 'object' &&
+          typeof (meta.memberCreditReceiptDocument as Record<string, unknown>).name === 'string' &&
+          typeof (meta.memberCreditReceiptDocument as Record<string, unknown>).url === 'string' &&
+          typeof (meta.memberCreditReceiptDocument as Record<string, unknown>).contentType === 'string'
+            ? {
+                name: String((meta.memberCreditReceiptDocument as Record<string, unknown>).name),
+                url: String((meta.memberCreditReceiptDocument as Record<string, unknown>).url),
+                contentType: String((meta.memberCreditReceiptDocument as Record<string, unknown>).contentType),
+              }
+            : null,
     docType: docType || undefined,
   };
 }

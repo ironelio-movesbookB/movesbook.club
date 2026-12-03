@@ -1,6 +1,6 @@
 import { prisma } from '@/lib/prisma';
 import type { Prisma } from '@prisma/client';
-import { decimalToNumber } from './types';
+import { decimalToNumber, PROCEDURE_TYPE_CODES } from './types';
 
 export type InstallmentDto = {
   id: string;
@@ -197,6 +197,51 @@ function roundMoney(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
+export async function adjustInstallmentsForRecordTotalChange(
+  recordId: string,
+  difference: number,
+  tx?: Prisma.TransactionClient,
+): Promise<void> {
+  let remaining = roundMoney(Math.abs(difference));
+  if (remaining <= 0.005) return;
+
+  const client = tx ?? prisma;
+  const rows = await client.procedureInstallment.findMany({
+    where: { procedureRecordId: recordId },
+    orderBy: [
+      { expireDate: 'asc' },
+      { paymentDate: 'asc' },
+      { createdAt: 'asc' },
+    ],
+  });
+  if (rows.length === 0) return;
+
+  if (difference > 0) {
+    const target =
+      [...rows].reverse().find((row) => decimalToNumber(row.balance as never) > 0) ??
+      rows[rows.length - 1];
+    await client.procedureInstallment.update({
+      where: { id: target.id },
+      data: {
+        balance: roundMoney(decimalToNumber(target.balance as never) + remaining),
+      },
+    });
+    return;
+  }
+
+  for (const row of [...rows].reverse()) {
+    if (remaining <= 0.005) break;
+    const balance = decimalToNumber(row.balance as never);
+    const reduction = Math.min(balance, remaining);
+    if (reduction <= 0) continue;
+    await client.procedureInstallment.update({
+      where: { id: row.id },
+      data: { balance: roundMoney(balance - reduction) },
+    });
+    remaining = roundMoney(remaining - reduction);
+  }
+}
+
 /**
  * Apply a payment amount oldest-first across open installments (expire → createdAt).
  */
@@ -293,7 +338,11 @@ export async function reconcileInstallmentsWithRecord(
   const client = tx ?? prisma;
   const record = await client.procedureRecord.findUnique({
     where: { id: recordId },
-    select: { balanceAmount: true },
+    select: {
+      balanceAmount: true,
+      paidAmount: true,
+      procedureType: { select: { code: true } },
+    },
   });
   if (!record) return;
 
@@ -309,6 +358,25 @@ export async function reconcileInstallmentsWithRecord(
     ],
   });
   if (rows.length === 0) return;
+
+  if (
+    record.procedureType.code === PROCEDURE_TYPE_CODES.EXPENSE &&
+    rows.length === 1
+  ) {
+    const paid = roundMoney(decimalToNumber(record.paidAmount as never));
+    const rowPaid = decimalToNumber(rows[0].paid as never);
+    const rowBalance = decimalToNumber(rows[0].balance as never);
+    if (
+      Math.abs(rowPaid - paid) > 0.005 ||
+      Math.abs(rowBalance - recordBalance) > 0.005
+    ) {
+      await client.procedureInstallment.update({
+        where: { id: rows[0].id },
+        data: { paid, balance: recordBalance },
+      });
+    }
+    return;
+  }
 
   const sumBalance = roundMoney(
     rows.reduce((s, r) => s + decimalToNumber(r.balance as never), 0),

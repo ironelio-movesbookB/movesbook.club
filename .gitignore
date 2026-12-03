@@ -30,6 +30,7 @@
 
 # User-generated uploads - never commit
 /public/uploads/
+/private_uploads/
 
 # Debug
 npm-debug.log*
