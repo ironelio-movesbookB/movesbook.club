@@ -485,6 +485,8 @@ function ClubWorkspaceShellInner({ children }: { children: React.ReactNode }) {
   );
   /** Staff↔member inbox — any logged-in user (incl. ATHLETE/ADMIN) may open this route. */
   const onClubStaffMessagesPath = Boolean(pathname?.startsWith('/clubs/messages'));
+  /** Club Credits dashboard — athletes / members (and club accounts) may open this route. */
+  const onClubCreditsPath = Boolean(pathname?.startsWith('/club/credits'));
   /** My administrative data — the member's own records; the API checks the membership. */
   const onMemberAdminPath = Boolean(pathname?.startsWith('/clubs/my_admin'));
   const canUseMembersArchive = Boolean(
@@ -492,6 +494,7 @@ function ClubWorkspaceShellInner({ children }: { children: React.ReactNode }) {
       (canUseClubShell ||
         onManagedArchiveShell ||
         onClubStaffMessagesPath ||
+        onClubCreditsPath ||
         onMemberAdminPath ||
         (onMembersArchivePath && canAccessClubMembersArchive(user.userType))),
   );
@@ -1100,7 +1103,9 @@ function ClubWorkspaceShellInner({ children }: { children: React.ReactNode }) {
           )}
 
           <main className={`flex-1 min-w-0 flex flex-col overflow-y-auto ${compactTacticalLayout ? 'px-0 sm:px-2 xl:px-4' : 'px-4'}`}>
-            <TopBar onChatPanelClick={handleChatPanelClick} />
+            <div className="w-full shrink-0">
+              <TopBar onChatPanelClick={handleChatPanelClick} />
+            </div>
             {memberInfoPanel && user?.id ? (
               <MemberInfoMyPageCenter
                 panel={memberInfoPanel}

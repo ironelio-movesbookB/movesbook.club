@@ -104,9 +104,10 @@ export default function TopBar({ onChatPanelClick }: TopBarProps) {
             : [];
 
     return (
-        <div className="relative w-full">
+        <div className="relative z-20 w-full shrink-0">
             {/* Main TopBar — single row; scroll horizontally if the central frame is narrow */}
-            <div className="flex h-[44px] w-full flex-nowrap items-center gap-2 overflow-x-auto overflow-y-hidden border-b border-gray-400 bg-[#eeeeee] px-3 z-10">
+            {/* overflow-visible so Insert/Archive menus are not clipped; portal also escapes parents */}
+            <div className="relative flex h-[44px] w-full flex-nowrap items-center gap-2 overflow-visible border-b border-gray-400 bg-[#eeeeee] px-3">
                 <button type="button" className="shrink-0 text-gray-600">
                     <Menu size={24} />
                 </button>
@@ -124,13 +125,17 @@ export default function TopBar({ onChatPanelClick }: TopBarProps) {
                 >
                     <Settings size={22} />
                 </button>
-                <ClubAdminMenuDropdown
-                    variant="insert"
-                    tone="dark"
-                    memberOverview={onMemberOverview}
-                    memberId={workspace.selectedMember?.memberId}
-                />
-                <ClubAdminMenuDropdown variant="archive" tone="light" />
+                {/* On Member Overview the panel tabs own Insert / Archive — hide duplicates here. */}
+                {!onMemberOverview ? (
+                    <>
+                        <ClubAdminMenuDropdown
+                            variant="insert"
+                            tone="dark"
+                            memberId={workspace.selectedMember?.memberId}
+                        />
+                        <ClubAdminMenuDropdown variant="archive" tone="light" />
+                    </>
+                ) : null}
                 <button
                     type="button"
                     onClick={() => {

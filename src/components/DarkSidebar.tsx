@@ -1456,7 +1456,11 @@ export default function DarkSidebar({
       onClubCreditsClick();
       return;
     }
-    router.push('/club/credits');
+    const clubId =
+      (typeof window !== 'undefined' && localStorage.getItem('selectedClub')) || '';
+    router.push(
+      clubId ? `/club/credits?clubId=${encodeURIComponent(clubId)}` : '/club/credits',
+    );
   };
 
   const handleClubPromocodesMonitorClick = () => {

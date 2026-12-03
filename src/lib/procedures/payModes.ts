@@ -27,6 +27,13 @@ export type PaymentTypeValue = (typeof PAYMENT_TYPE_OPTIONS)[number]['value'];
 export const PAY_BY_LINK_METHOD = 'pay_by_link';
 export const PAY_BY_LINK_OPTION = { value: PAY_BY_LINK_METHOD, label: 'Pay by link' } as const;
 
+/** Desk "Pay with link" — same as pay_by_link: member picks Stripe/PayPal/Satispay on the pay page. */
+export const PAY_WITH_LINK_METHOD = 'pay_with_link';
+
+export function isPayLinkChoiceMode(mode: string): boolean {
+  return mode === PAY_BY_LINK_METHOD || mode === PAY_WITH_LINK_METHOD;
+}
+
 /** No longer offered on forms; kept so older payments still show their label. */
 const RETIRED_PAYMENT_TYPES = [{ value: 'f24', label: 'F24 form **', legacyCode: '12' }] as const;
 
