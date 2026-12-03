@@ -60,6 +60,11 @@ export type PcuFunctionsSettings = {
     teams?: boolean;
     groups?: boolean;
     otherClubs?: boolean;
+    /** Max sharings with coaches (−1 = unlimited). Synced with PCU version settings. */
+    coachesLimit?: number;
+    teamsLimit?: number;
+    groupsLimit?: number;
+    otherClubsLimit?: number;
   };
   expirationNotify?: {
     enabled?: boolean;

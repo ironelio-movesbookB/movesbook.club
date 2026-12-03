@@ -33,6 +33,7 @@ import {
 import PromocodeConfirmModal from '@/components/promocodes/PromocodeConfirmModal';
 import ShareModal from '@/components/ShareModal';
 import type { Column, Member } from '@/types/clubTable';
+import { invalidateMemberArchiveGroupsCache } from '@/components/club/members/MemberArchiveGroupsCell';
 
 export type MemberArchiveViewMode = 'all' | 'groups' | 'favourites' | 'group-members';
 type ViewMode = MemberArchiveViewMode;
@@ -60,6 +61,8 @@ type Props = {
   onMembershipStatusChanged?: () => void;
   /** Lets row actions (e.g. delete) behave per view — Favourites delete only unfavourites. */
   onViewModeChange?: (mode: MemberArchiveViewMode) => void;
+  /** Current opened archive group (for REMOVE from GROUP). */
+  onSelectedGroupIdChange?: (groupId: string | null) => void;
   /** Coach workspace: athletes trained have no membership status, so the dots are display-only. */
   statusChangesEnabled?: boolean;
   /**
@@ -67,6 +70,8 @@ type Props = {
    * Team / Coach Send Msg uses email only (same Ionos path as Send mail / Send Data).
    */
   clubChannelMessaging?: boolean;
+  /** Double-click a row (e.g. open Club Credits). */
+  onRowDoubleClick?: (row: Member) => void;
 };
 
 function memberTypeBadge(value: unknown) {
@@ -185,8 +190,10 @@ export default function ClubMemberArchivePage({
   membershipStatusFilter = 'all',
   onMembershipStatusChanged,
   onViewModeChange,
+  onSelectedGroupIdChange,
   statusChangesEnabled = true,
   clubChannelMessaging = true,
+  onRowDoubleClick,
 }: Props) {
   const [viewMode, setViewMode] = useState<ViewMode>('all');
 
@@ -194,6 +201,10 @@ export default function ClubMemberArchivePage({
     onViewModeChange?.(viewMode);
   }, [viewMode, onViewModeChange]);
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
+
+  useEffect(() => {
+    onSelectedGroupIdChange?.(selectedGroupId);
+  }, [selectedGroupId, onSelectedGroupIdChange]);
   const [selectedGroupName, setSelectedGroupName] = useState('');
   const [groups, setGroups] = useState<MemberGroupSummary[]>([]);
   const [data, setData] = useState<Member[]>([]);
@@ -443,10 +454,10 @@ export default function ClubMemberArchivePage({
             <img
               src={String(value)}
               alt=""
-              className="h-10 w-10 rounded-full object-cover"
+              className="h-16 w-16 rounded-full object-cover"
             />
           ) : (
-            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-gray-100 text-xs text-gray-400">
+            <span className="flex h-16 w-16 items-center justify-center rounded-full bg-gray-100 text-xs text-gray-400">
               —
             </span>
           );
@@ -608,6 +619,7 @@ export default function ClubMemberArchivePage({
         setGroupFilter('all');
         setAppliedFilters((prev) => ({ ...prev, memberGroupId: undefined }));
       }
+      invalidateMemberArchiveGroupsCache();
       await loadGroups();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to delete group');
@@ -643,6 +655,7 @@ export default function ClubMemberArchivePage({
       setGroupNameInput('');
       setActionMessage(`Group "${name}" saved.`);
       setSelectedIds(new Set());
+      invalidateMemberArchiveGroupsCache();
       void loadGroups();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to save group');
@@ -1208,6 +1221,7 @@ export default function ClubMemberArchivePage({
             selectedIds={selectedIds}
             onToggleSelect={toggleSelect}
             onToggleSelectAll={toggleSelectAll}
+            onRowDoubleClick={onRowDoubleClick}
             getRowClassName={(row) =>
               memberArchiveStatusTextClass(
                 normalizeMemberArchiveStatus(row.membershipStatus),

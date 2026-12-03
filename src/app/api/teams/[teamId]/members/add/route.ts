@@ -11,6 +11,7 @@ import {
   type AddableMemberArchiveStatus,
 } from '@/lib/club/memberArchiveStatus';
 import { incrementMembersAddedLifetime } from '@/lib/club/clubMembersAddedCounter';
+import { assertMemberSlotAvailable } from '@/lib/club/assertMemberSlotAvailable';
 
 const prisma = new PrismaClient();
 
@@ -132,6 +133,17 @@ export async function POST(
         { error: 'User is already a member of this team' },
         { status: 409 }
       );
+    }
+
+    if (membershipStatus === 'member') {
+      const slotGate = await assertMemberSlotAvailable({
+        adminUserId: userId,
+        kind: 'team',
+        entityId: teamId,
+      });
+      if (!slotGate.ok) {
+        return NextResponse.json({ error: slotGate.error }, { status: slotGate.status });
+      }
     }
 
     // Add user to team (role stores archive list: member | pending | not_member)

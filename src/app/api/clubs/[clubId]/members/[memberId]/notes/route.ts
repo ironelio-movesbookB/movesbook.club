@@ -146,8 +146,8 @@ function parseDateOnly(value: unknown): Date | null {
     store: access.store,
     kind,
     title,
-    // Staff posts may carry the Messages document (rich HTML with pictures).
-    body: kind === 'staff' && /<[a-z][\s\S]*>/i.test(noteBody) ? sanitizeRichHtml(noteBody) : noteBody,
+    // Staff / coach reflections may carry rich HTML (text + inline images).
+    body: /<[a-z][\s\S]*>/i.test(noteBody) ? sanitizeRichHtml(noteBody) : noteBody,
     authorId: viewerUserId,
     visibleToMember: Boolean(body.visibleToMember),
     commentsEnabled: Boolean(body.commentsEnabled),

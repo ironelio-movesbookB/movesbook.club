@@ -72,16 +72,56 @@ export async function POST(request: NextRequest) {
     const existingIds = new Set(existingSections.map(s => s.id));
     const incomingIds = new Set(sections.map((s: any) => s.id).filter((id: string) => id && !id.startsWith('temp_')));
 
-    // 1. Delete sections that are no longer in the incoming list
-    const sectionsToDelete = existingSections.filter(s => !incomingIds.has(s.id));
-    if (sectionsToDelete.length > 0) {
-      await prisma.workoutSection.deleteMany({
-        where: {
-          id: { in: sectionsToDelete.map(s => s.id) },
-          userId: decoded.userId
-        }
+    // 1. Soft-archive or hard-delete sections no longer in the incoming list.
+    //    Never hard-delete sections that are already used by moveframes —
+    //    plan history must keep those terms (no data gaps).
+    const sectionsToRemove = existingSections.filter(s => !incomingIds.has(s.id));
+    const retainedBecauseUsed: string[] = [];
+    if (sectionsToRemove.length > 0) {
+      const usage = await prisma.moveframe.groupBy({
+        by: ['sectionId'],
+        where: { sectionId: { in: sectionsToRemove.map((s) => s.id) } },
+        _count: { _all: true },
       });
-      console.log(`🗑️  Deleted ${sectionsToDelete.length} workout sections`);
+      const usedIds = new Set(usage.filter((u) => u._count._all > 0).map((u) => u.sectionId));
+
+      const safeToDelete = sectionsToRemove.filter((s) => !usedIds.has(s.id));
+      const usedToArchive = sectionsToRemove.filter((s) => usedIds.has(s.id));
+
+      if (safeToDelete.length > 0) {
+        await prisma.workoutSection.deleteMany({
+          where: {
+            id: { in: safeToDelete.map((s) => s.id) },
+            userId: decoded.userId,
+          },
+        });
+        console.log(`🗑️  Deleted ${safeToDelete.length} unused workout sections`);
+      }
+      if (usedToArchive.length > 0) {
+        await prisma.workoutSection.updateMany({
+          where: {
+            id: { in: usedToArchive.map((s) => s.id) },
+            userId: decoded.userId,
+          },
+          data: { archived: true },
+        });
+        for (const s of usedToArchive) retainedBecauseUsed.push(s.name);
+        console.log(
+          `🔒 Archived ${usedToArchive.length} section(s) still used in workout plans:`,
+          retainedBecauseUsed
+        );
+      }
+    }
+
+    // Re-activate any previously archived section that is being restored to the list
+    const reactivateIds = sections
+      .map((s: any) => s.id)
+      .filter((id: string) => id && !id.startsWith('temp_') && existingIds.has(id));
+    if (reactivateIds.length > 0) {
+      await prisma.workoutSection.updateMany({
+        where: { id: { in: reactivateIds }, userId: decoded.userId, archived: true },
+        data: { archived: false },
+      });
     }
 
     // 2. Update or create sections
@@ -133,7 +173,7 @@ export async function POST(request: NextRequest) {
         translationPatch.nameTranslations = nameTranslations;
       }
 
-      const sectionData = { ...sectionBase, ...translationPatch };
+      const sectionData = { ...sectionBase, ...translationPatch, archived: false };
 
       // If section has an ID and it exists in database, update it
       if (section.id && existingIds.has(section.id)) {
@@ -152,9 +192,9 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // Fetch updated list
+    // Fetch updated active list (hide archived-but-still-referenced sections from Personal Tools)
     const updatedSections = await prisma.workoutSection.findMany({
-      where: { userId: decoded.userId },
+      where: { userId: decoded.userId, archived: false },
       orderBy: { displayOrder: 'asc' }
     });
 
@@ -162,7 +202,12 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ 
       success: true,
-      sections: updatedSections 
+      sections: updatedSections,
+      retainedBecauseUsed,
+      message:
+        retainedBecauseUsed.length > 0
+          ? `Kept ${retainedBecauseUsed.length} section(s) still used in workout plans so history is not broken.`
+          : undefined,
     });
 
   } catch (error) {

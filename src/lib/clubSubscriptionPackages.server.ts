@@ -28,6 +28,10 @@ const PACKAGE_COLUMN_DEFINITIONS: Record<string, string> = {
   put_table: "CHAR(1) DEFAULT 'N'",
   view_order: 'TEXT NULL',
   package_feature: 'LONGTEXT NULL',
+  /** Cost of the package typed by the operator ("Total cost" of the packages table). */
+  package_cost: 'VARCHAR(80) NULL',
+  /** Vertical position of the package in the "All subscription packages" table. */
+  table_order: 'INT NULL',
   created: 'DATETIME DEFAULT CURRENT_TIMESTAMP',
   modified: 'DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP'
 };
@@ -62,6 +66,18 @@ export type PackageRecord = {
   serviceIds: string[];
   viewOrder: Record<string, number>;
   packageFeature: string;
+  packageCost: string;
+};
+
+/** The list price a package is built on ("Subscription of reference" column). */
+export type SubscriptionReference = {
+  subscriptionName: string;
+  /** Cost with the discount applied (while the discount is valid). */
+  cost: number;
+  durationMonths: number | null;
+  accesses: number | null;
+  relatedDays: number | null;
+  maxAccesses: number | null;
 };
 
 export type PackageTableRow = {
@@ -71,7 +87,9 @@ export type PackageTableRow = {
   typologyName: string;
   subscriptionName: string;
   packageFeature: string;
-  totalCost: number;
+  /** Package cost typed by the operator; null when not set yet. */
+  totalCost: number | null;
+  reference: SubscriptionReference;
   serviceIds: string[];
 };
 
@@ -193,9 +211,10 @@ export async function fetchListprice(context: PackageContext, id: string) {
   const club = clubFilter(columns, context, 'lp.');
   const typologyJoin = typologyTable ? `LEFT JOIN \`${typologyTable}\` t ON t.id = lp.typology_id` : '';
   const typologyName = typologyTable ? "COALESCE(t.activity_name, '')" : "''";
+  const saleSelect = await listpriceSaleSelect(listpriceTable);
   const rows = await prisma.$queryRawUnsafe<Record<string, unknown>[]>(
     `SELECT lp.id, lp.typology_id, lp.subscription_name, lp.cost, lp.discount, CAST(lp.expiry_date AS CHAR) AS expiry_date,
-            ${typologyName} AS typology_name
+            ${typologyName} AS typology_name${saleSelect}
      FROM \`${listpriceTable}\` lp ${typologyJoin}
      WHERE lp.id = ? AND lp.user_id IN (${placeholders(context.userIds)}) ${club.sql}
      LIMIT 1`,
@@ -212,7 +231,8 @@ export async function fetchListprice(context: PackageContext, id: string) {
     subscriptionName: text(row.subscription_name),
     cost: text(row.cost),
     discount: text(row.discount),
-    expiryDate: formatDate(row.expiry_date)
+    expiryDate: formatDate(row.expiry_date),
+    reference: buildSubscriptionReference(row)
   };
 }
 
@@ -257,6 +277,47 @@ export function discountedCost(cost: unknown, discount: unknown, expiryDate: unk
   return Math.round(base * (1 - percent / 100) * 100) / 100;
 }
 
+const LISTPRICE_SALE_COLUMNS = [
+  'sale_duration_months',
+  'sale_number_access',
+  'sale_related_days',
+  'sale_max_number',
+  'sale_number_access_status',
+  'sale_max_number_status'
+];
+
+/** ", lp.sale_..." select list limited to the columns the list price table has. */
+async function listpriceSaleSelect(listpriceTable: string): Promise<string> {
+  const columns = await getTableColumns(listpriceTable);
+  const present = LISTPRICE_SALE_COLUMNS.filter((c) => columns.has(c));
+  return present.length ? `, ${present.map((c) => `lp.${c}`).join(', ')}` : '';
+}
+
+function positiveNumber(value: unknown): number | null {
+  const n = Number(text(value).replace(',', '.'));
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+export function buildSubscriptionReference(row: Record<string, unknown>): SubscriptionReference {
+  const maxMode = isTruthyFlag(row.sale_max_number_status);
+  return {
+    subscriptionName: text(row.subscription_name),
+    cost: discountedCost(row.cost, row.discount, row.expiry_date),
+    durationMonths: positiveNumber(row.sale_duration_months),
+    accesses: maxMode ? null : positiveNumber(row.sale_number_access),
+    relatedDays: maxMode ? null : positiveNumber(row.sale_related_days),
+    maxAccesses: maxMode ? positiveNumber(row.sale_max_number) : null
+  };
+}
+
+/** Package cost typed by the operator: '' (not set) or a number with up to 2 decimals; null when invalid. */
+export function normalizePackageCost(value: unknown): string | null {
+  const raw = text(value).replace(',', '.');
+  if (!raw) return '';
+  if (!/^\d+(\.\d{1,2})?$/.test(raw)) return null;
+  return raw;
+}
+
 /* ---------------- Packages ---------------- */
 
 function parseServiceIds(value: unknown): string[] {
@@ -283,7 +344,8 @@ function mapPackageRow(row: Record<string, unknown>, listpriceId: string): Packa
     putTable: isTruthyFlag(row.put_table),
     serviceIds: parseServiceIds(row.service_ids),
     viewOrder: parseViewOrder(row.view_order),
-    packageFeature: typeof row.package_feature === 'string' ? row.package_feature : ''
+    packageFeature: typeof row.package_feature === 'string' ? row.package_feature : '',
+    packageCost: text(row.package_cost)
   };
 }
 
@@ -304,7 +366,8 @@ export async function fetchPackageByListprice(context: PackageContext, listprice
         putTable: false,
         serviceIds: [],
         viewOrder: {},
-        packageFeature: ''
+        packageFeature: '',
+        packageCost: ''
       };
 }
 
@@ -318,6 +381,7 @@ export async function upsertPackage(
     put_table: 'Y' | 'N';
     view_order: string;
     package_feature: string;
+    package_cost: string;
   }>
 ) {
   const tableName = await ensurePackageTable();
@@ -447,15 +511,16 @@ export async function fetchPackagesTable(context: PackageContext) {
   const club = clubFilter(packageColumns, context, 'p.');
   const typologyJoin = typologyTable ? `LEFT JOIN \`${typologyTable}\` t ON t.id = lp.typology_id` : '';
   const typologyName = typologyTable ? "COALESCE(t.activity_name, '')" : "''";
+  const saleSelect = await listpriceSaleSelect(listpriceTable);
   const rows = await prisma.$queryRawUnsafe<Record<string, unknown>[]>(
-    `SELECT p.id, p.listprice_id, p.package_name, p.package_feature, p.service_ids,
-            lp.subscription_name, lp.cost, lp.discount, CAST(lp.expiry_date AS CHAR) AS expiry_date, ${typologyName} AS typology_name
+    `SELECT p.id, p.listprice_id, p.package_name, p.package_feature, p.service_ids, p.package_cost,
+            lp.subscription_name, lp.cost, lp.discount, CAST(lp.expiry_date AS CHAR) AS expiry_date, ${typologyName} AS typology_name${saleSelect}
      FROM \`${packageTable}\` p
      INNER JOIN \`${listpriceTable}\` lp ON lp.id = p.listprice_id
      ${typologyJoin}
      WHERE p.user_id IN (${placeholders(context.userIds)}) ${club.sql}
        AND UPPER(p.put_table) IN ('Y', '1')
-     ORDER BY p.id ASC`,
+     ORDER BY COALESCE(p.table_order, 999999) ASC, p.id ASC`,
     ...context.userIds,
     ...club.params
   );
@@ -467,10 +532,28 @@ export async function fetchPackagesTable(context: PackageContext) {
     typologyName: text(row.typology_name),
     subscriptionName: text(row.subscription_name),
     packageFeature: sanitizePackageFeature(row.package_feature),
-    totalCost: discountedCost(row.cost, row.discount, row.expiry_date),
+    totalCost: text(row.package_cost) ? Number(text(row.package_cost)) || 0 : null,
+    reference: buildSubscriptionReference(row),
     serviceIds: parseServiceIds(row.service_ids)
   }));
   return { services, packages };
+}
+
+/** Persists the vertical order of the packages (row drag & drop on the packages table). */
+export async function updatePackageOrder(context: PackageContext, packageIds: string[]) {
+  const tableName = await ensurePackageTable();
+  let updated = 0;
+  for (const [index, id] of packageIds.entries()) {
+    if (!id) continue;
+    const count = await prisma.$executeRawUnsafe(
+      `UPDATE \`${tableName}\` SET table_order = ? WHERE id = ? AND user_id IN (${placeholders(context.userIds)})`,
+      index + 1,
+      id,
+      ...context.userIds
+    );
+    updated += Number(count);
+  }
+  return updated;
 }
 
 /* ---------------- Shareable link (Get link) ---------------- */

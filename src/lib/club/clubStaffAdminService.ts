@@ -182,7 +182,8 @@ export async function assertStaffDetailsSavable(ws: CoachWorkspace, staffId: str
   }
 }
 
-export async function saveStaffDetails(ws: CoachWorkspace, staffId: string, details: StaffDetails) {
+/** Persist staff details JSON without validation (used by archive ↔ staff sync). */
+export async function saveStaffDetailsRaw(ws: CoachWorkspace, staffId: string, details: StaffDetails) {
   await ensureTables();
   await prisma.$executeRawUnsafe(
     `INSERT INTO \`${DETAILS}\` (staff_id, workspace_kind, workspace_id, details_json, member_number, updated_at)
@@ -195,6 +196,10 @@ export async function saveStaffDetails(ws: CoachWorkspace, staffId: string, deta
     details.memberNumber || null,
     new Date(),
   );
+}
+
+export async function saveStaffDetails(ws: CoachWorkspace, staffId: string, details: StaffDetails) {
+  await saveStaffDetailsRaw(ws, staffId, details);
   const n = Number(details.memberNumber);
   if (details.isMember && details.storeMemberNumber && Number.isInteger(n) && n > 0) {
     await prisma.$executeRawUnsafe(
@@ -515,4 +520,95 @@ export async function deleteStaffRemuneration(ws: CoachWorkspace, staffId: strin
     ws.id,
   );
   if (!deleted) throw new StaffAdminError('Remuneration not found', 404);
+}
+
+/** Distinct staff ids that have at least one group assignment in this workspace. */
+export async function listStaffIdsWithGroups(ws: CoachWorkspace): Promise<Map<string, string[]>> {
+  await ensureTables();
+  const [rows, groups] = await Promise.all([
+    prisma.$queryRawUnsafe<{ staff_id: string; group_id: string }[]>(
+      `SELECT staff_id, group_id FROM \`${GROUP_ROLES}\`
+       WHERE workspace_kind = ? AND workspace_id = ?`,
+      ws.kind,
+      ws.id,
+    ),
+    listStaffGroupOptions(ws),
+  ]);
+  const groupNames = new Map(groups.map((g) => [g.id, g.name]));
+  const byStaff = new Map<string, string[]>();
+  for (const r of rows) {
+    const name = groupNames.get(r.group_id);
+    if (!name) continue;
+    const list = byStaff.get(r.staff_id) ?? [];
+    if (!list.includes(name)) list.push(name);
+    byStaff.set(r.staff_id, list);
+  }
+  return byStaff;
+}
+
+/** Remuneration counts per staff id in this workspace. */
+export async function listStaffRemunerationCounts(ws: CoachWorkspace): Promise<Map<string, number>> {
+  await ensureTables();
+  const rows = await prisma.$queryRawUnsafe<{ staff_id: string; cnt: bigint | number }[]>(
+    `SELECT staff_id, COUNT(*) AS cnt FROM \`${REMUNERATIONS}\`
+     WHERE workspace_kind = ? AND workspace_id = ?
+     GROUP BY staff_id`,
+    ws.kind,
+    ws.id,
+  );
+  return new Map(rows.map((r) => [r.staff_id, Number(r.cnt) || 0]));
+}
+
+/** Staff remunerations for Archive of Payments (Cash Out / all movements). */
+export async function listStaffArchiveCash(ws: CoachWorkspace): Promise<Record<string, unknown>[]> {
+  await ensureTables();
+  let people = new Map<string, StaffPerson>();
+  try {
+    people = await listStaffPeople(ws);
+  } catch (err) {
+    console.error('listStaffArchiveCash: listStaffPeople failed', err);
+  }
+  const rows = await prisma.$queryRawUnsafe<
+    Array<{
+      id: string;
+      staff_id: string;
+      paid_on: Date | string;
+      amount: string | number;
+      kind: string;
+      payment_type: string | null;
+      notes: string | null;
+    }>
+  >(
+    `SELECT id, staff_id, paid_on, amount, kind, payment_type, notes FROM \`${REMUNERATIONS}\`
+     WHERE workspace_kind = ? AND workspace_id = ?
+     ORDER BY paid_on DESC, created_at DESC
+     LIMIT 2000`,
+    ws.kind,
+    ws.id,
+  );
+
+  const kindLabel = (kind: string) =>
+    REMUNERATION_KINDS.find((k) => k.value === kind)?.label ?? kind;
+
+  return rows.map((r) => {
+    const person = people.get(r.staff_id);
+    const amount = Number(r.amount) || 0;
+    const label = kindLabel(r.kind);
+    return {
+      id: `staff-remun-${r.id}`,
+      name: person?.name || person?.username || 'Staff',
+      typology: 'Staff',
+      service: `Staff remuneration — ${label}`,
+      insertDate: isoDate(r.paid_on instanceof Date ? r.paid_on : new Date(r.paid_on)),
+      paid: amount,
+      value: amount,
+      rest: 0,
+      direction: 'OUT' as const,
+      payMod: r.payment_type || '-',
+      casual: r.notes || label,
+      operator: '',
+      staffId: r.staff_id,
+      remunerationId: r.id,
+    };
+  });
 }

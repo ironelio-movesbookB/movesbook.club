@@ -12,9 +12,10 @@ import {
 import {
   ShareLogo,
   SharingModal,
-  SharingSectionsPanel,
+  SharingPasswordModal,
   formatShareDate,
 } from '@/components/sharing/SharingUi';
+import ShareSettingsDialog from '@/components/sharing/ShareSettingsDialog';
 
 export type SharingNotificationsScope =
   | { type: 'mypage' }
@@ -51,86 +52,14 @@ function messageFor(req: ShareRequestView): string {
   return `A request of sharing has been sent from ${req.sender.name} in date ${created}`;
 }
 
-function SettingsDialog({
-  req,
-  editSide,
-  onClose,
-}: {
-  req: ShareRequestView;
-  editSide: ShareSide | null;
-  onClose: () => void;
-}) {
-  const [senderSections, setSenderSections] = useState(req.senderSections);
-  const [recipientSections, setRecipientSections] = useState(req.recipientSections);
-  const [saveAsDefault, setSaveAsDefault] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const editable = editSide && (req.status === 'pending' || req.status === 'accepted') ? editSide : null;
-
-  const save = async () => {
-    if (!editable) return;
-    setSaving(true);
-    setError(null);
-    try {
-      await sharingFetch(`/api/sharing/requests/${encodeURIComponent(req.id)}`, {
-        method: 'PATCH',
-        body: JSON.stringify({
-          action: 'update_sections',
-          sections: editable === 'sender' ? senderSections : recipientSections,
-          saveAsDefault,
-        }),
-      });
-      notifySharingChanged();
-      onClose();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not save');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <SharingModal title="Sharing settings" onClose={onClose} wide>
-      <SharingSectionsPanel
-        sender={req.sender}
-        recipient={req.recipient}
-        senderSections={senderSections}
-        recipientSections={recipientSections}
-        editableSide={editable}
-        onChange={(side, next) => (side === 'sender' ? setSenderSections(next) : setRecipientSections(next))}
-      />
-      {editable ? (
-        <>
-          <label className="mt-3 flex items-center gap-2 text-sm text-gray-700">
-            <input type="checkbox" checked={saveAsDefault} onChange={(e) => setSaveAsDefault(e.target.checked)} />
-            Use these sections as my default for this type of {editable === 'sender' ? 'recipient' : 'sender'}
-          </label>
-          {error ? <p className="mt-2 text-sm text-red-600">{error}</p> : null}
-          <div className="mt-4 flex justify-end gap-2">
-            <button type="button" onClick={onClose} className="rounded border border-gray-300 px-4 py-1.5 text-sm">
-              Cancel
-            </button>
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => void save()}
-              className="rounded bg-teal-700 px-4 py-1.5 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-60"
-            >
-              {saving ? 'Saving...' : 'Save'}
-            </button>
-          </div>
-        </>
-      ) : null}
-    </SharingModal>
-  );
-}
-
 /** Sharing notifications shown at the top of the central frame (My Page / My Club / My Team…). */
 export default function SharingNotifications({ scope }: { scope: SharingNotificationsScope | null }) {
   const [requests, setRequests] = useState<ShareRequestView[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [dialog, setDialog] = useState<{ req: ShareRequestView; editSide: ShareSide | null } | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<ShareRequestView | null>(null);
+  const [removeTarget, setRemoveTarget] = useState<ShareRequestView | null>(null);
 
   const scopeKey = scope ? (scope.type === 'mypage' ? 'mypage' : `${scope.kind}:${scope.id}`) : '';
 
@@ -159,7 +88,7 @@ export default function SharingNotifications({ scope }: { scope: SharingNotifica
     return () => window.removeEventListener(SHARING_CHANGED_EVENT, onChange);
   }, [load]);
 
-  const act = async (req: ShareRequestView, action: 'accept' | 'reject' | 'hide') => {
+  const act = async (req: ShareRequestView, action: 'accept' | 'reject' | 'hide' | 'cancel') => {
     setBusyId(req.id);
     setError(null);
     try {
@@ -167,6 +96,9 @@ export default function SharingNotifications({ scope }: { scope: SharingNotifica
         method: 'PATCH',
         body: JSON.stringify({ action }),
       });
+      if (action === 'cancel' || action === 'hide') {
+        setRequests((prev) => prev.filter((r) => r.id !== req.id));
+      }
       notifySharingChanged();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Action failed');
@@ -178,11 +110,13 @@ export default function SharingNotifications({ scope }: { scope: SharingNotifica
   if (requests.length === 0) return null;
 
   return (
-    <section className="mb-4 space-y-2" aria-label="Sharing notifications" data-testid="sharing-notifications">
+    <section className="mt-5 mb-4 space-y-2" aria-label="Sharing notifications" data-testid="sharing-notifications">
       {error ? <p className="text-sm text-red-600">{error}</p> : null}
       {requests.map((req) => {
         const viewerIsSender = req.viewerSide === 'sender';
         const busy = busyId === req.id;
+        const other = viewerIsSender ? req.recipient : req.sender;
+        const showAcceptedName = req.status === 'accepted';
         return (
           <div
             key={req.id}
@@ -192,11 +126,16 @@ export default function SharingNotifications({ scope }: { scope: SharingNotifica
             <ShareLogo
               party={req.sender}
               size={52}
-              onClick={() => setDialog({ req, editSide: viewerIsSender ? 'sender' : null })}
-              title={viewerIsSender ? 'Your sharing settings' : `Settings of ${req.sender.name}`}
+              onClick={() => setDialog({ req, editSide: req.viewerSide })}
+              title="Sharing settings — sections shared"
             />
             <div className="min-w-[200px] flex-1">
               <p className="text-sm text-gray-800">{messageFor(req)}</p>
+              {showAcceptedName ? (
+                <p className="mt-1 text-sm font-semibold text-yellow-500" title={other.name}>
+                  {other.name}
+                </p>
+              ) : null}
               <span
                 className={`mt-1 inline-block rounded border px-2 py-0.5 text-[11px] font-semibold ${STATUS_STYLES[req.status]}`}
               >
@@ -206,8 +145,8 @@ export default function SharingNotifications({ scope }: { scope: SharingNotifica
             <ShareLogo
               party={req.recipient}
               size={52}
-              onClick={() => setDialog({ req, editSide: viewerIsSender ? null : 'recipient' })}
-              title={viewerIsSender ? `Settings of ${req.recipient.name}` : 'Your sharing settings'}
+              onClick={() => setDialog({ req, editSide: req.viewerSide })}
+              title="Sharing settings — sections shared"
             />
             <div className="flex flex-wrap gap-2">
               {!viewerIsSender && req.status === 'pending' ? (
@@ -230,6 +169,26 @@ export default function SharingNotifications({ scope }: { scope: SharingNotifica
                   </button>
                 </>
               ) : null}
+              {viewerIsSender && req.status === 'pending' ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setCancelTarget(req)}
+                  className="rounded border border-red-600 bg-white px-3 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50 disabled:opacity-60"
+                >
+                  Remove request
+                </button>
+              ) : null}
+              {req.status === 'accepted' ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setRemoveTarget(req)}
+                  className="rounded bg-red-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-600 disabled:opacity-60"
+                >
+                  Remove
+                </button>
+              ) : null}
               {!viewerIsSender || req.status !== 'pending' ? (
                 <button
                   type="button"
@@ -245,7 +204,59 @@ export default function SharingNotifications({ scope }: { scope: SharingNotifica
         );
       })}
       {dialog ? (
-        <SettingsDialog req={dialog.req} editSide={dialog.editSide} onClose={() => setDialog(null)} />
+        <ShareSettingsDialog req={dialog.req} editSide={dialog.editSide} onClose={() => setDialog(null)} />
+      ) : null}
+      {cancelTarget ? (
+        <SharingModal title="Remove request" onClose={() => setCancelTarget(null)}>
+          <p className="text-sm text-gray-800">
+            Remove the sharing request sent to{' '}
+            <strong>{cancelTarget.recipient.name}</strong>?
+          </p>
+          <p className="mt-2 text-xs text-gray-600">
+            The recipient has not replied yet. This cannot be undone.
+          </p>
+          <div className="mt-4 flex justify-end gap-2">
+            <button
+              type="button"
+              disabled={busyId === cancelTarget.id}
+              onClick={() => setCancelTarget(null)}
+              className="rounded border border-gray-300 bg-white px-4 py-1.5 text-sm font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-60"
+            >
+              No
+            </button>
+            <button
+              type="button"
+              disabled={busyId === cancelTarget.id}
+              onClick={() => {
+                const target = cancelTarget;
+                setCancelTarget(null);
+                void act(target, 'cancel');
+              }}
+              className="rounded bg-red-600 px-4 py-1.5 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-60"
+            >
+              Yes
+            </button>
+          </div>
+        </SharingModal>
+      ) : null}
+      {removeTarget ? (
+        <SharingPasswordModal
+          title="Remove sharing"
+          message={`Enter the Club Admin password to remove the sharing with ${
+            removeTarget.viewerSide === 'sender' ? removeTarget.recipient.name : removeTarget.sender.name
+          }.`}
+          confirmLabel="Remove"
+          onClose={() => setRemoveTarget(null)}
+          onSubmit={async (password) => {
+            await sharingFetch(`/api/sharing/requests/${encodeURIComponent(removeTarget.id)}`, {
+              method: 'PATCH',
+              body: JSON.stringify({ action: 'remove', password }),
+            });
+            setRequests((prev) => prev.filter((r) => r.id !== removeTarget.id));
+            setRemoveTarget(null);
+            notifySharingChanged();
+          }}
+        />
       ) : null}
     </section>
   );

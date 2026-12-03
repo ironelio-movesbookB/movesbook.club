@@ -62,6 +62,11 @@ export function computeClubMemberCapacity(params: {
   subscriptionEndDate: Date | null;
   usersAllowanceFirst?: number | null;
   usersAllowanceRenewal?: number | null;
+  /**
+   * PCU cumulative grant (1st + renewals + staff Add manually).
+   * When set, this is the subscription side of Total available slots.
+   */
+  memberSlotsGranted?: number | null;
   /** B — renames already performed. */
   renamesUsed?: number;
   /**
@@ -79,11 +84,17 @@ export function computeClubMemberCapacity(params: {
     getMemberDatabaseAllowance(params.subscriptionSettingId, 'renewal') ??
     0;
 
-  const subscriptionAllowance =
+  const phaseAllowance =
     params.subscriptionPhase === 'renewal' ? usersAllowanceRenewal : usersAllowanceFirst;
 
+  /** Prefer PCU cumulative grant when present; else phase allotment from version. */
+  const subscriptionAllowance =
+    typeof params.memberSlotsGranted === 'number' && Number.isFinite(params.memberSlotsGranted)
+      ? params.memberSlotsGranted
+      : phaseAllowance;
+
   const unlimited = isMemberDatabaseUnlimited(subscriptionAllowance);
-  /** Total available slots (subscription allowance + purchased packs). */
+  /** Total available slots (PCU/version grant + purchased packs). */
   const membersPurchased = unlimited
     ? params.membersPurchasedBase
     : params.membersPurchasedBase + Math.max(0, subscriptionAllowance);
@@ -129,6 +140,10 @@ export function computeClubMemberCapacityFromClub(params: {
   currentMembers: number;
   membersAdded: number;
   subscriptionSettingId: number | null;
+  /** When set, Archive Total uses the admin's PCU cumulative grant. */
+  memberSlotsGranted?: number | null;
+  usersAllowanceFirst?: number | null;
+  usersAllowanceRenewal?: number | null;
 }): ClubMemberCapacityStats {
   const meta = parseClubDescriptionMeta(params.description);
   const subscriptionPhase = resolveClubMemberCapacityPhase(meta);
@@ -142,7 +157,33 @@ export function computeClubMemberCapacityFromClub(params: {
     subscriptionSettingId: params.subscriptionSettingId,
     subscriptionPhase,
     subscriptionEndDate,
+    usersAllowanceFirst: params.usersAllowanceFirst,
+    usersAllowanceRenewal: params.usersAllowanceRenewal,
+    memberSlotsGranted: params.memberSlotsGranted,
     renamesUsed: readMemberRenamesUsed(meta),
     ...(storedA !== undefined ? { renameQuotaA: storedA } : {}),
+  });
+}
+
+/** Archive capacity using the admin's PCU member-slot grant. */
+export async function computeClubMemberCapacityFromClubWithPcu(params: {
+  description: string | null | undefined;
+  createdAt?: Date | string | null;
+  currentMembers: number;
+  membersAdded: number;
+  subscriptionSettingId: number | null;
+  adminUserId: string;
+}): Promise<ClubMemberCapacityStats> {
+  const { getPcuMemberSlotsGranted } = await import('@/lib/admin/pcuMemberSlots');
+  const pcuSlots = await getPcuMemberSlotsGranted(params.adminUserId);
+  return computeClubMemberCapacityFromClub({
+    description: params.description,
+    createdAt: params.createdAt,
+    currentMembers: params.currentMembers,
+    membersAdded: params.membersAdded,
+    subscriptionSettingId: params.subscriptionSettingId,
+    memberSlotsGranted: pcuSlots?.granted ?? null,
+    usersAllowanceFirst: pcuSlots?.first ?? null,
+    usersAllowanceRenewal: pcuSlots?.renewal ?? null,
   });
 }

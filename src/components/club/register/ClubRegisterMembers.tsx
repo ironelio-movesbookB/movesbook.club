@@ -123,26 +123,27 @@ async function downloadPdf(data: RegisterResponse, tr: (text: string) => string)
   doc.setFontSize(9);
   doc.text(`${tr('Generated on')} ${formatYmd(today)}`, 14, 29);
 
-  const head = [
-    [
-      '#',
-      tr('Surname'),
-      tr('Name'),
-      tr('Tax code'),
-      tr('Date of birth'),
-      tr('Place of birth'),
-      tr('Role'),
-      tr('Member no.'),
-      tr('Since'),
-    ],
-  ];
-
   let y = 36;
   for (const section of data.sections) {
     if (y > 180) {
       doc.addPage();
       y = 16;
     }
+    const isParents = section.id === 'parents';
+    const eighthHeader = isParents ? tr('Parent of..') : tr('Member no.');
+    const head = [
+      [
+        '#',
+        tr('Surname'),
+        tr('Name'),
+        tr('Tax code'),
+        tr('Date of birth'),
+        tr('Place of birth'),
+        tr('Role'),
+        eighthHeader,
+        tr('Since'),
+      ],
+    ];
     doc.setFontSize(12);
     doc.text(`${tr(registerCategoryLabel(section.id))} (${section.people.length})`, 14, y);
     autoTable(doc, {
@@ -158,7 +159,7 @@ async function downloadPdf(data: RegisterResponse, tr: (text: string) => string)
               formatYmd(p.birthDate),
               p.birthPlace,
               p.role ? tr(p.role) : '',
-              p.memberNumber,
+              isParents ? p.parentOf || '—' : p.memberNumber,
               formatYmd(p.since),
             ])
           : [[{ content: tr('Nobody in this category.'), colSpan: 9 }]],

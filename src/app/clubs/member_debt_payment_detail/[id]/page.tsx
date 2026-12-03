@@ -296,12 +296,7 @@ export default function MemberDebtPaymentDetailPage() {
         });
       }
       setSuccess('Payment saved.');
-      if (onCancel) {
-        // Wait a brief moment to show success message before closing
-        setTimeout(() => onCancel(), 1000);
-      } else {
-        await load();
-      }
+      setTimeout(() => router.push('/clubs/member_debt_dead_line'), 1000);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Payment failed');
     } finally {

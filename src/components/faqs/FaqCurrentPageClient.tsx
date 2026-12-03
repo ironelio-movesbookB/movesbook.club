@@ -23,6 +23,9 @@ type PageData = {
 export default function FaqCurrentPageClient() {
   const searchParams = useSearchParams();
   const url = searchParams?.get('url') ?? '';
+  /** "Page linked" target: only a site path or an http(s) URL (never javascript:, data:, //host). */
+  const safePageHref =
+    (url.startsWith('/') && !url.startsWith('//')) || /^https?:\/\//i.test(url) ? url : '';
   const qLang = searchParams?.get('lang');
   const { currentLanguage } = useLanguage();
 
@@ -75,7 +78,24 @@ export default function FaqCurrentPageClient() {
       {error ? <p className="text-center text-sm text-red-700">{error}</p> : null}
       {!url ? <p className="text-center text-sm text-gray-500">No page selected.</p> : null}
       {url && data ? (
-        <FaqDisplay items={data.items} mode={data.mode} emptyText="There are no FAQs for this page yet." />
+        <FaqDisplay
+          items={data.items}
+          mode={data.mode}
+          emptyText="There are no FAQs for this page yet."
+          toolbarExtra={
+            safePageHref ? (
+            <a
+              href={safePageHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={`Open ${safePageHref} in another page`}
+              className="rounded border border-[#1a6fb5] px-6 py-1 text-sm text-[#1a6fb5] hover:bg-blue-50"
+            >
+              Page linked
+            </a>
+            ) : null
+          }
+        />
       ) : null}
     </div>
   );

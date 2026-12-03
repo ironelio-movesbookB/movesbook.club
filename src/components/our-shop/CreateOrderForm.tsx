@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, Package, Plus, Search, Trash2 } from 'lucide-react';
+import { ArrowLeft, Package, Plus, Search, Trash2, User } from 'lucide-react';
 import { shopFetch } from '@/lib/shop/browser';
 import { ShopFrame, ShopHeader } from '@/components/our-shop/pageChrome';
 import {
@@ -12,6 +12,7 @@ import {
   productInSector,
   productSectorLabel,
 } from '@/lib/shop/sectors';
+import { resolvePublicImageUrl } from '@/lib/profileImageUrl';
 
 const inputClass =
   'w-full rounded-lg border border-gray-200 bg-white px-3.5 py-3 text-sm text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-purple-500 focus:ring-2 focus:ring-purple-100';
@@ -46,7 +47,35 @@ type Buyer = {
   email: string;
   taxCode: string;
   kind: 'member' | 'customer';
+  photoUrl?: string | null;
 };
+
+function MemberThumb({ name, photoUrl }: { name: string; photoUrl?: string | null }) {
+  const resolved = resolvePublicImageUrl(photoUrl);
+  const [failed, setFailed] = useState(false);
+  const src = resolved && !failed ? resolved : null;
+  const initial = name.trim().charAt(0).toUpperCase();
+  useEffect(() => {
+    setFailed(false);
+  }, [resolved]);
+  return (
+    <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full border border-gray-200 bg-teal-50 text-xs font-semibold text-teal-800">
+      {src ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={src}
+          alt=""
+          className="h-full w-full object-cover"
+          onError={() => setFailed(true)}
+        />
+      ) : initial ? (
+        <span aria-hidden>{initial}</span>
+      ) : (
+        <User className="h-4 w-4 text-gray-400" aria-hidden />
+      )}
+    </span>
+  );
+}
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -283,7 +312,11 @@ export default function CreateOrderForm() {
         </div>
         <div className="mt-4 space-y-3">
           {lines.map((line) => (
-            <div key={line.id} className="flex items-center gap-3 rounded-xl border border-gray-200 p-3">
+            <div
+              key={line.id}
+              className="flex items-center gap-3 rounded-xl border border-amber-200 p-3"
+              style={{ backgroundColor: 'rgb(255, 255, 200)' }}
+            >
               <ProductThumb src={line.imageUrl} size="h-11 w-11" />
               <input
                 type="number"
@@ -350,7 +383,7 @@ export default function CreateOrderForm() {
                 <option value="">Select a member</option>
                 {buyers.map((buyer) => (
                   <option key={`${buyer.kind}-${buyer.id}`} value={buyer.id}>
-                    {buyer.name} {buyer.kind === 'member' ? '(member)' : '(customer)'}
+                    {buyer.name}
                   </option>
                 ))}
               </select>
@@ -384,7 +417,7 @@ export default function CreateOrderForm() {
                     key={`${buyer.kind}-${buyer.id}`}
                     className="flex items-center justify-between gap-3 rounded-lg border border-gray-200 px-3 py-2 text-sm"
                   >
-                    <span className="flex items-center gap-2">
+                    <span className="flex min-w-0 items-center gap-2">
                       <input
                         type="checkbox"
                         checked={Boolean(selectedCustomers[buyer.id])}
@@ -392,8 +425,9 @@ export default function CreateOrderForm() {
                           setSelectedCustomers((current) => ({ ...current, [buyer.id]: event.target.checked }))
                         }
                       />
-                      {buyer.name}
-                      <span className="text-xs text-gray-400">
+                      <MemberThumb name={buyer.name} photoUrl={buyer.photoUrl} />
+                      <span className="min-w-0 truncate font-medium text-gray-900">{buyer.name}</span>
+                      <span className="shrink-0 text-xs text-gray-400">
                         {buyer.kind === 'member' ? 'Member' : 'Customer'}
                       </span>
                     </span>

@@ -8,6 +8,7 @@ import ServicePaymentForm, {
 import ProcedureArchiveShell from '@/components/procedures/ProcedureArchiveShell';
 import { createProcedureClient } from '@/lib/club/procedureClient';
 import { getProcedureTabs } from '@/lib/procedures/registry';
+import { archiveScopeQuery } from '@/lib/club/archives/archiveScope';
 import { PROCEDURE_TYPE_CODES } from '@/lib/procedures/types';
 import type {
   ServiceSaleFormOptions,
@@ -97,7 +98,14 @@ export default function EventSubscriptionPaymentDetailPage() {
   }, [load]);
 
   const tabs = useMemo(
-    () => getProcedureTabs(TYPE, 'deadlines', id, purchase?.userId ?? null).filter((t) => t.id === 'deadlines'),
+    () => [
+      ...getProcedureTabs(TYPE, 'deadlines', id, purchase?.userId ?? null).filter((t) => t.id === 'deadlines'),
+      {
+        id: 'payments',
+        label: 'Payments',
+        href: `/clubs/archive_payments${archiveScopeQuery(id, purchase?.userId ?? null)}`,
+      },
+    ],
     [id, purchase?.userId],
   );
 
@@ -168,7 +176,7 @@ export default function EventSubscriptionPaymentDetailPage() {
             error={error}
             success={success}
             onSubmit={handleSubmit}
-            onCancel={() => router.push('/clubs/events/deadlines')}
+            onCancel={() => router.push('/clubs/archive_deadlines?procedureType=event_subscription')}
             operatorPassStatus={operatorPassStatus}
           />
         )}

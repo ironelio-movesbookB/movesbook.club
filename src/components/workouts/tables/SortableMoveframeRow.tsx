@@ -191,7 +191,7 @@ export default function SortableMoveframeRow({
   );
   
   const sectionColor = moveframe.section?.color || '#5b8def';
-  const sectionName = moveframe.section?.name || 'Default';
+  const sectionName = moveframe.section?.name || moveframe.sectionNameSnapshot || 'Default';
   const sportIcon = getSportIcon(moveframe.sport || 'SWIM', iconType);
   const sportName = getSportDisplayName(moveframe.sport || 'SWIM');
   
@@ -340,7 +340,7 @@ export default function SortableMoveframeRow({
       case 'code_section':
         return (
           <td key="code_section" className="border border-gray-200 px-1 py-1 text-center text-[10px]" style={isAnnotation ? { backgroundColor: annotationBgColor || '#5168c2', color: annotationTextColor || '#ffffff' } : {}}>
-            {moveframe.section?.name || 'Default'}
+            {moveframe.section?.name || moveframe.sectionNameSnapshot || 'Default'}
           </td>
         );
       

@@ -49,9 +49,18 @@ export type StaffDetails = {
   firstAidExpiry: string;
   companyRole: string;
   boardMember: boolean;
+  /**
+   * When Board member is on: include this person in “List of the Staff”.
+   * Ignored when boardMember is false.
+   */
+  putInStaffList: boolean;
   activityStart: string;
   activityEnd: string;
   volunteer: boolean;
+  /**
+   * Company role “SET AS NOT MEMBER”.
+   * When true, the employee is listed in Archive of Users → Not members (synced).
+   */
   isMember: boolean;
   memberNumber: string;
   /** Raise the club/team member counter to this number on save. */
@@ -77,6 +86,7 @@ export const EMPTY_STAFF_DETAILS: StaffDetails = {
   firstAidExpiry: '',
   companyRole: '',
   boardMember: false,
+  putInStaffList: false,
   activityStart: '',
   activityEnd: '',
   volunteer: false,
@@ -115,6 +125,7 @@ export const STAFF_DETAILS_DATE_KEYS = [
 
 export const STAFF_DETAILS_FLAG_KEYS = [
   'boardMember',
+  'putInStaffList',
   'volunteer',
   'isMember',
   'storeMemberNumber',
@@ -218,6 +229,8 @@ export type RegisterPerson = {
   memberNumber: string;
   /** yyyy-mm-dd */
   since: string;
+  /** Parents section only: display name of the athlete/member this parent is linked to. */
+  parentOf?: string;
 };
 
 export type RegisterSection = { id: RegisterCategoryId; people: RegisterPerson[] };

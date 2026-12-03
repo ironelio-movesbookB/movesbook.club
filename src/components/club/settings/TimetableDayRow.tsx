@@ -27,6 +27,17 @@ type TimetableDayRowProps = {
   onChange: (day: TimetableDaySchedule) => void;
   /** Extra control shown at the end of each slot editor row (e.g. a room picker). */
   renderSlotExtra?: (slot: TimetableSlot, index: number, update: (patch: Partial<TimetableSlot>) => void) => ReactNode;
+  /** Badge text inside a timeline cell (e.g. room initials). */
+  getSlotBadge?: (slot: TimetableSlot, index: number) => string | null | undefined;
+  /** Copy all slots of this day onto tagged days. */
+  onCopyDay?: () => void;
+  /** Copy one slot onto tagged days. */
+  onCopySlot?: (slotIndex: number) => void;
+  /** When true, show a tag control to pick copy destinations. */
+  showTag?: boolean;
+  tagged?: boolean;
+  tagDisabled?: boolean;
+  onToggleTag?: () => void;
   /** Radio group name; give each timetable on the page its own. */
   radioName?: string;
 };
@@ -54,6 +65,13 @@ export default function TimetableDayRow({
   onSelect,
   onChange,
   renderSlotExtra,
+  getSlotBadge,
+  onCopyDay,
+  onCopySlot,
+  showTag = false,
+  tagged = false,
+  tagDisabled = false,
+  onToggleTag,
   radioName = 'timetable-active-day'
 }: TimetableDayRowProps) {
   const handleToggleEnabled = (enabled: boolean) => {
@@ -114,17 +132,27 @@ export default function TimetableDayRow({
                 ((slot.rangeEnd - slot.rangeStart) / TIMETABLE_MINUTES_MAX) * 100,
                 0.5
               );
+              const badge = getSlotBadge?.(slot, index)?.trim() || '';
               return (
                 <div
                   key={`${slot.rangeStart}-${slot.rangeEnd}-${index}`}
-                  className="absolute top-0 h-full rounded-sm border border-[#5BA8E1]"
+                  className="absolute top-0 flex h-full items-center justify-center overflow-hidden rounded-sm border border-[#5BA8E1] px-0.5"
                   style={{
                     left: `${left}%`,
                     width: `${width}%`,
                     backgroundColor: slotColor(index)
                   }}
-                  title={`${slot.amTime} – ${slot.pmTime}`}
-                />
+                  title={`${slot.amTime} – ${slot.pmTime}${badge ? ` · ${badge}` : ''}`}
+                >
+                  {badge ? (
+                    <span
+                      className="max-w-full truncate text-[10px] font-bold leading-none text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.45)]"
+                      translate="no"
+                    >
+                      {badge}
+                    </span>
+                  ) : null}
+                </div>
               );
             })
           ) : (
@@ -147,13 +175,44 @@ export default function TimetableDayRow({
         >
           <Plus className="h-4 w-4" />
         </button>
-        <input
-          type="radio"
-          name={radioName}
-          checked={active}
-          onChange={onSelect}
-          className="h-4 w-4 accent-gray-900"
-        />
+
+        {showTag ? (
+          <label
+            className={`flex shrink-0 items-center gap-1 text-xs font-semibold ${
+              tagDisabled ? 'cursor-default text-violet-700' : 'cursor-pointer text-violet-800'
+            }`}
+            title={tagDisabled ? 'Source day' : 'Tag this day as a copy destination'}
+          >
+            <input
+              type="checkbox"
+              checked={tagged}
+              disabled={tagDisabled}
+              onChange={() => onToggleTag?.()}
+              className="h-4 w-4 accent-violet-700"
+            />
+            Tag
+          </label>
+        ) : (
+          <>
+            {onCopyDay && day.enabled ? (
+              <button
+                type="button"
+                onClick={onCopyDay}
+                className="shrink-0 text-xs font-semibold text-violet-700 hover:underline"
+                title="Copy all time slots of this day onto tagged days"
+              >
+                Copy
+              </button>
+            ) : null}
+            <input
+              type="radio"
+              name={radioName}
+              checked={active}
+              onChange={onSelect}
+              className="h-4 w-4 accent-gray-900"
+            />
+          </>
+        )}
       </div>
 
       {active && day.enabled && (
@@ -162,7 +221,13 @@ export default function TimetableDayRow({
             <div
               key={`editor-${index}`}
               className={`grid gap-2 md:items-center ${
-                renderSlotExtra ? 'md:grid-cols-[72px_1fr_90px_120px_200px]' : 'md:grid-cols-[72px_1fr_120px_120px]'
+                renderSlotExtra
+                  ? onCopySlot
+                    ? 'md:grid-cols-[72px_1fr_90px_auto_200px]'
+                    : 'md:grid-cols-[72px_1fr_90px_120px_200px]'
+                  : onCopySlot
+                    ? 'md:grid-cols-[72px_1fr_120px_auto]'
+                    : 'md:grid-cols-[72px_1fr_120px_120px]'
               }`}
             >
               <span className="text-xs font-semibold uppercase text-gray-500">{`Slot ${index + 1}`}</span>
@@ -202,6 +267,16 @@ export default function TimetableDayRow({
                 >
                   <Minus className="h-4 w-4" />
                 </button>
+                {onCopySlot ? (
+                  <button
+                    type="button"
+                    onClick={() => onCopySlot(index)}
+                    className="text-xs font-semibold text-violet-700 hover:underline"
+                    title="Copy this time slot onto tagged days"
+                  >
+                    Copy
+                  </button>
+                ) : null}
               </div>
               {renderSlotExtra
                 ? renderSlotExtra(slot, index, (patch) =>

@@ -393,12 +393,197 @@ export const WORKOUT_PRINT_CSS = `
   .text-left { text-align: left !important; }
 `;
 
-export function openWorkoutPrintWindow(contentHtml: string, title: string): void {
+export const GYM_SHEET_PRINT_CSS = `
+  .gsp-root { font-family: 'Segoe UI', Arial, sans-serif; color: #1f2937; }
+  .gsp-bw, .gsp-bw img { filter: grayscale(1); }
+  .gsp-empty { padding: 16pt; text-align: center; color: #64748b; font-style: italic; }
+  .gsp-sheet-header {
+    margin-bottom: 12pt;
+    border-bottom: 2px solid #f97316;
+    padding-bottom: 8pt;
+  }
+  .gsp-header-row {
+    display: grid;
+    grid-template-columns: 90pt 1fr 90pt;
+    align-items: center;
+    gap: 8pt;
+  }
+  .gsp-header-slot { min-height: 28pt; display: flex; align-items: center; gap: 6pt; }
+  .gsp-slot-topRight { justify-content: flex-end; }
+  .gsp-slot-central { justify-content: center; }
+  .gsp-logo, .gsp-athlete {
+    max-height: 42pt;
+    max-width: 80pt;
+    object-fit: contain;
+  }
+  .gsp-athlete { border-radius: 50%; width: 42pt; height: 42pt; object-fit: cover; }
+  .gsp-header-center { text-align: center; }
+  .gsp-official-name {
+    font-size: 12pt;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+  }
+  .gsp-title { font-size: 14pt; font-weight: 700; margin: 4pt 0 0; color: #111827; }
+  .gsp-athlete-name { font-size: 9pt; color: #6b7280; margin-top: 2pt; }
+  .gsp-notes-block {
+    margin: 8pt 0;
+    padding: 6pt 8pt;
+    background: #fffbeb;
+    border-left: 3px solid #f59e0b;
+    font-size: 9pt;
+  }
+  .gsp-grid { display: grid; gap: 10pt; }
+  .gsp-cols-1 { grid-template-columns: 1fr; }
+  .gsp-cols-2 { grid-template-columns: 1fr 1fr; }
+  .gsp-cols-3 { grid-template-columns: 1fr 1fr 1fr; }
+  .gsp-cell {
+    border: 1px solid #d1d5db;
+    border-radius: 6pt;
+    padding: 6pt;
+    display: flex;
+    gap: 6pt;
+    align-items: stretch;
+    page-break-inside: avoid;
+    background: #fff;
+  }
+  .gsp-m1, .gsp-m4 { display: grid; grid-template-columns: 72pt 1fr 72pt; gap: 6pt; }
+  .gsp-m2 { display: grid; grid-template-columns: 110pt 1fr; gap: 6pt; }
+  .gsp-m3 { display: grid; grid-template-columns: 64pt 1fr; gap: 6pt; }
+  .gsp-photos-pair { display: flex; flex-direction: column; gap: 4pt; }
+  .gsp-photo {
+    width: 100%;
+    height: 64pt;
+    object-fit: cover;
+    border-radius: 4pt;
+    background: #f3f4f6;
+  }
+  .gsp-photo-empty { min-height: 48pt; background: #f3f4f6; border-radius: 4pt; }
+  .gsp-details { font-size: 8.5pt; text-align: left; }
+  .gsp-ex-name { font-weight: 700; font-size: 9.5pt; margin-bottom: 2pt; }
+  .gsp-ex-meta { color: #4b5563; }
+  .gsp-ex-notes { margin-top: 3pt; font-size: 8pt; color: #6b7280; }
+  .gsp-ex-desc { margin-top: 4pt; font-size: 8pt; color: #374151; }
+  .gsp-m4-mid { text-align: left; }
+  .gsp-muscle-col { display: flex; flex-direction: column; gap: 2pt; }
+  .gsp-muscle-legend { font-size: 7pt; text-align: center; color: #6b7280; }
+
+  .wgsp-root { font-family: 'Segoe UI', Arial, sans-serif; color: #111827; }
+  .wgsp-bw, .wgsp-bw img { filter: grayscale(1); }
+  .wgsp-empty { padding: 20pt; text-align: center; color: #64748b; }
+  .wgsp-page { padding: 8pt 4pt 12pt; }
+  .wgsp-page-break { page-break-after: always; break-after: page; }
+  .wgsp-header { margin-bottom: 12pt; border-bottom: 2px solid #f97316; padding-bottom: 8pt; }
+  .wgsp-header-row1 {
+    display: grid;
+    grid-template-columns: 90pt 1fr 90pt;
+    align-items: center;
+    gap: 8pt;
+    margin-bottom: 6pt;
+  }
+  .wgsp-header-slot { min-height: 28pt; display: flex; align-items: center; gap: 6pt; }
+  .wgsp-slot-topRight { justify-content: flex-end; }
+  .wgsp-slot-central { justify-content: center; }
+  .wgsp-logo, .wgsp-athlete {
+    max-height: 42pt;
+    max-width: 80pt;
+    object-fit: contain;
+  }
+  .wgsp-athlete { border-radius: 50%; width: 42pt; height: 42pt; object-fit: cover; }
+  .wgsp-header-center { text-align: center; }
+  .wgsp-official-name {
+    font-size: 14pt;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+  }
+  .wgsp-week-label { font-size: 10pt; color: #4b5563; margin-top: 2pt; }
+  .wgsp-header-row2 { font-size: 9pt; color: #6b7280; }
+  .wgsp-days { display: flex; flex-direction: column; gap: 14pt; }
+  .wgsp-day {
+    page-break-inside: avoid;
+    background: #f9fafb;
+    border-radius: 4pt;
+    overflow: hidden;
+    padding-bottom: 8pt;
+  }
+  .wgsp-day:nth-child(even) { background: #fff7ed; }
+  .wgsp-day-banner {
+    display: grid;
+    grid-template-columns: 100pt 1fr;
+    gap: 10pt;
+    align-items: center;
+    margin-bottom: 8pt;
+    min-height: 72pt;
+  }
+  .wgsp-day-banner-text { padding-right: 8pt; }
+  .wgsp-day-hero {
+    background: #e5e7eb;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 72pt;
+  }
+  .wgsp-day-hero img {
+    width: 100%;
+    height: 72pt;
+    object-fit: cover;
+  }
+  .wgsp-day-hero-placeholder {
+    width: 100%;
+    height: 72pt;
+    background: linear-gradient(135deg, #fb923c 0%, #ea580c 100%);
+    opacity: 0.35;
+  }
+  .wgsp-day-title {
+    margin: 0 0 2pt;
+    font-size: 16pt;
+    font-weight: 700;
+    font-style: italic;
+    color: #ea580c;
+    font-family: Georgia, 'Times New Roman', serif;
+  }
+  .wgsp-day-focus {
+    font-size: 10pt;
+    font-weight: 700;
+    color: #ea580c;
+  }
+  .wgsp-day-modality { padding: 8pt; }
+  .wgsp-day-modality .gsp-root { padding: 0 4pt; }
+  .wgsp-footer {
+    margin-top: 14pt;
+    padding-top: 8pt;
+    border-top: 1px solid #e5e7eb;
+    font-size: 8.5pt;
+    color: #4b5563;
+  }
+  .wgsp-footer-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10pt 16pt;
+    margin-bottom: 6pt;
+  }
+  .wgsp-week-note {
+    background: #fffbeb;
+    border-left: 3px solid #f59e0b;
+    padding: 6pt 8pt;
+  }
+  @media print {
+    .wgsp-page-break { page-break-after: always; break-after: page; }
+    .wgsp-day { page-break-inside: avoid; }
+  }
+`;
+
+export function openWorkoutPrintWindow(
+  contentHtml: string,
+  title: string,
+  extraCss = ''
+): void {
   const printWindow = window.open('', '_blank', 'width=900,height=700');
   if (!printWindow) return;
   printWindow.document.write(`<!DOCTYPE html>
 <html><head><meta charset="utf-8"/><title>${title}</title>
-<style>${WORKOUT_PRINT_CSS}</style></head>
+<style>${WORKOUT_PRINT_CSS}${extraCss}</style></head>
 <body>${contentHtml}</body></html>`);
   printWindow.document.close();
   printWindow.focus();

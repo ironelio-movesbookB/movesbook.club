@@ -32,11 +32,14 @@ import {
 import AdminPasswordConfirmModal from '@/components/club/AdminPasswordConfirmModal';
 import EditReceiptModal from '@/components/club/archives/EditReceiptModal';
 import SendReceiptPdfModal from '@/components/procedures/SendReceiptPdfModal';
+import { ViewPdfRowButton } from '@/components/procedures/ArchiveRowActions';
+import { openReceiptPdf } from '@/lib/club/receiptPdfClient';
 
 function mapReceipt(
   r: ServiceSaleReceipt,
   onEdit: (r: ServiceSaleReceipt) => void,
-  onDelete: (id: string) => void
+  onDelete: (id: string) => void,
+  onView: (id: string) => void
 ): Member {
   return {
     id: r.id,
@@ -52,6 +55,7 @@ function mapReceipt(
     casual: r.annotations,
     operator: r.operatorName,
     isDuplicate: r.isDuplicate,
+    view: <ViewPdfRowButton onClick={() => onView(r.id)} />,
     edit: (
       <button
         type="button"
@@ -131,6 +135,11 @@ function ServiceReceiptsInner() {
             (id) => {
               setDeleteTargetIds([id]);
               setShowDeletePasswordModal(true);
+            },
+            (id) => {
+              void openReceiptPdf(id).catch((e: unknown) =>
+                setError(e instanceof Error ? e.message : 'Could not open the PDF')
+              );
             }
           )
         )
@@ -294,6 +303,7 @@ function ServiceReceiptsInner() {
           defaultTotal={taxTarget.paymentIn}
           defaultResidual={taxTarget.residualDebt}
           saveLabel="Save document"
+          savedReceipt
           initial={{
             documentType: taxTarget.documentType,
             documentNumber: taxTarget.documentNumber,

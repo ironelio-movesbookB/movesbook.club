@@ -200,3 +200,90 @@ export async function listTeamMemberFavouriteIds(teamId: string): Promise<string
   );
   return rows.map((r) => String(r.member_id));
 }
+
+
+/** Replace which team archive groups this member belongs to. */
+export async function setTeamMemberGroupIds(
+  teamId: string,
+  memberId: string,
+  groupIds: string[],
+): Promise<string[]> {
+  await ensureTables();
+  const valid = await validateTeamMemberIds(teamId, [memberId]);
+  if (valid.length === 0) throw new Error('Member not found on this team');
+
+  const groupRows = await prisma.$queryRawUnsafe<{ id: string }[]>(
+    `SELECT id FROM \`${GROUPS}\` WHERE team_id = ?`,
+    teamId,
+  );
+  const allowed = new Set(groupRows.map((r) => String(r.id)));
+  const next = [...new Set(groupIds.map(String).filter((id) => allowed.has(id)))];
+
+  const currentRows = await prisma.$queryRawUnsafe<{ group_id: string }[]>(
+    `SELECT m.group_id FROM \`${GROUP_MEMBERS}\` m
+     INNER JOIN \`${GROUPS}\` g ON g.id = m.group_id
+     WHERE g.team_id = ? AND m.member_id = ?`,
+    teamId,
+    memberId,
+  );
+  const current = new Set(currentRows.map((r) => String(r.group_id)));
+  const nextSet = new Set(next);
+  const toRemove = [...current].filter((id) => !nextSet.has(id));
+  const toAdd = next.filter((id) => !current.has(id));
+
+  for (const groupId of toRemove) {
+    await prisma.$executeRawUnsafe(
+      `DELETE FROM \`${GROUP_MEMBERS}\` WHERE group_id = ? AND member_id = ?`,
+      groupId,
+      memberId,
+    );
+  }
+  for (const groupId of toAdd) {
+    await prisma.$executeRawUnsafe(
+      `INSERT IGNORE INTO \`${GROUP_MEMBERS}\` (group_id, member_id) VALUES (?, ?)`,
+      groupId,
+      memberId,
+    );
+  }
+  return next;
+}
+
+export async function removeTeamMemberFromGroup(
+  teamId: string,
+  groupId: string,
+  memberId: string,
+): Promise<boolean> {
+  await ensureTables();
+  const group = await getTeamMemberGroup(teamId, groupId);
+  if (!group) return false;
+  const changed = await prisma.$executeRawUnsafe(
+    `DELETE FROM \`${GROUP_MEMBERS}\` WHERE group_id = ? AND member_id = ?`,
+    groupId,
+    memberId,
+  );
+  return Number(changed) > 0;
+}
+
+/** Map memberId → group ids for members of this team. */
+export async function mapTeamMemberGroupIds(
+  teamId: string,
+  memberIds: string[],
+): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>();
+  if (memberIds.length === 0) return out;
+  await ensureTables();
+  const rows = await prisma.$queryRawUnsafe<{ group_id: string; member_id: string }[]>(
+    `SELECT m.group_id, m.member_id FROM \`${GROUP_MEMBERS}\` m
+     INNER JOIN \`${GROUPS}\` g ON g.id = m.group_id
+     WHERE g.team_id = ? AND m.member_id IN (${memberIds.map(() => '?').join(', ')})`,
+    teamId,
+    ...memberIds,
+  );
+  for (const row of rows) {
+    const mid = String(row.member_id);
+    const list = out.get(mid) ?? [];
+    list.push(String(row.group_id));
+    out.set(mid, list);
+  }
+  return out;
+}

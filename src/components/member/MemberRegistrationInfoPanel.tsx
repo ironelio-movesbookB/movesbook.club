@@ -18,6 +18,7 @@ import {
   type RegistrationUserType,
 } from '@/lib/registration/waysToGetStarted';
 import type { MemberRegistrationInfoPayload } from '@/lib/registration/memberRegistrationInfo';
+import { reloadPackageSettingsFromStorage } from '@/lib/admin/packageSettingsMock';
 
 type MemberRegistrationInfoPanelProps = {
   embedded?: boolean;
@@ -42,6 +43,7 @@ export default function MemberRegistrationInfoPanel({
       setLoading(true);
       setError(null);
       try {
+        reloadPackageSettingsFromStorage();
         const token = localStorage.getItem('token');
         const res = await fetch('/api/user/member-registration-info', {
           cache: 'no-store',
@@ -274,7 +276,16 @@ export default function MemberRegistrationInfoPanel({
                         </td>
                         <td className="px-3 py-3 text-center align-middle">
                           {enabled ? (
-                            <Check className="mx-auto h-5 w-5 text-[#5cb85c] stroke-[3]" />
+                            pkg.publishMarkText?.trim() ? (
+                              <span
+                                className="mx-auto inline-block max-w-[5.5rem] truncate text-sm font-bold text-[#5cb85c]"
+                                title={pkg.publishMarkText.trim()}
+                              >
+                                {pkg.publishMarkText.trim()}
+                              </span>
+                            ) : (
+                              <Check className="mx-auto h-5 w-5 text-[#5cb85c] stroke-[3]" />
+                            )
                           ) : (
                             <X className="mx-auto h-5 w-5 text-white/40 stroke-[3]" />
                           )}

@@ -8,6 +8,8 @@ type Props = {
   value: ClubCoachInput;
   onChange: (patch: Partial<ClubCoachInput>) => void;
   disabled?: boolean;
+  /** Hide Email when the parent form already collects it (e.g. coach invite registration). */
+  hideEmail?: boolean;
 };
 
 const inputClass =
@@ -23,7 +25,7 @@ function Field({ label, required, children, className = '' }: { label: string; r
   );
 }
 
-export default function CoachFields({ value, onChange, disabled }: Props) {
+export default function CoachFields({ value, onChange, disabled, hideEmail }: Props) {
   const text = (key: keyof ClubCoachInput, opts: { type?: string; placeholder?: string; maxLength?: number } = {}) => (
     <input
       type={opts.type ?? 'text'}
@@ -42,7 +44,9 @@ export default function CoachFields({ value, onChange, disabled }: Props) {
         <Field label="Surname" required>{text('surname', { maxLength: 120 })}</Field>
         <Field label="Name" required>{text('firstName', { maxLength: 120 })}</Field>
         <Field label="Tax code" required>{text('taxCode', { maxLength: 40 })}</Field>
-        <Field label="Email">{text('email', { type: 'email', maxLength: 191 })}</Field>
+        {!hideEmail ? (
+          <Field label="Email">{text('email', { type: 'email', maxLength: 191 })}</Field>
+        ) : null}
         <Field label="Phone">{text('phone', { type: 'tel', maxLength: 60 })}</Field>
         <Field label="Date of birth" required>{text('birthDate', { type: 'date' })}</Field>
         <Field label="Membership number" className="md:col-span-2">{text('membershipNumber', { maxLength: 80 })}</Field>

@@ -767,6 +767,7 @@ export async function registerForEvent(
         if (link && payChoice === 'later' && email) {
           await emailEventPayLink({
             to: email,
+            entityId: ws.id,
             entityName: await workspaceName(ws),
             memberUserId: memberUserId || deadline.ownerId,
             amount: amountDue,

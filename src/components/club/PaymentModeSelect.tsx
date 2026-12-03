@@ -2,8 +2,11 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import {
+  deskPaymentFormOptions,
   normalizePaymentTypeValue,
   OTHERS_PAYMENT_OPTION,
+  PAY_BY_LINK_METHOD,
+  PAY_BY_LINK_OPTION,
   PAY_MODE_TONE_COLOR,
   PAYMENT_TYPE_OPTIONS,
   payModeTone,
@@ -31,10 +34,21 @@ type Props = {
   extraOptions?: { value: string; label: string }[];
   /** Shown greyed out and not selectable. */
   disabledMethods?: string[];
+  /**
+   * Desk catalog for Orders / product payment / member debt:
+   * fixed order, always-on POS / credit voucher / pay with link,
+   * plus enabled member payment methods.
+   */
+  deskCatalog?: boolean;
+  includeCollectOnSite?: boolean;
+  stripeEnabled?: boolean;
+  /** Adds "Pay by link" (the payer picks Stripe, PayPal or Satispay on the pay page). */
+  payByLink?: boolean;
 };
 
 /**
  * Shows up to 5 tagged default methods, plus "Others" to reveal the rest.
+ * With deskCatalog, uses the desk payment form order instead.
  */
 export default function PaymentModeSelect({
   value,
@@ -47,13 +61,40 @@ export default function PaymentModeSelect({
   allowedMethods,
   extraOptions = [],
   disabledMethods = [],
+  deskCatalog = false,
+  includeCollectOnSite = false,
+  stripeEnabled = false,
+  payByLink = false,
 }: Props) {
-  const optionProps = (method: string) =>
-    disabledMethods.includes(method)
-      ? { disabled: true, style: { color: '#9ca3af' } }
-      : { style: toneStyle(method) };
-  const locked = Array.isArray(allowedMethods);
-  const normalizedValue = locked ? value : normalizePaymentTypeValue(value) || value;
+  // Keep settings colors (black / red / blue) even when a method is not selectable.
+  const optionProps = (method: string) => ({
+    disabled: disabledMethods.includes(method),
+    style: {
+      ...toneStyle(method),
+      ...(disabledMethods.includes(method) ? { opacity: 0.55 } : null),
+    },
+  });
+
+  const deskOptions = useMemo(() => {
+    if (!deskCatalog) return [];
+    const options = deskPaymentFormOptions({
+      enabledMethods: allowedMethods,
+      stripeEnabled:
+        stripeEnabled ||
+        extraOptions.some((option) => option.value === 'stripe') ||
+        (Array.isArray(allowedMethods) && allowedMethods.includes('stripe')),
+      includeCollectOnSite,
+    });
+    for (const extra of extraOptions) {
+      if (!options.some((option) => option.value === extra.value)) {
+        options.push(extra);
+      }
+    }
+    return options;
+  }, [deskCatalog, allowedMethods, stripeEnabled, includeCollectOnSite, extraOptions]);
+
+  const locked = !deskCatalog && Array.isArray(allowedMethods);
+  const normalizedValue = locked || deskCatalog ? value : normalizePaymentTypeValue(value) || value;
   const lockedOptions = useMemo(() => {
     if (!locked) return [];
     const allowed = new Set(allowedMethods);
@@ -69,8 +110,11 @@ export default function PaymentModeSelect({
     return known;
   }, [locked, allowedMethods, extraOptions]);
   const { defaults, others } = useMemo(
-    () => (locked ? { defaults: [], others: [] } : splitPaymentMethodsForForm(defaultPaymentMethods)),
-    [defaultPaymentMethods, locked],
+    () =>
+      locked || deskCatalog
+        ? { defaults: [], others: [] }
+        : splitPaymentMethodsForForm(defaultPaymentMethods),
+    [defaultPaymentMethods, locked, deskCatalog],
   );
 
   const valueInOthers = Boolean(
@@ -106,7 +150,18 @@ export default function PaymentModeSelect({
       value={selectValue}
       onChange={(e) => handleChange(e.target.value)}
     >
-      {allowEmpty ? <option value="" style={toneStyle('')}>select</option> : null}
+      {allowEmpty ? (
+        <option value="" style={toneStyle('')}>
+          select
+        </option>
+      ) : null}
+      {deskCatalog
+        ? deskOptions.map((m) => (
+            <option key={m.value} value={m.value} {...optionProps(m.value)}>
+              {m.label}
+            </option>
+          ))
+        : null}
       {locked
         ? lockedOptions.map((m) => (
             <option key={m.value} value={m.value} {...optionProps(m.value)}>
@@ -114,25 +169,30 @@ export default function PaymentModeSelect({
             </option>
           ))
         : null}
-      {!locked
+      {!locked && !deskCatalog
         ? defaults.map((m) => (
             <option key={m.value} value={m.value} {...optionProps(m.value)}>
               {m.label}
             </option>
           ))
         : null}
-      {!locked && others.length > 0 ? (
+      {!locked && !deskCatalog && others.length > 0 ? (
         <option value={OTHERS_PAYMENT_OPTION} style={toneStyle('')}>
           Others
         </option>
       ) : null}
-      {!locked && showOthers
+      {!locked && !deskCatalog && showOthers
         ? others.map((m) => (
             <option key={`other-${m.value}`} value={m.value} {...optionProps(m.value)}>
               {m.label}
             </option>
           ))
         : null}
+      {payByLink || normalizedValue === PAY_BY_LINK_METHOD ? (
+        <option value={PAY_BY_LINK_METHOD} {...optionProps(PAY_BY_LINK_METHOD)}>
+          {PAY_BY_LINK_OPTION.label}
+        </option>
+      ) : null}
     </select>
   );
 }

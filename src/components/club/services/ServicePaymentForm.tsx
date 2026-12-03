@@ -34,6 +34,8 @@ import PaymentLinkChannelModal, {
 } from "@/components/club/PaymentLinkChannelModal";
 import {
   blockedPayModesFor,
+  EXTERNAL_VERIFY_METHODS,
+  PAY_BY_LINK_METHOD,
   PAY_LINK_METHODS,
   PAYMENT_TYPE_OPTIONS,
   SHARE_ONLINE_PAY_MODES,
@@ -43,6 +45,9 @@ import { useClubEnabledPaymentMethods } from "@/lib/club/useClubEnabledPaymentMe
 import { resolvePublicImageUrl } from "@/lib/profileImageUrl";
 import { fetchMemberCreditReceiptPreview } from "@/lib/club/memberCreditReceiptClient";
 import { printAcceptanceReceipt } from "@/components/procedures/printAcceptanceReceipt";
+import { SIGNED_RECEIPT_DOCUMENT_TYPE } from "@/lib/procedures/taxDocumentDefaults";
+import ProductCountPopup from "@/components/club/products/ProductCountPopup";
+import { displaySellingNumber } from "@/lib/shop/sellingNumber";
 
 const SHARE_PAY_EXTRA_OPTIONS = SHARE_ONLINE_PAY_MODES.map((value) => ({
   value,
@@ -138,6 +143,16 @@ function toYmd(iso: string | null | undefined): string {
     return `${y}-${m}-${day}`;
   }
   return "";
+}
+
+/** Accepts "12,5" or "12.50": comma becomes a dot, at most 2 decimals. */
+function normalizeDecimalInput(raw: string): string {
+  const cleaned = raw.replace(/,/g, ".").replace(/[^\d.]/g, "");
+  const dot = cleaned.indexOf(".");
+  if (dot < 0) return cleaned;
+  const whole = cleaned.slice(0, dot) || "0";
+  const decimals = cleaned.slice(dot + 1).replace(/\./g, "").slice(0, 2);
+  return `${whole}.${decimals}`;
 }
 
 function formatAmountPaidInput(
@@ -249,8 +264,13 @@ export default function ServicePaymentForm({
 }: Props) {
   const isMemberCreditPayment = procedureType === "member_credit";
   const isExpensePayment = procedureType === "expense";
+  const isProductSale =
+    procedureType === "product_sale" ||
+    String(purchase.typology || "").toUpperCase() === "PURCHASE PRODUCTS";
   const showTaxDocument = !disableReceipt && !isExpensePayment && !isMemberCreditPayment;
-  const sectionLabel = `${purchase.sectorName}-${purchase.serviceName}`;
+  const sectionLabel = isProductSale
+    ? purchase.sectorName || "Shop"
+    : `${purchase.sectorName}-${purchase.serviceName}`;
   const multiDeadlineMode = extraPurchases.length > 0;
   const allPurchases = useMemo(
     () => [purchase, ...extraPurchases.filter((p) => p.id !== purchase.id)],
@@ -317,12 +337,13 @@ export default function ServicePaymentForm({
 
   useEffect(() => {
     if (!enabledMethods) return;
-    const choices = stripeEnabled
+    const choices: string[] = stripeEnabled
       ? [...enabledMethods, "stripe"]
       : [...enabledMethods];
-    if (choices.includes(payMode as (typeof choices)[number])) return;
+    if (!isExpensePayment) choices.push(PAY_BY_LINK_METHOD);
+    if (choices.includes(payMode)) return;
     setPayMode(choices[0] ?? "");
-  }, [enabledMethods, stripeEnabled, payMode]);
+  }, [enabledMethods, stripeEnabled, payMode, isExpensePayment]);
 
   useEffect(() => {
     if (prevPassStatus.current !== operatorPassStatus) {
@@ -402,6 +423,9 @@ export default function ServicePaymentForm({
     disabled: boolean;
     label?: string;
     recordId: string;
+    sellingNumber?: string;
+    productCount?: number;
+    purchaseLines?: ServiceSalePurchase["purchaseLines"];
   };
 
   const installmentRows = useMemo((): DeadlineListRow[] => {
@@ -417,8 +441,17 @@ export default function ServicePaymentForm({
           createdAt: p.createdAt ?? null,
           paid: p.pay,
           disabled: false,
-          label: `${p.sectorName}-${p.serviceName}`,
+          label:
+            String(p.typology || '').toUpperCase() === 'PURCHASE PRODUCTS'
+              ? `${p.sectorName || 'Shop'} · Selling`
+              : `${p.sectorName}-${p.serviceName}`,
           recordId: p.id,
+          sellingNumber:
+            String(p.typology || '').toUpperCase() === 'PURCHASE PRODUCTS'
+              ? displaySellingNumber(p.sellingNumber || p.serviceName) || '-'
+              : undefined,
+          productCount: p.productCount,
+          purchaseLines: p.purchaseLines,
         }));
     } else if (installments.length > 0) {
       rows = installments.map((row) => ({
@@ -626,11 +659,13 @@ export default function ServicePaymentForm({
   }
 
   function clampAmountPaid(raw: string): string {
-    const n = Number(raw);
+    const cleaned = normalizeDecimalInput(raw);
+    if (cleaned === "") return "";
+    const n = Number(cleaned);
     if (!Number.isFinite(n) || n < 0) return "0";
     const max = selectedTotalRest;
     if (n > max) return String(Number(max.toFixed(2)));
-    return String(n);
+    return cleaned;
   }
 
   function handleAmountPaidBlur(raw: string) {
@@ -650,7 +685,7 @@ export default function ServicePaymentForm({
   }
 
   function handlePayWithChange(raw: string) {
-    setPayWith(raw);
+    setPayWith(normalizeDecimalInput(raw));
     setCalculatedRestGive(null);
   }
 
@@ -912,6 +947,10 @@ export default function ServicePaymentForm({
       );
       return;
     }
+    if (!isExpensePayment && payWithAmount > 0 && payWithAmount + 0.0001 < paidAmount) {
+      setInstallmentError("Pay with cannot be less than Amount paid.");
+      return;
+    }
     if (!payMode) {
       setInstallmentError("Please select pay mode.");
       return;
@@ -947,9 +986,11 @@ export default function ServicePaymentForm({
       return;
     }
 
-    const onlinePay =
-      procedureType !== "expense" && PAY_LINK_METHODS.includes(payMode);
-    if (onlinePay) {
+    const needsSendModule =
+      procedureType !== "expense" &&
+      (PAY_LINK_METHODS.includes(payMode) ||
+        EXTERNAL_VERIFY_METHODS.includes(payMode));
+    if (needsSendModule) {
       if (!purchase.userId) {
         setInstallmentError(
           "This selling has no member. Pick a member before sharing a payment link.",
@@ -987,7 +1028,7 @@ export default function ServicePaymentForm({
       restGive,
       taxDocument: showTaxDocument ? (taxDocument ?? undefined) : undefined,
       // Receipt is only tagged in the modal; real save happens on Confirm.
-      createReceipt: showTaxDocument && Boolean(taxDoc && taxDocument),
+      createReceipt: showTaxDocument && Boolean(taxDoc),
       receiptNumber: taxDocument?.documentNumber || undefined,
       receiptAnnotations: taxDocument?.causal || undefined,
       receiptDocumentType: taxDocument?.documentType || undefined,
@@ -1020,12 +1061,13 @@ export default function ServicePaymentForm({
         lines: linkRequest.lines,
         channel,
         email,
+        // Tax doc ticked → always ask for a receipt when the member pays (modal optional).
         receipt:
-          showTaxDocument && taxDoc && taxDocument
+          showTaxDocument && taxDoc
             ? {
-                documentType: taxDocument.documentType,
-                documentNumber: taxDocument.documentNumber,
-                annotations: taxDocument.causal,
+                documentType: taxDocument?.documentType || undefined,
+                documentNumber: taxDocument?.documentNumber || undefined,
+                annotations: taxDocument?.causal || description.trim() || undefined,
                 serviceName: purchase.serviceName,
               }
             : null,
@@ -1115,14 +1157,25 @@ export default function ServicePaymentForm({
     installmentRows.find(
       (row) => row.id === selectedInstallmentId && row.id !== "current",
     ) ?? null;
-  /** Divide only applies to one saved deadline, never the fallback current row. */
+  const selectedRest =
+    installmentRows.find((row) => row.id === selectedInstallmentId)?.balance ?? 0;
+  const selectedFullyPaid = selectedRest <= 0;
+  /** Divide only applies to one saved deadline with Rest > 0. */
   const canDivideDeadline =
     !multiDeadlineMode &&
     selectedInstallmentIds.size === 1 &&
-    Boolean(selectedDivideRow);
+    Boolean(selectedDivideRow) &&
+    !selectedFullyPaid;
   /** Add new is independent of the selection — it creates a deadline from scratch. */
   const canAddNewDeadline = !multiDeadlineMode;
-  const canModifyDelete =
+  const canModifyDeadline =
+    !multiDeadlineMode &&
+    Boolean(selectedInstallmentId) &&
+    selectedInstallmentId !== "current" &&
+    selectedInstallmentIds.size === 1 &&
+    !selectedFullyPaid;
+  /** When Rest = 0, Divide/Modify off; Delete (admin password) and Add new stay on. */
+  const canDeleteDeadline =
     !multiDeadlineMode &&
     Boolean(selectedInstallmentId) &&
     selectedInstallmentId !== "current" &&
@@ -1224,9 +1277,19 @@ export default function ServicePaymentForm({
                       >
                         {multiDeadlineMode || row.label ? (
                           <>
-                            <span className="font-semibold text-red-600">
-                              {row.label || sectionLabel}
-                            </span>
+                            {row.sellingNumber ? (
+                              <span className="font-semibold text-red-600">
+                                {row.label || `${sectionLabel} · Selling`}{" "}
+                                <ProductCountPopup
+                                  count={row.productCount ?? 0}
+                                  lines={row.purchaseLines ?? []}
+                                />
+                              </span>
+                            ) : (
+                              <span className="font-semibold text-red-600">
+                                {row.label || sectionLabel}
+                              </span>
+                            )}
                             <div className="mt-0.5 text-gray-700">
                               Expire date of{" "}
                               <span className="text-blue-500">
@@ -1241,6 +1304,35 @@ export default function ServicePaymentForm({
                                 {formatEuro(row.balance)}
                               </span>
                             </div>
+                          </>
+                        ) : isProductSale ? (
+                          <>
+                            Purchase in section{" "}
+                            <strong className="text-red-600">{sectionLabel}</strong>
+                            {" · "}
+                            <span className="font-semibold text-red-600">
+                              No. of selling{" "}
+                              <ProductCountPopup
+                                count={purchase.productCount ?? 0}
+                                lines={purchase.purchaseLines ?? []}
+                              />
+                            </span>
+                            <ul className="mt-1 ml-2 text-gray-600">
+                              <li>
+                                Expire date of{" "}
+                                <span className="text-blue-500">
+                                  {formatDeadlineWhen(
+                                    row.expireDate,
+                                    row.paymentDate,
+                                    row.createdAt,
+                                  )}
+                                </span>{" "}
+                                of {formatEuro(row.balance + row.paid)} Rest{" "}
+                                <span className="text-red-600">
+                                  {formatEuro(row.balance)}
+                                </span>
+                              </li>
+                            </ul>
                           </>
                         ) : (
                           <>
@@ -1290,7 +1382,7 @@ export default function ServicePaymentForm({
                 <button
                   type="button"
                   onClick={handleModifyInstallment}
-                  disabled={!canModifyDelete}
+                  disabled={!canModifyDeadline}
                   className="min-h-[34px] rounded-sm bg-[#1389c7] px-3 py-1.5 text-sm font-semibold text-white hover:bg-[#0877b1] disabled:cursor-not-allowed disabled:bg-gray-300 disabled:text-gray-500"
                 >
                   Modify
@@ -1298,7 +1390,7 @@ export default function ServicePaymentForm({
                 <button
                   type="button"
                   onClick={handleDeleteInstallment}
-                  disabled={!canModifyDelete}
+                  disabled={!canDeleteDeadline}
                   className="min-h-[34px] rounded-sm bg-[#d32f2f] px-3 py-1.5 text-sm font-semibold text-white hover:bg-[#b71c1c] disabled:cursor-not-allowed disabled:bg-gray-300 disabled:text-gray-500"
                 >
                   Delete
@@ -1443,10 +1535,9 @@ export default function ServicePaymentForm({
             <div className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
               <input
                 id="servicePaymentAmountPaid"
-                type="number"
-                min="0"
-                step="0.01"
-                max={selectedTotalRest}
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
                 className={`h-10 min-w-0 ${procedureHighlightInputClass}`}
                 style={{ backgroundColor: "#fff984" }}
                 readOnly={isExpensePayment}
@@ -1462,10 +1553,25 @@ export default function ServicePaymentForm({
                 defaultPaymentMethods={defaultPaymentMethods}
                 allowedMethods={enabledMethods}
                 disabledMethods={blockedPayModes}
-                extraOptions={[
-                  ...SHARE_PAY_EXTRA_OPTIONS,
-                  ...(stripeEnabled ? [{ value: "stripe", label: "Stripe" }] : []),
-                ]}
+                deskCatalog={
+                  procedureType === "product_sale" ||
+                  procedureType === "member_debt" ||
+                  procedureType === "service_sale"
+                }
+                stripeEnabled={stripeEnabled}
+                extraOptions={
+                  procedureType === "product_sale" ||
+                  procedureType === "member_debt" ||
+                  procedureType === "service_sale"
+                    ? []
+                    : [
+                        ...SHARE_PAY_EXTRA_OPTIONS,
+                        ...(stripeEnabled
+                          ? [{ value: "stripe", label: "Stripe" }]
+                          : []),
+                      ]
+                }
+                payByLink={!isExpensePayment}
               />
               {isExpensePayment ? (
                 <div className="min-w-0 space-y-2 lg:col-span-2">
@@ -1670,9 +1776,8 @@ export default function ServicePaymentForm({
                     type="checkbox"
                     checked={taxDoc}
                     onChange={(e) => {
-                      const checked = e.target.checked;
-                      setTaxDoc(checked);
-                      if (!checked) setTaxDocument(null);
+                      // Keep the drafted tax document when unticked so re-checking restores it.
+                      setTaxDoc(e.target.checked);
                     }}
                   />
                   <span>Tax doc</span>
@@ -1831,13 +1936,13 @@ export default function ServicePaymentForm({
             )}
             <label className="flex min-w-0 flex-col">
               <span className="mb-1 block min-h-[1.25rem] text-gray-600">
-                Rest after payment
+                {isExpensePayment ? "Rest after" : "Rest after payment"}
               </span>
               <div
                 className={`flex h-10 items-center rounded-md border border-gray-300 px-3 ${procedureInputClass}`}
                 style={{ backgroundColor: "#d3f07b" }}
               >
-                {formatEuro(restAfterTotal)}
+                {formatEuro(isExpensePayment ? restAfterTotal : restGive)}
               </div>
             </label>
           </div>
@@ -1915,8 +2020,24 @@ export default function ServicePaymentForm({
           memberName={purchase.memberName}
           defaultCausal={description}
           defaultTotal={paidAmount}
+          defaultPaid={paidAmount}
           defaultResidual={overallNewRest}
-          initial={taxDocument ?? undefined}
+          initial={
+            taxDocument
+              ? {
+                  ...taxDocument,
+                  // Always sync receipt Total / Paid to current Amount paid when opening.
+                  total: paidAmount,
+                  paid: paidAmount,
+                  residualTotal: overallNewRest,
+                }
+              : isMemberCreditPayment
+                ? {
+                    documentType: SIGNED_RECEIPT_DOCUMENT_TYPE,
+                    heading: "",
+                  }
+                : undefined
+          }
           hideMemberName={notEnterCustData}
           onClose={() => setTaxModalOpen(false)}
           onSave={(values) => {

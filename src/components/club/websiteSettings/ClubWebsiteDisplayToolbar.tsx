@@ -38,6 +38,8 @@ export default function ClubWebsiteDisplayToolbar({ clubId }: { clubId?: string 
           </button>
           <button
             type="button"
+            onClick={() => window.open('/faqs', '_blank', 'noopener')}
+            title="Open the FAQs"
             className="shrink-0 text-sm text-gray-200 transition-colors hover:text-white"
           >
             FAQ

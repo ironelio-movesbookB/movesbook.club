@@ -61,6 +61,28 @@ export async function DELETE(
       return NextResponse.json({ error: 'Invalid token' }, { status: 401 });
     }
 
+    const section = await prisma.workoutSection.findFirst({
+      where: { id: params.id, userId: decoded.userId },
+    });
+    if (!section) {
+      return NextResponse.json({ error: 'Section not found' }, { status: 404 });
+    }
+
+    const usedCount = await prisma.moveframe.count({ where: { sectionId: params.id } });
+    if (usedCount > 0) {
+      // Keep the DB row (and plan history) — soft-hide from Personal Tools
+      await prisma.workoutSection.update({
+        where: { id: params.id },
+        data: { archived: true },
+      });
+      return NextResponse.json({
+        success: true,
+        archived: true,
+        message:
+          'Section is used in workout plans, so it was hidden from Personal Tools instead of deleted. Existing workouts keep their section labels.',
+      });
+    }
+
     await prisma.workoutSection.delete({
       where: {
         id: params.id,

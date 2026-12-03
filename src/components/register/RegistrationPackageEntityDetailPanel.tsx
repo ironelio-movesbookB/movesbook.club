@@ -21,6 +21,9 @@ import {
 import RegistrationClubPricelistsPanel, {
   type ClubPricelistTab,
 } from './RegistrationClubPricelistsPanel';
+import { PackageSeparatorIcon } from '@/components/admin/subscriptions/PackageSeparatorIcon';
+import { getRegistrationUiLabels } from '@/lib/registration/registrationUiLabels';
+import { PACKAGE_DESCRIPTION_ROW_CHARS } from '@/lib/admin/packageSettingsLang';
 
 type EntityDetailTab =
   | 'overview'
@@ -31,14 +34,12 @@ type EntityDetailTab =
 
 export type RegistrationEntityDetailTab = EntityDetailTab;
 
-const ENTITY_TABS: { key: EntityDetailTab; label: string; clubOnly?: boolean }[] = [
-  { key: 'overview', label: 'Overview' },
-  { key: 'availability_shares', label: 'Availability shares' },
-  { key: 'last_news', label: 'Last news' },
-  { key: 'club_pricelists', label: 'Club pricelists', clubOnly: true },
+const ENTITY_TABS: { key: EntityDetailTab; labelKey: 'generalOverview' | 'availabilityShares' | 'lastNews' | 'clubPricelists'; clubOnly?: boolean }[] = [
+  { key: 'overview', labelKey: 'generalOverview' },
+  { key: 'availability_shares', labelKey: 'availabilityShares' },
+  { key: 'last_news', labelKey: 'lastNews' },
+  { key: 'club_pricelists', labelKey: 'clubPricelists', clubOnly: true },
 ];
-
-const PAGE_SIZE_OPTIONS = [10, 20, 30];
 
 type RegistrationPackageEntityDetailPanelProps = {
   entity: RegistrationSelectedEntity;
@@ -131,181 +132,205 @@ function OverviewTab({
   lang: string;
   category: RegistrationPackageCategory;
 }) {
-  const [pageSize, setPageSize] = useState(10);
-  const [page, setPage] = useState(1);
+  const labels = getRegistrationUiLabels(lang);
   const [enlargedImage, setEnlargedImage] = useState<string | null>(null);
-  const [overviewHtml, setOverviewHtml] = useState<{ title: string; html: string } | null>(null);
+  const [carouselIndex, setCarouselIndex] = useState(0);
+  const [expandedDescIds, setExpandedDescIds] = useState<Set<number>>(new Set());
+  const [overviewFocusId, setOverviewFocusId] = useState<number | null>(null);
 
   const features = useMemo(
     () => getOverviewFeaturesForEntity(userType, entity.tierKey, lang, category),
     [userType, entity.tierKey, lang, category],
   );
 
-  useEffect(() => {
-    setPage(1);
-  }, [userType, entity.tierKey, lang, category, pageSize]);
+  const packageFeatures = useMemo(
+    () => features.filter((f) => f.kind !== 'separator'),
+    [features],
+  );
 
-  const totalPages = Math.max(1, Math.ceil(features.length / pageSize));
-  const currentPage = Math.min(page, totalPages);
-  const pageFeatures = features.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  useEffect(() => {
+    setCarouselIndex(0);
+    setOverviewFocusId(null);
+    setExpandedDescIds(new Set());
+  }, [userType, entity.tierKey, lang, category]);
+
   const title = getEntityDisplayTitle(userType, entity.versionLabel);
-  const canPaginate = totalPages > 1;
+  const focused =
+    overviewFocusId != null
+      ? packageFeatures.find((f) => f.id === overviewFocusId) ?? null
+      : packageFeatures[carouselIndex] ?? null;
+  const focusIndex =
+    focused == null ? -1 : packageFeatures.findIndex((f) => f.id === focused.id);
+
+  const toggleDesc = (id: number, full: string, preview: string) => {
+    if (!full || full === preview) return;
+    setExpandedDescIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
 
   return (
-    <div className="flex flex-col h-full min-h-[320px]">
+    <div className="flex h-full min-h-[320px] flex-col">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-300 bg-white px-3 py-2">
         <div className="bg-[#337ab7] px-3 py-1.5 text-sm font-bold text-white">{title}</div>
-        <div className="flex gap-2">
-          <span className="bg-[#444] px-3 py-1.5 text-xs font-bold text-white">Overview</span>
-          <span className="bg-[#888] px-3 py-1.5 text-xs font-bold text-white opacity-70">
-            Back to versions features
-          </span>
-        </div>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2 border-b border-gray-200 bg-[#f9f9f9] px-3 py-2 text-sm">
-        <select
-          value={pageSize}
-          onChange={(e) => {
-            setPageSize(Number(e.target.value));
-            setPage(1);
-          }}
-          className="border border-gray-300 bg-white px-2 py-1 text-sm"
-        >
-          {PAGE_SIZE_OPTIONS.map((size) => (
-            <option key={size} value={size}>
-              {size}
-            </option>
-          ))}
-        </select>
-        <span className="text-gray-600">per page</span>
-        <span className="text-xs text-gray-500">
-          {features.length} package{features.length === 1 ? '' : 's'}
+        <span className="bg-[#444] px-3 py-1.5 text-xs font-bold text-white">
+          {labels.generalOverview}
         </span>
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            disabled={!canPaginate || currentPage <= 1}
-            onClick={() => setPage((p) => Math.max(1, p - 1))}
-            className="border border-gray-300 bg-white px-2 py-1 text-xs disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            Prev
-          </button>
-          {canPaginate ? (
-            <label className="flex items-center gap-1 text-xs text-gray-700">
-              <span>Page</span>
-              <select
-                value={currentPage}
-                onChange={(e) => setPage(Number(e.target.value))}
-                className="border border-gray-300 bg-white px-2 py-1 text-xs"
-                aria-label="Select page"
-              >
-                {Array.from({ length: totalPages }, (_, index) => index + 1).map((pageNumber) => (
-                  <option key={pageNumber} value={pageNumber}>
-                    {pageNumber}
-                  </option>
-                ))}
-              </select>
-              <span>of {totalPages}</span>
-            </label>
-          ) : (
-            <span className="border border-gray-300 bg-[#ddd] px-2 py-1 text-xs font-bold">
-              {currentPage}
-            </span>
-          )}
-          <button
-            type="button"
-            disabled={!canPaginate || currentPage >= totalPages}
-            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-            className="border border-gray-300 bg-white px-2 py-1 text-xs disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            Next
-          </button>
-        </div>
       </div>
 
       {enlargedImage ? (
         <EnlargedImageModal src={enlargedImage} onClose={() => setEnlargedImage(null)} />
       ) : null}
-      {overviewHtml ? (
-        <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/60 p-4">
-          <div className="max-h-[80vh] w-full max-w-3xl overflow-y-auto rounded bg-white p-4 shadow-2xl">
-            <div className="mb-3 flex items-start justify-between gap-3">
-              <h3 className="text-lg font-bold text-black">{overviewHtml.title}</h3>
-              <button
-                type="button"
-                onClick={() => setOverviewHtml(null)}
-                className="bg-[#444] px-3 py-1 text-xs font-bold text-white"
-              >
-                Close
-              </button>
+
+      {focused && overviewFocusId != null ? (
+        <div className="flex flex-1 flex-col overflow-hidden bg-white">
+          <div className="flex flex-wrap items-center gap-2 border-b border-gray-200 bg-[#f9f9f9] px-3 py-2">
+            <button
+              type="button"
+              disabled={focusIndex <= 0}
+              onClick={() => {
+                const prev = packageFeatures[focusIndex - 1];
+                if (prev) {
+                  setOverviewFocusId(prev.id);
+                  setCarouselIndex(focusIndex - 1);
+                }
+              }}
+              className="border border-gray-300 bg-white px-3 py-1 text-xs font-bold disabled:opacity-40"
+            >
+              {labels.previous}
+            </button>
+            <span className="text-xs text-gray-700">
+              {labels.packageOf(focusIndex + 1, packageFeatures.length)}
+            </span>
+            <button
+              type="button"
+              disabled={focusIndex < 0 || focusIndex >= packageFeatures.length - 1}
+              onClick={() => {
+                const next = packageFeatures[focusIndex + 1];
+                if (next) {
+                  setOverviewFocusId(next.id);
+                  setCarouselIndex(focusIndex + 1);
+                }
+              }}
+              className="border border-gray-300 bg-white px-3 py-1 text-xs font-bold disabled:opacity-40"
+            >
+              {labels.next}
+            </button>
+            <button
+              type="button"
+              onClick={() => setOverviewFocusId(null)}
+              className="ml-auto border border-gray-400 bg-[#eee] px-3 py-1 text-xs font-bold"
+            >
+              {labels.back}
+            </button>
+          </div>
+          <div className="flex-1 overflow-y-auto p-4">
+            <h3 className="text-lg font-bold text-black">{focused.title}</h3>
+            <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-gray-800">
+              {focused.fullDescription || focused.description || '—'}
+            </p>
+            <div className="mt-4 flex flex-wrap gap-3">
+              {focused.pictures.map((picture, pictureIndex) => (
+                <FeatureImage
+                  key={`${focused.id}-focus-pic-${pictureIndex}`}
+                  src={picture}
+                  onClick={picture ? () => setEnlargedImage(picture) : undefined}
+                />
+              ))}
             </div>
-            {overviewHtml.html ? (
-              <div
-                className="prose prose-sm max-w-none text-gray-800"
-                dangerouslySetInnerHTML={{ __html: overviewHtml.html }}
-              />
+            {focused.html ? (
+              <div className="mt-6 border-t border-gray-200 pt-4">
+                <div className="mb-2 text-xs font-bold uppercase tracking-wide text-gray-500">
+                  {labels.fullPackageOverview}
+                </div>
+                <div
+                  className="prose prose-sm max-w-none text-gray-800"
+                  dangerouslySetInnerHTML={{ __html: focused.html }}
+                />
+              </div>
             ) : (
-              <p className="text-sm text-gray-600">No detailed overview for this package.</p>
+              <p className="mt-6 text-sm text-gray-600">{labels.noFeatures}</p>
             )}
           </div>
         </div>
-      ) : null}
-
-      <div className="flex-1 overflow-y-auto bg-white">
-        {pageFeatures.length === 0 ? (
-          <p className="p-6 text-sm text-gray-600">No features available for this version.</p>
-        ) : (
-          pageFeatures.map((feature) =>
-            feature.kind === 'separator' ? (
-              <div
-                key={feature.id}
-                className="px-4 py-2 text-sm font-bold"
-                style={{ backgroundColor: feature.backgroundColor, color: feature.titleColor }}
-              >
-                {feature.icon ? `${feature.icon} ` : ''}
-                {feature.title}
-              </div>
-            ) : (
-            <div
-              key={feature.id}
-              className="flex flex-wrap items-start gap-3 border-b border-gray-200 px-4 py-4"
-            >
-              <div className="flex gap-2">
-                {feature.pictures.map((picture, pictureIndex) => (
-                  <FeatureImage
-                    key={`${feature.id}-pic-${pictureIndex}`}
-                    src={picture}
-                    onClick={picture ? () => setEnlargedImage(picture) : undefined}
-                  />
-                ))}
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
-                  <Check className="h-4 w-4 shrink-0 text-[#5cb85c] stroke-[3]" />
-                  <span className="font-bold text-black">{feature.title}</span>
-                </div>
-                {feature.description ? (
-                  <p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-gray-800">{feature.description}</p>
-                ) : null}
-                <button
-                  type="button"
-                  onClick={() =>
-                    setOverviewHtml({
-                      title: feature.title,
-                      html: feature.html,
-                    })
-                  }
-                  className="mt-2 border border-gray-800 bg-[#333] px-2 py-1 text-[11px] font-bold text-white hover:bg-black"
+      ) : (
+        <div className="flex-1 overflow-y-auto bg-white">
+          {features.length === 0 ? (
+            <p className="p-6 text-sm text-gray-600">{labels.noFeatures}</p>
+          ) : (
+            features.map((feature) =>
+              feature.kind === 'separator' ? (
+                <div
+                  key={feature.id}
+                  className="flex items-center gap-2 px-4 py-2 text-sm font-bold"
+                  style={{ backgroundColor: feature.backgroundColor, color: feature.titleColor }}
                 >
-                  Detailed overview
-                </button>
-              </div>
-            </div>
-            ),
-          )
-        )}
-      </div>
+                  <PackageSeparatorIcon
+                    icon={feature.icon}
+                    className="h-4 w-4"
+                    titleColor={feature.titleColor}
+                  />
+                  {feature.title}
+                </div>
+              ) : (
+                <div
+                  key={feature.id}
+                  className="flex flex-wrap items-start gap-3 border-b border-gray-200 px-4 py-4"
+                >
+                  <div className="flex gap-2">
+                    {feature.pictures.map((picture, pictureIndex) => (
+                      <FeatureImage
+                        key={`${feature.id}-pic-${pictureIndex}`}
+                        src={picture}
+                        onClick={picture ? () => setEnlargedImage(picture) : undefined}
+                      />
+                    ))}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-start gap-2">
+                      <Check className="mt-0.5 h-4 w-4 shrink-0 text-[#5cb85c] stroke-[3]" />
+                      <span className="font-bold text-black">{feature.title}</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const idx = packageFeatures.findIndex((f) => f.id === feature.id);
+                          if (idx >= 0) setCarouselIndex(idx);
+                          setOverviewFocusId(feature.id);
+                        }}
+                        className="ml-auto shrink-0 border border-gray-800 bg-[#333] px-2 py-1 text-[11px] font-bold text-white hover:bg-black"
+                      >
+                        {labels.overviewDetails}
+                      </button>
+                    </div>
+                    {feature.description || feature.fullDescription ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          toggleDesc(feature.id, feature.fullDescription, feature.description)
+                        }
+                        style={{ width: `${PACKAGE_DESCRIPTION_ROW_CHARS}ch` }}
+                        className="mt-1 block max-w-full whitespace-pre-wrap text-left text-sm leading-6 text-gray-800"
+                      >
+                        {expandedDescIds.has(feature.id)
+                          ? feature.fullDescription || feature.description
+                          : feature.description || feature.fullDescription}
+                        {!expandedDescIds.has(feature.id) &&
+                        feature.fullDescription &&
+                        feature.fullDescription !== feature.description ? (
+                          <span className="ml-1 text-[#337ab7]">{labels.seeMore}</span>
+                        ) : null}
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              ),
+            )
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -358,9 +383,11 @@ function DetailedOverviewTab({
 function AvailabilitySharesTab({
   entity,
   userType,
+  lang,
 }: {
   entity: RegistrationSelectedEntity;
   userType: RegistrationUserType;
+  lang: string;
 }) {
   const row = getSubscriptionRowForEntity(entity);
   const editData = entity.subscriptionId ? getSubscriptionEditData(entity.subscriptionId, false) : null;
@@ -383,6 +410,7 @@ function AvailabilitySharesTab({
         userType={subscriptionUserType}
         daysValue={getSubscriptionSharingDaysValue(row.days1, row.days2)}
         mode="registration"
+        lang={lang}
       />
     </div>
   );
@@ -423,6 +451,7 @@ export default function RegistrationPackageEntityDetailPanel({
     initialActiveTab === 'club_pricelists',
   );
 
+  const labels = getRegistrationUiLabels(lang);
   const visibleTabs = ENTITY_TABS.filter((tab) => !tab.clubOnly || userType === 'club');
 
   const handleTabClick = (tab: EntityDetailTab) => {
@@ -478,7 +507,7 @@ export default function RegistrationPackageEntityDetailPanel({
                       : 'bg-[#ddd] text-gray-800 hover:bg-[#ccc]'
                 }`}
               >
-                {tab.label}
+                {labels[tab.labelKey]}
               </button>
             );
           })}
@@ -503,7 +532,7 @@ export default function RegistrationPackageEntityDetailPanel({
             category={category}
           />
         ) : activeTab === 'availability_shares' ? (
-          <AvailabilitySharesTab entity={entity} userType={userType} />
+          <AvailabilitySharesTab entity={entity} userType={userType} lang={lang} />
         ) : activeTab === 'last_news' ? (
           <LastNewsTab entity={entity} lang={lang} />
         ) : null}

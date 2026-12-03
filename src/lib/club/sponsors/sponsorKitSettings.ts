@@ -9,6 +9,10 @@ export type SponsorKitSettings = {
   gradientTo: string;
   /** Days after the last submission before a new report is sent; 0 = never automatically. */
   reportIntervalDays: number;
+  /** User Homepage: how many sponsors visible at once. */
+  userHomepageSlots: 1 | 2;
+  /** MY CLUB right sidebar: SPONSORED block position. */
+  membersAppPosition: 'top' | 'bottom';
 };
 
 export const DEFAULT_GRADIENT_FROM = '#0f172a';
@@ -20,6 +24,8 @@ export const DEFAULT_SPONSOR_KIT_SETTINGS: SponsorKitSettings = {
   gradientFrom: DEFAULT_GRADIENT_FROM,
   gradientTo: DEFAULT_GRADIENT_TO,
   reportIntervalDays: 0,
+  userHomepageSlots: 1,
+  membersAppPosition: 'bottom',
 };
 
 /** The part of the settings the public pages need to draw their header. */

@@ -34,7 +34,7 @@ export default function MovementCashOutPage() {
         title="Cash Out"
         direction="OUT"
         columns={columns}
-        footerHint="Check a payment row, then use Details deadline or Payments record selected. Edit and Delete ask for your password."
+        footerHint="Includes staff Remunerations (typology Staff). Procedure rows: Edit/Delete ask for password. Staff remunerations are managed on the Staff Profile → Remunerations tab."
         onEditItem={setEditTarget}
         onCancelItem={async (item) => {
           if (!item.id) return;

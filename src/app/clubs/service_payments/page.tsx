@@ -43,6 +43,7 @@ function mapPayment(
     originalDebt: p.originalDebt,
     residualDebt: p.residualDebt,
     rest: p.balance,
+    payMod: p.payMode,
     casual: p.description,
     operator: p.operatorName,
     edit: (

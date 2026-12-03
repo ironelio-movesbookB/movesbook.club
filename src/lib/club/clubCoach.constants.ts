@@ -13,6 +13,12 @@ export type ClubCoachStatus = (typeof CLUB_COACH_STATUSES)[number];
 
 export type ClubCoachSource = 'manual' | 'duplicate' | 'invite';
 
+/** One Role + Group assignment in the coach profile. */
+export type ClubCoachRoleAssignment = {
+  role: string;
+  groupId: string;
+};
+
 export type ClubCoachInput = {
   surname: string;
   firstName: string;
@@ -30,8 +36,12 @@ export type ClubCoachInput = {
   birthCountry: string;
   birthCity: string;
   birthProvince: string;
+  /** Primary role (kept in sync with clubRoles[0] for filters/export). */
   role: string;
+  /** Primary group id (kept in sync with clubRoles[0]). */
   groupId: string;
+  /** All Role in the club/team assignments (add/remove in profile). */
+  clubRoles: ClubCoachRoleAssignment[];
   notes: string;
 };
 
@@ -41,9 +51,31 @@ export type ClubCoach = ClubCoachInput & {
   source: ClubCoachSource;
   userId: string | null;
   groupName: string;
+  /** Display names aligned with clubRoles[].groupId */
+  clubRoleGroupNames?: string[];
   image: string | null;
   createdAt: string;
 };
+
+/** Normalize role rows; always at least one empty row for the form. */
+export function normalizeCoachClubRoles(
+  roles: ClubCoachRoleAssignment[] | null | undefined,
+  fallbackRole = '',
+  fallbackGroupId = '',
+): ClubCoachRoleAssignment[] {
+  const list = Array.isArray(roles)
+    ? roles
+        .map((r) => ({
+          role: String(r?.role ?? '').trim(),
+          groupId: String(r?.groupId ?? '').trim(),
+        }))
+        .filter((r) => r.role || r.groupId)
+    : [];
+  if (list.length === 0 && (fallbackRole || fallbackGroupId)) {
+    list.push({ role: fallbackRole, groupId: fallbackGroupId });
+  }
+  return list.length > 0 ? list : [{ role: '', groupId: '' }];
+}
 
 export type ClubCoachGroupOption = { id: string; name: string };
 
@@ -76,6 +108,7 @@ export const EMPTY_CLUB_COACH_INPUT: ClubCoachInput = {
   birthProvince: '',
   role: '',
   groupId: '',
+  clubRoles: [{ role: '', groupId: '' }],
   notes: '',
 };
 
@@ -115,8 +148,24 @@ const EXPORT_COLUMNS: [string, (c: ClubCoach) => string][] = [
   ['Birth country', (c) => c.birthCountry],
   ['Birth city', (c) => c.birthCity],
   ['Birth province', (c) => c.birthProvince],
-  ['Role', (c) => c.role],
-  ['Group', (c) => c.groupName],
+  [
+    'Role',
+    (c) =>
+      (c.clubRoles?.length
+        ? c.clubRoles.map((r) => r.role).filter(Boolean)
+        : [c.role]
+      ).join('; '),
+  ],
+  [
+    'Group',
+    (c) =>
+      (c.clubRoleGroupNames?.length
+        ? c.clubRoleGroupNames
+        : [c.groupName]
+      )
+        .filter(Boolean)
+        .join('; '),
+  ],
   ['Status', (c) => ({ active: 'Active', pending: 'Pending', archived: 'Archived' })[c.status]],
   ['Notes', (c) => c.notes],
 ];

@@ -170,10 +170,11 @@ export function classifyVersionBucket(version: string | null | undefined): Stats
   return 'Other';
 }
 
+/** Official colors for version bars / pie slices (all statistics graphs). */
 export const STATS_VERSION_COLORS: Record<StatsVersionBucket, string> = {
-  Trial: '#8a8a8a',
-  Base: '#058592',
-  Premium: '#ff8d00',
-  Professional: '#941751',
-  Other: '#4a5d8c',
+  Trial: '#22c55e', // green
+  Base: '#c9a000', // dark yellow
+  Premium: '#ff8c00', // orange
+  Professional: '#8b0000', // dark red
+  Other: '#6b7280',
 };

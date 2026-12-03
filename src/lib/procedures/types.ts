@@ -103,6 +103,8 @@ export type ProcedureReceiptDto = {
   procedurePaymentId: string | null;
   memberId: string;
   memberName: string;
+  /** Member account email when available (archive share default To). */
+  memberEmail?: string | null;
   documentType: string | null;
   documentNumber: string | null;
   amount: number;
@@ -114,6 +116,8 @@ export type ProcedureReceiptDto = {
   annotations: string | null;
   typology: string;
   operatorName: string;
+  /** Pay mode of the linked procedure payment. */
+  payMode?: string | null;
   /** True when another receipt in the club shares the same document type + number. */
   isDuplicate?: boolean;
 };
@@ -191,6 +195,11 @@ export type AddProcedurePaymentInput = {
   receiptAnnotations?: string | null;
   serviceName?: string | null;
   taxDocument?: TaxDocumentInput | null;
+  /**
+   * When true, create the payment row as to-be-verified without updating
+   * balances or creating a receipt. Settlement runs on operator confirm.
+   */
+  deferSettlement?: boolean;
 };
 
 export type ListQuery = {

@@ -19,6 +19,8 @@ import {
   LayoutDashboard,
   History,
   MessageSquare,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import Image from 'next/image';
 import { useLanguage } from '@/contexts/LanguageContext';
@@ -50,7 +52,10 @@ export default function AdminNavbar({ onToggleLeft, onToggleRight }: AdminNavbar
   const [showLanguageDropdown, setShowLanguageDropdown] = useState(false);
   const [lastLogin, setLastLogin] = useState('');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
   const languageRef = useRef<HTMLDivElement>(null);
+  const navScrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     // Get admin user from localStorage
@@ -160,23 +165,65 @@ export default function AdminNavbar({ onToggleLeft, onToggleRight }: AdminNavbar
     if (q != null) setSearchQuery(q);
   }, [pathname]);
 
-  const currentLangDisplay = availableLanguages.find(l => l.code === currentLanguage)?.name || 'English';
+  const currentLangCode = (currentLanguage || 'en').slice(0, 2).toUpperCase();
+  const closeMobile = () => setMobileMenuOpen(false);
+
+  const updateNavScrollState = () => {
+    const el = navScrollRef.current;
+    if (!el) {
+      setCanScrollLeft(false);
+      setCanScrollRight(false);
+      return;
+    }
+    const maxScroll = el.scrollWidth - el.clientWidth;
+    setCanScrollLeft(el.scrollLeft > 2);
+    setCanScrollRight(maxScroll > 2 && el.scrollLeft < maxScroll - 2);
+  };
+
+  const scrollNavBy = (direction: -1 | 1) => {
+    const el = navScrollRef.current;
+    if (!el) return;
+    el.scrollBy({ left: direction * Math.max(220, Math.floor(el.clientWidth * 0.55)), behavior: 'smooth' });
+  };
+
+  useEffect(() => {
+    const el = navScrollRef.current;
+    if (!el) return;
+    updateNavScrollState();
+    const onScroll = () => updateNavScrollState();
+    el.addEventListener('scroll', onScroll, { passive: true });
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => updateNavScrollState()) : null;
+    ro?.observe(el);
+    window.addEventListener('resize', updateNavScrollState);
+    return () => {
+      el.removeEventListener('scroll', onScroll);
+      ro?.disconnect();
+      window.removeEventListener('resize', updateNavScrollState);
+    };
+  }, [useStaffStripNav, pathname, mobileMenuOpen]);
+
+  const navItemClass =
+    'flex shrink-0 items-center gap-2 border-r border-gray-600 px-3 py-2.5 text-sm transition hover:bg-gray-600 whitespace-nowrap';
+
+  const mobileNavLinkClass =
+    'flex items-center gap-3 px-4 py-3 text-sm transition border-b border-gray-600 hover:bg-gray-600';
+  const mobileSectionTitleClass =
+    'px-4 py-2 bg-gray-800 text-[11px] font-bold uppercase tracking-wide text-gray-300';
 
   return (
     <div className="w-full">
       {/* Top Red Bar */}
       <div className="bg-gradient-to-r from-red-800 to-red-700 text-white">
-        <div className="max-w-[1800px] mx-auto px-4 sm:px-6 py-2 sm:py-3">
-          <div className="flex items-center justify-between flex-wrap gap-2">
-            {/* Logo Section */}
-            <div className="flex items-center gap-2 sm:gap-3">
+        <div className="mx-auto max-w-[1800px] px-3 py-2 sm:px-6 sm:py-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2 sm:gap-3">
               <Link
                 href={
                   isStaff && staffAccountId
                     ? `/operators/profile/${staffAccountId}`
                     : '/settings/admin-management'
                 }
-                className="bg-white p-1 sm:p-1.5 rounded overflow-hidden cursor-pointer"
+                className="shrink-0 overflow-hidden rounded bg-white p-1 sm:p-1.5"
               >
                 <span className="relative block h-7 w-7 sm:h-9 sm:w-9">
                   <Image
@@ -188,26 +235,28 @@ export default function AdminNavbar({ onToggleLeft, onToggleRight }: AdminNavbar
                   />
                 </span>
               </Link>
-              <div>
-                <h1 className="text-lg sm:text-2xl font-bold leading-tight">
+              <div className="min-w-0">
+                <h1 className="text-lg font-bold leading-tight sm:text-2xl">
                   <span className="text-yellow-400">Moves</span>
                   <span className="text-white">book</span>
                 </h1>
-                <p className="text-[11px] text-yellow-200 italic hidden lg:block leading-tight">The Global Sport Network, Your Sport Network</p>
+                <p className="hidden text-[11px] italic leading-tight text-yellow-200 xl:block">
+                  The Global Sport Network, Your Sport Network
+                </p>
               </div>
             </div>
 
-            {/* Admin Title */}
-            <div className="hidden lg:block">
-              <h2 className="text-xl xl:text-2xl font-bold text-yellow-400 leading-tight">Movesbook Admin</h2>
+            <div className="hidden shrink-0 lg:block">
+              <h2 className="text-xl font-bold leading-tight text-yellow-400 xl:text-2xl">
+                Movesbook Admin
+              </h2>
             </div>
 
-            {/* User Info Section - Desktop */}
-            {adminUser && (
-              <div className="hidden md:flex items-center gap-2 lg:gap-3">
-                <div className="text-right text-xs lg:text-sm leading-tight">
-                  <p className="font-semibold text-yellow-200 hidden lg:block">Current Operator</p>
-                  <p className="font-bold text-sm lg:text-base">
+            {adminUser ? (
+              <div className="hidden items-center gap-2 md:flex lg:gap-3">
+                <div className="hidden text-right text-xs leading-tight lg:block lg:text-sm">
+                  <p className="font-semibold text-yellow-200">Current Operator</p>
+                  <p className="text-sm font-bold lg:text-base">
                     {adminUser.name}{' '}
                     <span className="text-yellow-400">
                       {isStaff
@@ -217,494 +266,437 @@ export default function AdminNavbar({ onToggleLeft, onToggleRight }: AdminNavbar
                         : '▼ Admin'}
                     </span>
                   </p>
-                  <p className="text-xs text-yellow-200 whitespace-pre-line hidden lg:block">{lastLogin}</p>
+                  <p className="hidden whitespace-pre-line text-xs text-yellow-200 xl:block">
+                    {lastLogin}
+                  </p>
                 </div>
-                <div className="w-10 h-10 lg:w-12 lg:h-12 bg-gray-300 rounded border-2 border-white overflow-hidden">
-                  {adminUser.name && (
-                    <div className="w-full h-full flex items-center justify-center bg-blue-600 text-white text-lg lg:text-xl font-bold">
+                <div className="h-9 w-9 overflow-hidden rounded border-2 border-white bg-gray-300 lg:h-12 lg:w-12">
+                  {adminUser.name ? (
+                    <div className="flex h-full w-full items-center justify-center bg-blue-600 text-base font-bold text-white lg:text-xl">
                       {adminUser.name.charAt(0).toUpperCase()}
                     </div>
-                  )}
+                  ) : null}
                 </div>
                 {isStaff && staffAccountId ? (
                   <Link
                     href={`/operators/password-settings/${staffAccountId}`}
-                    className="p-2 hover:bg-red-600 rounded-lg transition"
+                    className="rounded-lg p-2 transition hover:bg-red-600"
                     title="Account settings"
                   >
-                    <Settings className="w-5 h-5" />
+                    <Settings className="h-5 w-5" />
                   </Link>
                 ) : (
                   <Link
                     href="/settings"
-                    className="p-2 hover:bg-red-600 rounded-lg transition"
+                    className="rounded-lg p-2 transition hover:bg-red-600"
                     title="Sport settings"
                   >
-                    <Settings className="w-5 h-5" />
+                    <Settings className="h-5 w-5" />
                   </Link>
                 )}
                 <button
                   onClick={handleLogout}
-                  className="p-2 hover:bg-red-600 rounded-lg transition"
+                  className="rounded-lg p-2 transition hover:bg-red-600"
                   title="Logout"
                 >
-                  <LogOut className="w-5 h-5" />
+                  <LogOut className="h-5 w-5" />
                 </button>
               </div>
-            )}
+            ) : null}
 
-            {/* Mobile Menu Button */}
             <button
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              className="md:hidden p-2 hover:bg-red-600 rounded-lg transition"
+              className="rounded-lg p-2 transition hover:bg-red-600 md:hidden"
+              aria-expanded={mobileMenuOpen}
+              aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'}
             >
-              {mobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
+              {mobileMenuOpen ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
             </button>
           </div>
         </div>
       </div>
 
-      {/* Navigation Menu Bar - Desktop */}
-      <div className="hidden md:block bg-gray-700 text-white shadow-lg">
-        <div className="max-w-[1800px] mx-auto px-4 sm:px-6">
-          <div className="flex items-center min-h-[2.75rem]">
+      {/* Desktop gray bar — always on md+; overflow uses arrow scroll */}
+      <div className="hidden bg-gray-700 text-white shadow-lg md:block">
+        <div className="mx-auto max-w-[1800px] px-2 sm:px-4">
+          <div className="flex min-h-[2.75rem] items-stretch">
             {useStaffStripNav ? (
-              <nav className="flex items-center flex-nowrap flex-1 min-w-0 overflow-x-auto">
+              <nav className="flex min-w-0 flex-1 flex-nowrap items-center overflow-x-auto">
                 <Link
                   href={`/operators/profile/${staffAccountId}`}
-                  className="flex items-center gap-2 px-3 lg:px-4 py-2.5 lg:py-3 hover:bg-gray-600 transition border-r border-gray-600 text-sm"
+                  className={navItemClass}
                 >
-                  <User className="w-4 h-4" />
+                  <User className="h-4 w-4" />
                   <span className="font-medium">Profile</span>
                 </Link>
                 <Link
                   href={`/operators/password-settings/${staffAccountId}`}
-                  className="flex items-center gap-2 px-3 lg:px-4 py-2.5 lg:py-3 hover:bg-gray-600 transition border-r border-gray-600 text-sm"
+                  className={navItemClass}
                 >
-                  <Settings className="w-4 h-4" />
+                  <Settings className="h-4 w-4" />
                   <span className="font-medium">Settings</span>
                 </Link>
                 <Link
                   href={`/operators/myCustomers/${staffAccountId}`}
-                  className="flex items-center gap-2 px-3 lg:px-4 py-2.5 lg:py-3 hover:bg-gray-600 transition border-r border-gray-600 text-sm"
+                  className={navItemClass}
                 >
-                  <Users className="w-4 h-4" />
+                  <Users className="h-4 w-4" />
                   <span className="font-medium">My Customers</span>
                 </Link>
                 <Link
                   href={`/operators/logins/${staffAccountId}`}
-                  className="flex items-center gap-2 px-3 lg:px-4 py-2.5 lg:py-3 hover:bg-gray-600 transition text-sm"
+                  className="flex shrink-0 items-center gap-2 px-3 py-2.5 text-sm transition hover:bg-gray-600"
                 >
-                  <History className="w-4 h-4" />
+                  <History className="h-4 w-4" />
                   <span className="font-medium">Logins</span>
                 </Link>
               </nav>
             ) : (
               <>
-            <nav className="flex items-center flex-nowrap flex-1 min-w-0 overflow-x-auto">
-              {/* Left Sidebar Toggle */}
-              <button 
-                onClick={onToggleLeft}
-                className="flex items-center justify-center px-3 lg:px-4 py-2.5 lg:py-3 hover:bg-gray-600 transition border-r border-gray-600"
-                title="Toggle Left Sidebar"
-              >
-                <Menu className="w-4 h-4" />
-              </button>
-
-              <Link 
-                href="/admin/dashboard"
-                className="flex items-center gap-2 px-3 lg:px-4 py-2.5 lg:py-3 hover:bg-gray-600 transition border-r border-gray-600 text-sm"
-              >
-                <Home className="w-4 h-4" />
-                <span className="font-medium">Home</span>
-              </Link>
-
-              <Link
-                href="/admin/chat"
-                className={`flex items-center gap-2 px-3 lg:px-4 py-2.5 lg:py-3 transition border-r border-gray-600 text-sm ${
-                  pathname?.startsWith('/admin/chat')
-                    ? 'bg-yellow-500 hover:bg-yellow-600 border-yellow-600 text-white font-semibold'
-                    : 'hover:bg-gray-600'
-                }`}
-              >
-                <MessageSquare className="w-4 h-4" />
-                <span className="font-medium">Chat</span>
-              </Link>
-
-              <Link 
-                href="/admin/all"
-                className="flex items-center gap-2 px-3 lg:px-4 py-2.5 lg:py-3 hover:bg-gray-600 transition border-r border-gray-600 text-sm"
-              >
-                <span className="flex items-center gap-0.5">
-                  <User className="w-3.5 h-3.5" />
-                  <Shield className="w-3.5 h-3.5" />
-                  <Building2 className="w-3.5 h-3.5" />
-                </span>
-                <span className="font-medium">All</span>
-              </Link>
-              
-              <Link 
-                href="/admin/single-user"
-                className="flex items-center gap-2 px-3 lg:px-4 py-2.5 lg:py-3 hover:bg-gray-600 transition border-r border-gray-600 text-sm"
-              >
-                <User className="w-4 h-4" />
-                <span className="font-medium hidden lg:inline">Single User</span>
-                <span className="font-medium lg:hidden">User</span>
-              </Link>
-
-              <Link 
-                href="/admin/coaches"
-                className="flex items-center gap-2 px-3 lg:px-4 py-2.5 lg:py-3 hover:bg-gray-600 transition border-r border-gray-600 text-sm"
-              >
-                <Shield className="w-4 h-4" />
-                <span className="font-medium">Coaches</span>
-              </Link>
-
-              <Link 
-                href="/admin/groups"
-                className="flex items-center gap-2 px-3 lg:px-4 py-2.5 lg:py-3 hover:bg-gray-600 transition border-r border-gray-600 text-sm"
-              >
-                <Users className="w-4 h-4" />
-                <span className="font-medium">Groups</span>
-              </Link>
-
-              <Link 
-                href="/admin/teams"
-                className="flex items-center gap-2 px-3 lg:px-4 py-2.5 lg:py-3 hover:bg-gray-600 transition border-r border-gray-600 text-sm"
-              >
-                <Users className="w-4 h-4" />
-                <span className="font-medium">Teams</span>
-              </Link>
-
-              <Link 
-                href="/admin/clubs"
-                className="flex items-center gap-2 px-3 lg:px-4 py-2.5 lg:py-3 hover:bg-gray-600 transition border-r border-gray-600 text-sm"
-              >
-                <Building2 className="w-4 h-4" />
-                <span className="font-medium">Clubs</span>
-              </Link>
-
-              <Link 
-                href="/admin/global-settings"
-                className="flex items-center gap-2 px-3 lg:px-4 py-2.5 lg:py-3 hover:bg-gray-600 transition border-r border-gray-600 text-sm"
-              >
-                <Globe className="w-4 h-4" />
-                <span className="font-medium">Global settings</span>
-              </Link>
-
-              <Link 
-                href="/settings"
-                className="flex items-center gap-2 px-3 lg:px-4 py-2.5 lg:py-3 hover:bg-gray-600 transition border-r border-gray-600 text-sm"
-              >
-                <Settings className="w-4 h-4" />
-                <span className="font-medium">Sport settings</span>
-              </Link>
-
-              <button
-                onClick={handleOpenDashboard}
-                className="flex items-center gap-2 px-3 lg:px-4 py-2.5 lg:py-3 hover:bg-yellow-600 bg-yellow-500 transition border-r border-yellow-600 text-sm text-white font-semibold"
-                title="Open user dashboard as Movesbook Staff"
-              >
-                <LayoutDashboard className="w-4 h-4" />
-                <span className="font-medium">Dashboard</span>
-              </button>
-
-              {/* Language Dropdown */}
-              <div className="relative" ref={languageRef}>
                 <button
-                  onClick={() => setShowLanguageDropdown(!showLanguageDropdown)}
-                  className="flex items-center gap-2 px-3 lg:px-4 py-2.5 lg:py-3 hover:bg-gray-600 transition border-r border-gray-600 text-sm"
+                  type="button"
+                  onClick={() => scrollNavBy(-1)}
+                  disabled={!canScrollLeft}
+                  className={`flex shrink-0 items-center justify-center border-r border-gray-600 px-1.5 transition ${
+                    canScrollLeft
+                      ? 'bg-gray-600 hover:bg-gray-500'
+                      : 'cursor-default opacity-30'
+                  }`}
+                  aria-label="Scroll navigation left"
+                  title="Previous"
                 >
-                  <Globe className="w-4 h-4" />
-                  <span className="font-medium">{currentLangDisplay}</span>
+                  <ChevronLeft className="h-5 w-5" />
                 </button>
 
-                {showLanguageDropdown && (
-                  <div className="absolute top-full left-0 bg-white dark:bg-gray-800 text-gray-900 dark:text-white shadow-2xl rounded-b-lg z-50 min-w-[200px] transition-colors">
-                    {availableLanguages.map((lang) => (
-                      <button
-                        key={lang.code}
-                        onClick={() => {
-                          setLanguage(lang.code);
-                          setShowLanguageDropdown(false);
-                        }}
-                        className={`w-full text-left px-5 py-2 hover:bg-gray-100 transition text-sm ${
-                          currentLanguage === lang.code ? 'bg-blue-50 text-blue-700 font-semibold' : ''
-                        }`}
-                      >
-                        {lang.name}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <Link
-                href="/settings/language"
-                className="flex items-center gap-2 px-3 lg:px-4 py-2.5 lg:py-3 hover:bg-gray-600 transition border-r border-gray-600 text-sm shrink-0"
-              >
-                <FileText className="w-4 h-4" />
-                <span className="font-medium">Language</span>
-              </Link>
-            </nav>
-
-            <div className="flex items-center gap-2 shrink-0 border-l border-gray-600 pl-2 ml-0.5 py-1">
-              <form onSubmit={handleSearch} className="flex items-center gap-2 flex-nowrap">
-                  <span className="text-sm text-gray-300 font-bold whitespace-nowrap">Search in</span>
-                  <select
-                    value={searchCategory}
-                    onChange={(e) => setSearchCategory(e.target.value)}
-                    className="h-9 box-border border border-gray-300 bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-3 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm transition-colors leading-none shrink-0"
+                <div
+                  ref={navScrollRef}
+                  className="flex min-w-0 flex-1 items-center overflow-x-auto scroll-smooth [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                >
+                  <button
+                    onClick={onToggleLeft}
+                    className="flex shrink-0 items-center justify-center border-r border-gray-600 px-3 py-2.5 transition hover:bg-gray-600"
+                    title="Toggle Left Sidebar"
                   >
-                    <option>All Users</option>
-                    <option>Athletes</option>
-                    <option>Coaches</option>
-                    <option>Teams</option>
-                    <option>Clubs</option>
-                    <option>Groups</option>
-                  </select>
-                  <div className="relative h-9 w-[min(12rem,22vw)] min-w-[7rem] shrink-0">
-                    <input
-                      type="text"
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="Search..."
-                      className="w-full h-9 box-border border border-gray-300 bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-4 rounded pr-10 focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm transition-colors leading-none"
-                    />
-                    <button 
-                      type="submit"
-                      className="absolute right-2 top-1/2 transform -translate-y-1/2 bg-gray-700 p-1 rounded hover:bg-gray-600 transition"
+                    <Menu className="h-4 w-4" />
+                  </button>
+                  <Link href="/admin/dashboard" className={navItemClass}>
+                    <Home className="h-4 w-4" />
+                    <span className="font-medium">Home</span>
+                  </Link>
+                  <Link
+                    href="/admin/chat"
+                    className={`${navItemClass} ${
+                      pathname?.startsWith('/admin/chat')
+                        ? 'border-yellow-600 bg-yellow-500 font-semibold text-white hover:bg-yellow-600'
+                        : ''
+                    }`}
+                  >
+                    <MessageSquare className="h-4 w-4" />
+                    <span className="font-medium">Chat</span>
+                  </Link>
+                  <Link href="/admin/all" className={navItemClass}>
+                    <span className="flex items-center gap-0.5">
+                      <User className="h-3.5 w-3.5" />
+                      <Shield className="h-3.5 w-3.5" />
+                      <Building2 className="h-3.5 w-3.5" />
+                    </span>
+                    <span className="font-medium">All</span>
+                  </Link>
+                  <Link href="/admin/single-user" className={navItemClass}>
+                    <User className="h-4 w-4" />
+                    <span className="font-medium">Single User</span>
+                  </Link>
+                  <Link href="/admin/coaches" className={navItemClass}>
+                    <Shield className="h-4 w-4" />
+                    <span className="font-medium">Coaches</span>
+                  </Link>
+                  <Link href="/admin/teams" className={navItemClass}>
+                    <Users className="h-4 w-4" />
+                    <span className="font-medium">Teams</span>
+                  </Link>
+                  <Link href="/admin/groups" className={navItemClass}>
+                    <Users className="h-4 w-4" />
+                    <span className="font-medium">Groups</span>
+                  </Link>
+                  <Link href="/admin/clubs" className={navItemClass}>
+                    <Building2 className="h-4 w-4" />
+                    <span className="font-medium">Clubs</span>
+                  </Link>
+                  <Link href="/admin/global-settings" className={navItemClass}>
+                    <Globe className="h-4 w-4" />
+                    <span className="font-medium">Global settings</span>
+                  </Link>
+                  <Link href="/settings" className={navItemClass}>
+                    <Settings className="h-4 w-4" />
+                    <span className="font-medium">Sport settings</span>
+                  </Link>
+                  <button
+                    onClick={handleOpenDashboard}
+                    className="flex shrink-0 items-center gap-2 whitespace-nowrap border-r border-yellow-600 bg-yellow-500 px-3 py-2.5 text-sm font-semibold text-white transition hover:bg-yellow-600"
+                    title="Open user dashboard as Movesbook Staff"
+                  >
+                    <LayoutDashboard className="h-4 w-4" />
+                    <span className="font-medium">Dashboard</span>
+                  </button>
+                  <div className="relative shrink-0" ref={languageRef}>
+                    <button
+                      onClick={() => setShowLanguageDropdown(!showLanguageDropdown)}
+                      className="flex items-center gap-1.5 whitespace-nowrap px-3 py-2.5 text-sm transition hover:bg-gray-600"
+                      title="Language"
                     >
-                      <Search className="w-4 h-4 text-white" />
+                      <Globe className="h-4 w-4" />
+                      <span className="font-medium">{currentLangCode}</span>
                     </button>
+                    {showLanguageDropdown ? (
+                      <div className="absolute left-0 top-full z-50 min-w-[200px] rounded-b-lg bg-white text-gray-900 shadow-2xl dark:bg-gray-800 dark:text-white">
+                        {availableLanguages.map((lang) => (
+                          <button
+                            key={lang.code}
+                            onClick={() => {
+                              setLanguage(lang.code);
+                              setShowLanguageDropdown(false);
+                            }}
+                            className={`w-full px-5 py-2 text-left text-sm transition hover:bg-gray-100 ${
+                              currentLanguage === lang.code
+                                ? 'bg-blue-50 font-semibold text-blue-700'
+                                : ''
+                            }`}
+                          >
+                            {lang.name}
+                          </button>
+                        ))}
+                        <Link
+                          href="/settings/language"
+                          onClick={() => setShowLanguageDropdown(false)}
+                          className="flex items-center gap-2 border-t border-gray-200 px-5 py-2 text-sm hover:bg-gray-100"
+                        >
+                          <FileText className="h-4 w-4" />
+                          Language settings
+                        </Link>
+                      </div>
+                    ) : null}
                   </div>
-                </form>
+                </div>
 
-              <button
-                onClick={onToggleRight}
-                className="p-2 hover:bg-gray-600 rounded transition shrink-0"
-                title="Toggle Right Sidebar"
-              >
-                <Menu className="w-5 h-5 text-white" />
-              </button>
-            </div>
+                <button
+                  type="button"
+                  onClick={() => scrollNavBy(1)}
+                  disabled={!canScrollRight}
+                  className={`flex shrink-0 items-center justify-center border-l border-gray-600 px-1.5 transition ${
+                    canScrollRight
+                      ? 'bg-gray-600 hover:bg-gray-500'
+                      : 'cursor-default opacity-30'
+                  }`}
+                  aria-label="Scroll navigation right"
+                  title="Next"
+                >
+                  <ChevronRight className="h-5 w-5" />
+                </button>
+
+                <div className="flex shrink-0 items-center gap-1.5 self-center border-l border-gray-500 py-1.5 pl-2 pr-1">
+                  <form
+                    onSubmit={handleSearch}
+                    className="flex h-8 items-center gap-1.5"
+                    aria-label="Search users"
+                  >
+                    <span className="hidden whitespace-nowrap text-xs font-bold leading-none text-gray-300 xl:inline">
+                      Search in
+                    </span>
+                    <select
+                      value={searchCategory}
+                      onChange={(e) => setSearchCategory(e.target.value)}
+                      className="m-0 box-border h-8 max-w-[6.75rem] shrink-0 appearance-auto rounded border border-gray-300 bg-white px-1.5 py-0 text-sm leading-8 text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white"
+                    >
+                      <option>All Users</option>
+                      <option>Athletes</option>
+                      <option>Coaches</option>
+                      <option>Teams</option>
+                      <option>Clubs</option>
+                      <option>Groups</option>
+                    </select>
+                    <div className="relative h-8 w-28 shrink-0 lg:w-36 xl:w-44">
+                      <input
+                        type="text"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="Search…"
+                        className="m-0 box-border h-8 w-full rounded border border-gray-300 bg-white py-0 pl-2 pr-8 text-sm leading-8 text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white"
+                      />
+                      <button
+                        type="submit"
+                        className="absolute right-1 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded bg-gray-700 transition hover:bg-gray-600"
+                        aria-label="Search"
+                      >
+                        <Search className="h-3.5 w-3.5 text-white" />
+                      </button>
+                    </div>
+                  </form>
+                  <button
+                    onClick={onToggleRight}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded transition hover:bg-gray-600"
+                    title="Toggle Right Sidebar"
+                  >
+                    <Menu className="h-5 w-5 text-white" />
+                  </button>
+                </div>
               </>
             )}
           </div>
-
         </div>
       </div>
 
-      {/* Mobile Navigation Menu */}
-      {mobileMenuOpen && (
-        <div className="md:hidden bg-gray-700 text-white shadow-lg">
-          <nav className="flex flex-col">
-            <Link 
-              href="/admin/dashboard"
-              onClick={() => setMobileMenuOpen(false)}
-              className="flex items-center gap-3 px-5 py-3 hover:bg-gray-600 transition border-b border-gray-600"
-            >
-              <Home className="w-5 h-5" />
+      {/* Phone drawer only */}
+      {mobileMenuOpen ? (
+        <div className="max-h-[min(80vh,40rem)] overflow-y-auto bg-gray-700 text-white shadow-lg md:hidden">
+          <nav className="flex flex-col pb-4">
+            <div className={mobileSectionTitleClass}>Search</div>
+            <form onSubmit={handleSearch} className="space-y-2 border-b border-gray-600 p-4">
+              <label className="block text-xs font-bold text-gray-300">Search in</label>
+              <select
+                value={searchCategory}
+                onChange={(e) => setSearchCategory(e.target.value)}
+                className="w-full rounded border border-gray-300 bg-white px-3 py-2.5 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-800 dark:text-white"
+              >
+                <option>All Users</option>
+                <option>Athletes</option>
+                <option>Coaches</option>
+                <option>Teams</option>
+                <option>Clubs</option>
+                <option>Groups</option>
+              </select>
+              <div className="relative">
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search…"
+                  className="w-full rounded border border-gray-300 bg-white py-2.5 pl-3 pr-12 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-800 dark:text-white"
+                />
+                <button
+                  type="submit"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded bg-gray-800 px-2.5 py-1.5 transition hover:bg-gray-600"
+                  aria-label="Search"
+                >
+                  <Search className="h-4 w-4 text-white" />
+                </button>
+              </div>
+            </form>
+
+            <div className={mobileSectionTitleClass}>Users</div>
+            <Link href="/admin/dashboard" onClick={closeMobile} className={mobileNavLinkClass}>
+              <Home className="h-5 w-5 shrink-0" />
               <span className="font-medium">Home</span>
             </Link>
-
             <Link
               href="/admin/chat"
-              onClick={() => setMobileMenuOpen(false)}
-              className={`flex items-center gap-3 px-5 py-3 transition border-b border-gray-600 ${
+              onClick={closeMobile}
+              className={`${mobileNavLinkClass} ${
                 pathname?.startsWith('/admin/chat')
-                  ? 'bg-yellow-500 hover:bg-yellow-600 text-white font-semibold'
-                  : 'hover:bg-gray-600'
+                  ? 'bg-yellow-500 font-semibold hover:bg-yellow-600'
+                  : ''
               }`}
             >
-              <MessageSquare className="w-5 h-5" />
+              <MessageSquare className="h-5 w-5 shrink-0" />
               <span className="font-medium">Chat</span>
             </Link>
-
-            <Link 
-              href="/admin/all"
-              onClick={() => setMobileMenuOpen(false)}
-              className="flex items-center gap-3 px-5 py-3 hover:bg-gray-600 transition border-b border-gray-600"
-            >
-              <span className="flex items-center gap-1">
-                <User className="w-4 h-4" />
-                <Shield className="w-4 h-4" />
-                <Building2 className="w-4 h-4" />
-              </span>
+            <Link href="/admin/all" onClick={closeMobile} className={mobileNavLinkClass}>
+              <Users className="h-5 w-5 shrink-0" />
               <span className="font-medium">All</span>
             </Link>
-            
-            <Link 
-              href="/admin/single-user"
-              onClick={() => setMobileMenuOpen(false)}
-              className="flex items-center gap-3 px-5 py-3 hover:bg-gray-600 transition border-b border-gray-600"
-            >
-              <User className="w-5 h-5" />
+            <Link href="/admin/single-user" onClick={closeMobile} className={mobileNavLinkClass}>
+              <User className="h-5 w-5 shrink-0" />
               <span className="font-medium">Single User</span>
             </Link>
-
-            <Link 
-              href="/admin/coaches"
-              onClick={() => setMobileMenuOpen(false)}
-              className="flex items-center gap-3 px-5 py-3 hover:bg-gray-600 transition border-b border-gray-600"
-            >
-              <Shield className="w-5 h-5" />
+            <Link href="/admin/coaches" onClick={closeMobile} className={mobileNavLinkClass}>
+              <Shield className="h-5 w-5 shrink-0" />
               <span className="font-medium">Coaches</span>
             </Link>
-
-            <Link 
-              href="/admin/groups"
-              onClick={() => setMobileMenuOpen(false)}
-              className="flex items-center gap-3 px-5 py-3 hover:bg-gray-600 transition border-b border-gray-600"
-            >
-              <Users className="w-5 h-5" />
-              <span className="font-medium">Groups</span>
-            </Link>
-
-            <Link 
-              href="/admin/teams"
-              onClick={() => setMobileMenuOpen(false)}
-              className="flex items-center gap-3 px-5 py-3 hover:bg-gray-600 transition border-b border-gray-600"
-            >
-              <Users className="w-5 h-5" />
+            <Link href="/admin/teams" onClick={closeMobile} className={mobileNavLinkClass}>
+              <Users className="h-5 w-5 shrink-0" />
               <span className="font-medium">Teams</span>
             </Link>
-
-            <Link 
-              href="/admin/clubs"
-              onClick={() => setMobileMenuOpen(false)}
-              className="flex items-center gap-3 px-5 py-3 hover:bg-gray-600 transition border-b border-gray-600"
-            >
-              <Building2 className="w-5 h-5" />
+            <Link href="/admin/groups" onClick={closeMobile} className={mobileNavLinkClass}>
+              <Users className="h-5 w-5 shrink-0" />
+              <span className="font-medium">Groups</span>
+            </Link>
+            <Link href="/admin/clubs" onClick={closeMobile} className={mobileNavLinkClass}>
+              <Building2 className="h-5 w-5 shrink-0" />
               <span className="font-medium">Clubs</span>
             </Link>
 
-            <Link 
+            <div className={mobileSectionTitleClass}>Settings</div>
+            <Link
               href="/admin/global-settings"
-              onClick={() => setMobileMenuOpen(false)}
-              className="flex items-center gap-3 px-5 py-3 hover:bg-gray-600 transition border-b border-gray-600"
+              onClick={closeMobile}
+              className={mobileNavLinkClass}
             >
-              <Globe className="w-5 h-5" />
+              <Globe className="h-5 w-5 shrink-0" />
               <span className="font-medium">Global settings</span>
             </Link>
-
-            <Link 
-              href="/settings"
-              onClick={() => setMobileMenuOpen(false)}
-              className="flex items-center gap-3 px-5 py-3 hover:bg-gray-600 transition border-b border-gray-600"
-            >
-              <Settings className="w-5 h-5" />
+            <Link href="/settings" onClick={closeMobile} className={mobileNavLinkClass}>
+              <Settings className="h-5 w-5 shrink-0" />
               <span className="font-medium">Sport settings</span>
             </Link>
-
             <button
-              onClick={() => { void handleOpenDashboard(); setMobileMenuOpen(false); }}
-              className="w-full text-left flex items-center gap-3 px-5 py-3 bg-yellow-500 hover:bg-yellow-600 transition border-b border-yellow-600 text-white font-semibold"
+              onClick={() => {
+                void handleOpenDashboard();
+                closeMobile();
+              }}
+              className="flex w-full items-center gap-3 border-b border-yellow-600 bg-yellow-500 px-4 py-3 text-left text-sm font-semibold text-white transition hover:bg-yellow-600"
             >
-              <LayoutDashboard className="w-5 h-5" />
+              <LayoutDashboard className="h-5 w-5 shrink-0" />
               <span className="font-medium">Dashboard</span>
             </button>
-
-            <Link
-              href="/settings/language"
-              onClick={() => setMobileMenuOpen(false)}
-              className="flex items-center gap-3 px-5 py-3 hover:bg-gray-600 transition border-b border-gray-600"
-            >
-              <FileText className="w-5 h-5" />
-              <span className="font-medium">Language</span>
+            <Link href="/settings/language" onClick={closeMobile} className={mobileNavLinkClass}>
+              <FileText className="h-5 w-5 shrink-0" />
+              <span className="font-medium">Language settings</span>
             </Link>
 
-            {/* Language Selection */}
-            <div className="border-b border-gray-600">
-              <div className="px-6 py-3 bg-gray-600 text-xs font-semibold uppercase text-gray-300">
-                Language
-              </div>
-              {availableLanguages.map((lang) => (
-                <button
-                  key={lang.code}
-                  onClick={() => {
-                    setLanguage(lang.code);
-                    setMobileMenuOpen(false);
-                  }}
-                  className={`w-full text-left flex items-center gap-3 px-6 py-3 hover:bg-gray-600 transition ${
-                    currentLanguage === lang.code ? 'bg-gray-600 text-yellow-400 font-semibold' : ''
-                  }`}
-                >
-                  <Globe className="w-5 h-5" />
-                  <span>{lang.name}</span>
-                </button>
-              ))}
-            </div>
+            <div className={mobileSectionTitleClass}>Language</div>
+            {availableLanguages.map((lang) => (
+              <button
+                key={lang.code}
+                onClick={() => {
+                  setLanguage(lang.code);
+                  closeMobile();
+                }}
+                className={`flex w-full items-center gap-3 border-b border-gray-600 px-4 py-3 text-left text-sm transition hover:bg-gray-600 ${
+                  currentLanguage === lang.code ? 'bg-gray-600 font-semibold text-yellow-400' : ''
+                }`}
+              >
+                <Globe className="h-5 w-5 shrink-0" />
+                <span>{lang.name}</span>
+              </button>
+            ))}
 
-            {/* Mobile User Actions */}
-            {adminUser && (
-              <div className="border-b border-gray-600">
-                <div className="px-6 py-3 bg-gray-600 text-xs font-semibold uppercase text-gray-300">
-                  Account
+            {adminUser ? (
+              <>
+                <div className={mobileSectionTitleClass}>Account</div>
+                <div className="border-b border-gray-600 px-4 py-3 text-sm text-gray-200">
+                  <p className="font-semibold text-white">{adminUser.name}</p>
+                  <p className="text-xs text-gray-300">
+                    {isStaff
+                      ? (adminUser as { staffKind?: string }).staffKind === 'CO_ADMIN'
+                        ? 'Co-Admin'
+                        : 'Operator'
+                      : 'Admin'}
+                  </p>
                 </div>
-                <Link
-                  href="/settings"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="flex items-center gap-3 px-6 py-4 hover:bg-gray-600 transition"
-                >
-                  <Settings className="w-5 h-5" />
-                  <span className="font-medium">Sport settings</span>
-                </Link>
-                <button
-                  onClick={() => { void handleOpenDashboard(); setMobileMenuOpen(false); }}
-                  className="w-full text-left flex items-center gap-3 px-6 py-4 hover:bg-yellow-600 bg-yellow-500 transition text-white font-semibold"
-                >
-                  <LayoutDashboard className="w-5 h-5" />
-                  <span className="font-medium">Dashboard</span>
-                </button>
                 <button
                   onClick={() => {
                     handleLogout();
-                    setMobileMenuOpen(false);
+                    closeMobile();
                   }}
-                  className="w-full text-left flex items-center gap-3 px-6 py-4 hover:bg-gray-600 transition text-red-300"
+                  className="flex w-full items-center gap-3 px-4 py-3 text-left text-sm text-red-300 transition hover:bg-gray-600"
                 >
-                  <LogOut className="w-5 h-5" />
+                  <LogOut className="h-5 w-5 shrink-0" />
                   <span className="font-medium">Logout</span>
                 </button>
-              </div>
-            )}
-
-            {/* Mobile Search */}
-            <div className="p-4">
-              <form onSubmit={(e) => { handleSearch(e); setMobileMenuOpen(false); }} className="space-y-3">
-                <select
-                  value={searchCategory}
-                  onChange={(e) => setSearchCategory(e.target.value)}
-                  className="w-full bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-4 py-3 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 transition-colors"
-                >
-                  <option>All Users</option>
-                  <option>Athletes</option>
-                  <option>Coaches</option>
-                  <option>Teams</option>
-                  <option>Clubs</option>
-                  <option>Groups</option>
-                </select>
-                <div className="relative">
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search..."
-                    className="w-full bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-4 py-3 rounded pr-12 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-colors"
-                  />
-                  <button 
-                    type="submit"
-                    className="absolute right-2 top-1/2 transform -translate-y-1/2 bg-gray-700 px-3 py-2 rounded hover:bg-gray-600 transition"
-                  >
-                    <Search className="w-4 h-4 text-white" />
-                  </button>
-                </div>
-              </form>
-            </div>
+              </>
+            ) : null}
           </nav>
         </div>
-      )}
+      ) : null}
     </div>
   );
 }

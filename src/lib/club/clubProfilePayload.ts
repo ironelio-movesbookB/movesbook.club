@@ -120,6 +120,7 @@ export function mergeClubSubscriptionDates(
   existingDescription: string | null | undefined,
   subscriptionStart: string,
   subscriptionEnd: string,
+  options?: { bumpRenewalCount?: boolean },
 ): string {
   const prev = parseClubDescriptionMeta(existingDescription);
   const meta: ClubDescriptionMeta = {
@@ -127,6 +128,9 @@ export function mergeClubSubscriptionDates(
     subscriptionStart: subscriptionStart.trim().slice(0, 10) || undefined,
     subscriptionEnd: subscriptionEnd.trim().slice(0, 10) || undefined,
   };
+  if (options?.bumpRenewalCount) {
+    meta.subscriptionRenewalCount = (prev.subscriptionRenewalCount ?? 0) + 1;
+  }
   return JSON.stringify(meta);
 }
 

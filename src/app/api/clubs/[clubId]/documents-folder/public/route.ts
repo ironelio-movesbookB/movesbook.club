@@ -2,10 +2,13 @@ import { NextRequest, NextResponse } from 'next/server';
 import {
   BUILTIN_PRIVACY_ID,
   BUILTIN_RULES_ID,
+  DOCUMENT_CATEGORIES,
   documentPublicHref,
   findFolderDocument,
   getDocumentsFolder,
+  isCategoryShared,
   listDocumentsFolderItems,
+  parseDocumentCategory,
 } from '@/lib/club/clubDocumentsFolder';
 import { loadEntityDescriptionPublic } from '@/lib/club/clubDocumentsFolderAccess';
 import {
@@ -34,21 +37,31 @@ export async function GET(
   const folder = getDocumentsFolder(entity.description);
   const meta = parseClubDescriptionMeta(entity.description);
   const logoUrl = resolveEntityLogoUrl(meta.logoUrl);
+  const bannerUrl = resolveEntityLogoUrl(meta.bannerUrl);
   const docId = request.nextUrl.searchParams.get('docId');
 
   if (!docId) {
-    if (!folder.pageShared) {
+    const category = parseDocumentCategory(request.nextUrl.searchParams.get('folder'));
+    if (!isCategoryShared(folder, category)) {
       return NextResponse.json(
         { error: 'Documents page is not shared' },
         { status: 403 },
       );
     }
-    const items = listDocumentsFolderItems(entity.description, { sharedOnly: true });
+    const items = listDocumentsFolderItems(entity.description, {
+      sharedOnly: true,
+      category,
+    });
+    const categoryLabel =
+      DOCUMENT_CATEGORIES.find((c) => c.key === category)?.label || 'Documents';
     return NextResponse.json({
       mode: 'page',
       clubId: params.clubId,
       clubName: entity.entityName,
+      category,
+      categoryLabel,
       logoUrl,
+      bannerUrl,
       items: items.map((item) => ({
         id: item.id,
         title: item.title,
@@ -59,7 +72,7 @@ export async function GET(
     });
   }
 
-  // Get link always opens the single document (club + Movesbook logos on the view page).
+  // Get link always opens the single document (brand strip + banner + content, no sidebars).
   // "Visible" only filters which docs appear on the shared Documents page list.
   if (docId === BUILTIN_RULES_ID || docId === BUILTIN_PRIVACY_ID) {
     const kind = docId === BUILTIN_RULES_ID ? 'rules' : 'privacy-policy';
@@ -69,6 +82,7 @@ export async function GET(
       clubId: params.clubId,
       clubName: entity.entityName,
       logoUrl,
+      bannerUrl,
       id: docId,
       title: kind === 'rules' ? 'Rules of the Club/Team' : 'Privacy Policy',
       type: kind === 'rules' ? 'builtin-rules' : 'builtin-privacy',
@@ -86,6 +100,7 @@ export async function GET(
     clubId: params.clubId,
     clubName: entity.entityName,
     logoUrl,
+    bannerUrl,
     id: doc.id,
     title: doc.title,
     type: doc.type,

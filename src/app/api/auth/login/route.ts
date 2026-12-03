@@ -746,9 +746,10 @@ export async function POST(request: NextRequest) {
 
     let pcuAlert: { title: string; bodyHtml: string } | undefined;
     try {
-      const { readPcuSettings } = await import('@/lib/admin/userPcuSettings');
+      const { readPcuSettingsForScope } = await import('@/lib/admin/userPcuSettings');
       const { resolvePcuAlertDisplay } = await import('@/lib/admin/userPcuAlertMsg');
-      const pcu = readPcuSettings(userSettings?.adminSettings);
+      // Company/direct-access login targets one entity — use that club/team’s Alert msg.
+      const pcu = readPcuSettingsForScope(userSettings?.adminSettings, entityId);
       const resolved = resolvePcuAlertDisplay(pcu, 'login', userLang);
       if (resolved) pcuAlert = resolved;
     } catch {

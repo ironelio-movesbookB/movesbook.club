@@ -24,9 +24,19 @@ export async function POST(
     const userType = body.userType === 'affiliated' ? 'affiliated' : 'non-affiliated';
     const paymentMethod =
       body.paymentMethod === 'bank_transfer' || body.paymentMethod === 'online' ? body.paymentMethod : 'onsite';
+    const credentials =
+      body.credentials &&
+      typeof body.credentials === 'object' &&
+      (body.credentials.username || body.credentials.password)
+        ? {
+            username: String(body.credentials.username ?? ''),
+            password: String(body.credentials.password ?? ''),
+          }
+        : null;
     const { order, onlinePaymentId } = await createPublicOrder(slug, {
       userType,
       customerDetails: body.customerDetails ?? {},
+      credentials,
       items: Array.isArray(body.items) ? body.items : [],
       paymentMethod,
     });

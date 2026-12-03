@@ -510,6 +510,10 @@ export interface Exercise {
   pictureAFemale?: string;
   pictureBMale?: string;
   pictureBFemale?: string;
+  /** Anatomical / muscular-area diagram for print sheets (male). */
+  musclesInterestedImageMale?: string;
+  /** Anatomical / muscular-area diagram for print sheets (female). */
+  musclesInterestedImageFemale?: string;
   officialVideoUrl?: string;
   /** Optional inline video (small files only; prefer URL for production). */
   officialVideoDataUrl?: string;
@@ -563,6 +567,8 @@ export function createDefaultExercise(): Exercise {
     pictureAFemale: '',
     pictureBMale: '',
     pictureBFemale: '',
+    musclesInterestedImageMale: '',
+    musclesInterestedImageFemale: '',
     officialVideoUrl: '',
     officialVideoDataUrl: '',
     officialVideoUrlFemale: '',

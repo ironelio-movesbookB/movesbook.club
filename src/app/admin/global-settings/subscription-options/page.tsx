@@ -34,8 +34,9 @@ export default function SubscriptionOtherSettingsPage() {
     <div className="min-h-full bg-white p-6">
       <h1 className="mb-2 text-xl font-bold text-gray-900">Other Settings</h1>
       <p className="mb-6 max-w-2xl text-sm text-gray-600">
-        Choose which options appear in the registration form when Purchase is clicked.
-        Checked options are shown. Unchecked options stay hidden.
+        Choose which Club Purchase options appear when Purchase is clicked during registration.
+        Checked = shown. Unchecked = hidden from the registration purchase flow.
+        Exception: Versions and features always stays available in registration, even if turned OFF here.
       </p>
       <div className="max-w-md border border-gray-300">
         <div className="bg-[#333] px-4 py-2 text-sm font-bold text-white">Purchase options</div>

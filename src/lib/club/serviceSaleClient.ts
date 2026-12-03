@@ -22,6 +22,9 @@ export type ServiceSalePurchase = {
   typology: string;
   sectorName: string;
   serviceName: string;
+  sellingNumber?: string;
+  productCount?: number;
+  purchaseLines?: { name: string; quantity: number }[];
   recordDate: string | null;
   paydate: string | null;
   expireDate: string | null;
@@ -52,6 +55,7 @@ export type ServiceSalePayment = {
   originalDebt: number;
   residualDebt: number;
   description: string;
+  payMode?: string;
   operatorId: string | null;
   operatorName: string;
 };
@@ -125,6 +129,17 @@ export function mapRecord(record: ProcedureRecordDto): ServiceSalePurchase {
     typology: SERVICES_TYPOLOGY,
     sectorName: metaString(meta, 'sectorName') || '-',
     serviceName: metaString(meta, 'serviceName') || '-',
+    sellingNumber: metaString(meta, 'sellingNumber'),
+    productCount: Number(meta?.productCount) || 0,
+    purchaseLines: Array.isArray(meta?.products)
+      ? meta.products.flatMap((line) => {
+          if (!line || typeof line !== 'object') return [];
+          const item = line as Record<string, unknown>;
+          const name = String(item.name ?? '').trim();
+          const quantity = Number(item.quantity) || 0;
+          return name && quantity > 0 ? [{ name, quantity }] : [];
+        })
+      : [],
     recordDate: record.recordDate,
     // Legacy `paydate` doubles as a generic movement date for callers that predate `expireDate`.
     paydate: record.dueDate ?? record.recordDate,
@@ -177,6 +192,7 @@ export function mapPayment(payment: ProcedurePaymentDto): ServiceSalePayment {
     originalDebt: payment.originalDebt,
     residualDebt: payment.residualDebt,
     description: payment.notes ?? '',
+    payMode: payment.payMode ?? '',
     operatorId: payment.operatorId,
     operatorName: payment.operatorName,
   };

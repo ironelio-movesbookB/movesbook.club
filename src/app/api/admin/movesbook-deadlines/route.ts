@@ -15,9 +15,12 @@ export async function GET(request: NextRequest) {
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
   try {
     const q = request.nextUrl.searchParams;
+    const directionRaw = (q.get('direction') ?? '').toUpperCase();
+    const direction = directionRaw === 'IN' || directionRaw === 'OUT' ? directionRaw : '';
     const result = await listMovesbookDeadlines({
       search: q.get('search') ?? '',
       typology: q.get('typology') ?? '',
+      direction,
       fromDate: q.get('fromDate') ?? '',
       toDate: q.get('toDate') ?? '',
       includePaid: q.get('includePaid') === '1',

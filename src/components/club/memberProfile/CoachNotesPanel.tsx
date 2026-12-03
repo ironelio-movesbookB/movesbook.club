@@ -13,9 +13,12 @@ import {
 import ImageLightbox from '@/components/common/ImageLightbox';
 import { CheckRow, SectionCard } from '@/components/club/memberProfile/FormBits';
 import PromocodeConfirmModal from '@/components/promocodes/PromocodeConfirmModal';
+import RichTextEditor from '@/components/shared/RichTextEditor';
 import type { ClubMemberScopedData, MemberProfileBundle } from '@/lib/club/memberProfileTypes';
 import { getAuthHeaders, withSelectedClubId } from '@/lib/club/servicePurchasesClient';
 import { MAX_SUPPORT_IMAGES } from '@/lib/messages/supportImages';
+import { sanitizeRichHtml } from '@/lib/sanitizeRichHtml';
+import { hasRichTextContent, richTextToPlainText } from '@/utils/richTextTranslation';
 
 type ComposerImage = { id: string; url: string; preview: string };
 
@@ -138,7 +141,7 @@ export default function CoachNotesPanel({
     return notes.filter(
       (n) =>
         n.title.toLowerCase().includes(q) ||
-        n.body.toLowerCase().includes(q) ||
+        richTextToPlainText(n.body).toLowerCase().includes(q) ||
         n.authorLabel.toLowerCase().includes(q),
     );
   }, [notes, searchQuery]);
@@ -232,7 +235,7 @@ export default function CoachNotesPanel({
   };
 
   const postReflection = async () => {
-    if (!composerBody.trim()) {
+    if (!hasRichTextContent(composerBody) && !/<img\b/i.test(composerBody)) {
       setMessage('Enter a message.');
       return;
     }
@@ -520,7 +523,10 @@ export default function CoachNotesPanel({
                           <div className="font-semibold text-slate-900 text-[13px] leading-snug bg-sky-50 border border-sky-100 px-1.5 py-0.5 inline-block max-w-full">
                             {item.title ? `< ${item.title} >` : '< Reflection >'}
                           </div>
-                          <p className="text-slate-800 text-sm mt-1 whitespace-pre-wrap">{item.body}</p>
+                          <div
+                            className="rich-text-editor mt-1 text-sm text-slate-800 [&_img]:max-w-full [&_img]:h-auto [&_a]:text-blue-600 [&_a]:underline"
+                            dangerouslySetInnerHTML={{ __html: sanitizeRichHtml(item.body) }}
+                          />
                           <div className="text-[11px] text-slate-500 mt-1">
                             Posted by{' '}
                             <span className="font-medium text-slate-700">{item.authorLabel}</span> —{' '}
@@ -708,13 +714,19 @@ export default function CoachNotesPanel({
             />
 
             <label className="block text-xs font-medium mb-1">Message</label>
-            <textarea
-              value={composerBody}
-              onChange={(e) => setComposerBody(e.target.value)}
-              rows={6}
-              placeholder="Type here your reflection for this athlete…"
-              className={`${fieldClass} mb-3`}
-            />
+            <div className="mb-3">
+              <RichTextEditor
+                value={composerBody}
+                onChange={setComposerBody}
+                minHeight="160px"
+                maxHeight="360px"
+                showTestButton={false}
+                showClearButton={false}
+                enableImagePaste
+                focusRingClass="focus:ring-2 focus:ring-sky-500"
+                placeholder="Type here your reflection for this athlete… (HTML, paste or insert images)"
+              />
+            </div>
 
             <div className="mb-3 rounded border border-slate-300 bg-white p-3">
               <p className="mb-2 text-xs font-semibold text-slate-800">
@@ -814,7 +826,11 @@ export default function CoachNotesPanel({
 
             <button
               type="button"
-              disabled={posting || uploadingImages || !composerBody.trim()}
+              disabled={
+                posting ||
+                uploadingImages ||
+                (!hasRichTextContent(composerBody) && !/<img\b/i.test(composerBody))
+              }
               onClick={() => void postReflection()}
               className="w-full py-2.5 rounded font-semibold text-white bg-[#c43c54] hover:bg-[#a83249] disabled:opacity-50"
             >

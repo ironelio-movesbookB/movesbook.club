@@ -72,6 +72,7 @@ export type ProcedureReceiptView = {
   id: string;
   recordId: string;
   memberName: string;
+  memberEmail?: string | null;
   typology: string;
   primaryLabel: string;
   receiptDate: string | null;
@@ -83,6 +84,7 @@ export type ProcedureReceiptView = {
   residual: number | null;
   annotations: string;
   operatorName: string;
+  payMode?: string | null;
 };
 
 export type ListParams = {
@@ -228,6 +230,7 @@ function mapReceipt(
     id: receipt.id,
     recordId: receipt.procedureRecordId,
     memberName: receipt.memberName,
+    memberEmail: receipt.memberEmail ?? null,
     typology: receipt.typology,
     primaryLabel: receipt.serviceName ?? '-',
     receiptDate: receipt.receiptDate,
@@ -238,6 +241,7 @@ function mapReceipt(
     residual: receipt.residualDebt ?? null,
     annotations: receipt.annotations ?? '',
     operatorName: receipt.operatorName,
+    payMode: receipt.payMode ?? null,
   };
 }
 

@@ -150,6 +150,71 @@ export async function deleteCoachGroup(coachId: string, groupId: string): Promis
   return deleted.count > 0;
 }
 
+/** Replace which groups trained this athlete belongs to (coach archive groups). */
+export async function setCoachAthleteGroupIds(
+  coachId: string,
+  athleteId: string,
+  groupIds: string[],
+): Promise<string[]> {
+  const allowedGroups = await prisma.coachingGroup.findMany({
+    where: { coachId },
+    select: { id: true },
+  });
+  const allowed = new Set(allowedGroups.map((g) => g.id));
+  const next = [...new Set(groupIds.map(String).filter((id) => allowed.has(id)))];
+
+  const currentRows = await prisma.coachingGroupMember.findMany({
+    where: { athleteId, coachingGroup: { coachId } },
+    select: { coachingGroupId: true },
+  });
+  const current = new Set(currentRows.map((r) => r.coachingGroupId));
+  const nextSet = new Set(next);
+  const toRemove = [...current].filter((id) => !nextSet.has(id));
+  const toAdd = next.filter((id) => !current.has(id));
+
+  if (toRemove.length > 0) {
+    await prisma.coachingGroupMember.deleteMany({
+      where: { athleteId, coachingGroupId: { in: toRemove } },
+    });
+  }
+  if (toAdd.length > 0) {
+    await prisma.coachingGroupMember.createMany({
+      data: toAdd.map((coachingGroupId) => ({ coachingGroupId, athleteId })),
+      skipDuplicates: true,
+    });
+  }
+  return next;
+}
+
+export async function removeCoachAthleteFromGroup(
+  coachId: string,
+  groupId: string,
+  athleteId: string,
+): Promise<boolean> {
+  const deleted = await prisma.coachingGroupMember.deleteMany({
+    where: { athleteId, coachingGroupId: groupId, coachingGroup: { coachId } },
+  });
+  return deleted.count > 0;
+}
+
+export async function mapCoachAthleteGroupIds(
+  coachId: string,
+  athleteIds: string[],
+): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>();
+  if (athleteIds.length === 0) return out;
+  const rows = await prisma.coachingGroupMember.findMany({
+    where: { athleteId: { in: athleteIds }, coachingGroup: { coachId } },
+    select: { athleteId: true, coachingGroupId: true },
+  });
+  for (const row of rows) {
+    const list = out.get(row.athleteId) ?? [];
+    list.push(row.coachingGroupId);
+    out.set(row.athleteId, list);
+  }
+  return out;
+}
+
 export async function addCoachFavourites(coachId: string, memberIds: string[]): Promise<void> {
   await ensureFavouritesTable();
   for (const memberId of memberIds) {

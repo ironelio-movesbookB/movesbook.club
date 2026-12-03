@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Printer } from 'lucide-react';
 import { clubApiFetch } from '@/lib/club/servicePurchasesClient';
 import {
   BILLING_INVOICE_DIRECTIONS,
@@ -20,7 +20,10 @@ import {
   type BillingInvoiceDirection,
   type BillingParty,
 } from '@/lib/club/clubBilling.constants';
+import { printCreditNote } from '@/lib/club/billingCreditNotePrint';
 import { Field, SectionCard, inputClass } from '@/components/club/billing/BillingFormBits';
+import BillingDirectionColorSwitch from '@/components/club/billing/BillingDirectionColorSwitch';
+import { useBillingDirectionColors } from '@/components/club/billing/useBillingDirectionColors';
 
 export default function BillingCreditNoteForm({
   creditNoteId,
@@ -40,15 +43,42 @@ export default function BillingCreditNoteForm({
   });
   const [parties, setParties] = useState<BillingParty[]>([]);
   const [partyInvoices, setPartyInvoices] = useState<BillingInvoice[]>([]);
+  const [previousContability, setPreviousContability] = useState<string[]>([]);
   const [loading, setLoading] = useState(Boolean(creditNoteId));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const incoming = value.direction === 'incoming';
+  const { directionColors } = useBillingDirectionColors();
 
   useEffect(() => {
     void clubApiFetch<{ items: BillingParty[] }>('/api/club/billing/parties?kind=all').then((data) =>
       setParties(data.items),
     );
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.all([
+      clubApiFetch<{ items: BillingCreditNote[] }>('/api/club/billing/credit-notes').catch(() => ({ items: [] })),
+      clubApiFetch<{ items: BillingInvoice[] }>('/api/club/billing/invoices').catch(() => ({ items: [] })),
+    ]).then(([cn, inv]) => {
+      if (cancelled) return;
+      const set = new Set<string>();
+      for (const c of cn.items) {
+        const v = String(c.budgetCategory || '').trim();
+        if (v) set.add(v);
+      }
+      for (const i of inv.items) {
+        const v = String(i.budgetCategory || '').trim();
+        if (v) set.add(v);
+      }
+      setPreviousContability(
+        [...set].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' })),
+      );
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -152,6 +182,23 @@ export default function BillingCreditNoteForm({
     }
   };
 
+  const handlePrint = () => {
+    const partyName = selected?.name || '';
+    if (!printCreditNote({
+      direction: value.direction,
+      creditNoteDate: value.creditNoteDate,
+      documentNumber: value.documentNumber,
+      partyName,
+      invoiceReference: value.invoiceReference,
+      netAmount: net,
+      vatAmount,
+      totalAmount: total,
+      causal: value.causal,
+    })) {
+      setError('Allow pop-ups to print the credit note');
+    }
+  };
+
   return (
     <div className="min-h-full bg-gray-50 p-4">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -171,6 +218,15 @@ export default function BillingCreditNoteForm({
           </Link>
           <button
             type="button"
+            disabled={loading}
+            onClick={handlePrint}
+            className="inline-flex items-center gap-1 rounded-md border border-gray-300 bg-white px-4 py-2 text-sm font-semibold text-gray-800 hover:bg-gray-50 disabled:opacity-50"
+          >
+            <Printer className="h-4 w-4" />
+            Print
+          </button>
+          <button
+            type="button"
             disabled={saving || loading}
             onClick={() => void save()}
             className="rounded-md bg-teal-600 px-8 py-2 text-sm font-semibold text-white hover:bg-teal-700 disabled:opacity-50"
@@ -187,25 +243,34 @@ export default function BillingCreditNoteForm({
           {!creditNoteId ? (
             <div className="flex flex-wrap items-center gap-3 rounded-xl border border-gray-200 bg-white px-5 py-3 shadow-sm">
               <span className="text-sm font-semibold text-gray-900">Type</span>
-              {BILLING_INVOICE_DIRECTIONS.map((d) => (
-                <button
-                  key={d.value}
-                  type="button"
-                  onClick={() => {
-                    if (d.value === value.direction) return;
-                    const qs = new URLSearchParams({ type: d.value });
-                    if (initialPartyId) qs.set('partyId', initialPartyId);
-                    router.replace(`/club/billing/credit-notes/new?${qs}`);
-                  }}
-                  className={`rounded-md border px-4 py-1.5 text-sm font-semibold ${
-                    d.value === value.direction
-                      ? 'border-violet-700 bg-violet-700 text-white'
-                      : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50'
-                  }`}
-                >
-                  {d.value === 'outgoing' ? 'Issued credit note' : 'Received credit note'}
-                </button>
-              ))}
+              {BILLING_INVOICE_DIRECTIONS.map((d) => {
+                const active = d.value === value.direction;
+                const color = directionColors[d.value];
+                return (
+                  <button
+                    key={d.value}
+                    type="button"
+                    onClick={() => {
+                      if (d.value === value.direction) return;
+                      const qs = new URLSearchParams({ type: d.value });
+                      if (initialPartyId) qs.set('partyId', initialPartyId);
+                      router.replace(`/club/billing/credit-notes/new?${qs}`);
+                    }}
+                    className="rounded-md border px-4 py-1.5 text-sm font-semibold"
+                    style={
+                      active
+                        ? { backgroundColor: color, borderColor: color, color: '#fff' }
+                        : { backgroundColor: '#fff', borderColor: color, color }
+                    }
+                  >
+                    {d.value === 'outgoing' ? 'Issued credit note' : 'Received credit note'}
+                  </button>
+                );
+              })}
+              <BillingDirectionColorSwitch
+                issuedLabel="Issued CN"
+                receivedLabel="Received CN"
+              />
             </div>
           ) : null}
           <SectionCard title="Credit note">
@@ -233,7 +298,32 @@ export default function BillingCreditNoteForm({
                   className={inputClass}
                 />
               </Field>
-              <Field label={incoming ? 'Supplier' : 'Customer'} required>
+              <Field label="Mode of reimbursement">
+                <select
+                  value={value.reimbursementMode}
+                  onChange={(e) => patch({ reimbursementMode: e.target.value })}
+                  className={inputClass}
+                >
+                  {BILLING_REIMBURSEMENT_MODES.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <div className="block text-sm font-medium text-gray-700">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                  <span>
+                    {incoming ? 'Supplier' : 'Customer'}
+                    <span className="text-red-600"> *</span>
+                  </span>
+                  <Link
+                    href={`/club/billing/parties/new?kind=${incoming ? 'supplier' : 'customer'}`}
+                    className="text-xs font-normal text-blue-700 hover:underline"
+                  >
+                    {incoming ? 'New supplier? Click here to create it' : 'New customer? Click here to create it'}
+                  </Link>
+                </div>
                 <select value={value.partyId} onChange={(e) => patch({ partyId: e.target.value })} className={inputClass}>
                   <option value="">{incoming ? 'Select a supplier' : 'Select a customer'}</option>
                   {suppliers.map((p) => (
@@ -242,7 +332,7 @@ export default function BillingCreditNoteForm({
                     </option>
                   ))}
                 </select>
-              </Field>
+              </div>
               <Field label="Fiscal code">
                 <input value={selected?.fiscalCode || selected?.vatNumber || ''} readOnly className={`${inputClass} bg-gray-50`} />
               </Field>
@@ -272,26 +362,23 @@ export default function BillingCreditNoteForm({
                   className={inputClass}
                 />
               </Field>
-              <Field label="Mode of reimbursement">
-                <select
-                  value={value.reimbursementMode}
-                  onChange={(e) => patch({ reimbursementMode: e.target.value })}
-                  className={inputClass}
-                >
-                  {BILLING_REIMBURSEMENT_MODES.map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Contability section" className="md:col-span-2">
+              <Field
+                label="Contability section"
+                className="md:col-span-2"
+                hint="Type a new section or choose one used before"
+              >
                 <input
                   value={value.budgetCategory}
                   onChange={(e) => patch({ budgetCategory: e.target.value })}
                   className={inputClass}
                   placeholder="Office furniture"
+                  list="credit-note-contability-sections"
                 />
+                <datalist id="credit-note-contability-sections">
+                  {previousContability.map((section) => (
+                    <option key={section} value={section} />
+                  ))}
+                </datalist>
               </Field>
               <Field label="Causal" className="md:col-span-2">
                 <textarea
@@ -331,14 +418,6 @@ export default function BillingCreditNoteForm({
                 <input readOnly value={formatEuro(total)} className={`${inputClass} bg-gray-50 font-semibold`} />
               </Field>
             </div>
-            <p className="text-sm">
-              <Link
-                href={`/club/billing/parties/new?kind=${incoming ? 'supplier' : 'customer'}`}
-                className="text-blue-700 hover:underline"
-              >
-                {incoming ? 'New supplier? Click here to create it' : 'New customer? Click here to create it'}
-              </Link>
-            </p>
           </SectionCard>
         </div>
       )}

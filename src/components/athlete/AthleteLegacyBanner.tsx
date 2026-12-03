@@ -1,12 +1,12 @@
 'use client';
 
-import Image from 'next/image';
 import { useEffect, useState } from 'react';
 import { Camera } from 'lucide-react';
 import { parseBannerSequenceJson } from '@/lib/profileBannerSequence';
 import { resolvePublicImageUrl } from '@/lib/profileImageUrl';
 import EntityImageFileInput from '@/lib/entity/EntityImageFileInput';
 import { useEntityImageInput, type EntityVisualEdit } from '@/lib/entity/useEntityVisual';
+import HomepageSponsorsPanel from '@/components/club/sponsors/HomepageSponsorsPanel';
 
 export type AthleteLegacyBannerProfile = {
   image?: string | null;
@@ -35,6 +35,13 @@ type AthleteLegacyBannerProps = {
   entityBannerUrl?: string | null;
   /** Uploads the company logo/banner. Ignored on My Page. */
   entityEdit?: EntityVisualEdit | null;
+  /**
+   * User Homepage sponsors: omit for athlete (merge all memberships);
+   * set for club/team My Page to that org only.
+   */
+  homepageSponsorsOrgId?: string | null;
+  /** When false, hide the SPONSORED column (e.g. My Club tab). */
+  showSponsoredColumn?: boolean;
   t: (key: string) => string;
 };
 
@@ -114,6 +121,8 @@ export default function AthleteLegacyBanner({
   entityLogoUrl,
   entityBannerUrl,
   entityEdit = null,
+  homepageSponsorsOrgId = null,
+  showSponsoredColumn = true,
   t,
 }: AthleteLegacyBannerProps) {
   const entityMode = Boolean(primaryClubName?.trim());
@@ -198,21 +207,22 @@ export default function AthleteLegacyBanner({
             <EntityImageFileInput edit={entityEdit} asset="logo" inputRef={logoInputRef} />
           </>
         ) : null}
-        <button
-          type="button"
-          onClick={openCover}
-          disabled={entityMode ? !entityEdit : !onCoverCameraClick}
-          className="absolute top-0 left-0 right-0 h-16 flex items-start justify-start p-2 z-10 cursor-pointer disabled:cursor-default"
-          style={{
-            background: 'linear-gradient(to bottom, rgba(0,0,0,0.45), transparent)',
-          }}
-          title={t('athlete_banner_change_cover')}
-          aria-label={t('athlete_banner_change_cover')}
-        >
-          <span className="text-white/95 p-2 rounded bg-black/25 pointer-events-none">
-            <Camera className="w-5 h-5" />
-          </span>
-        </button>
+        {(entityMode ? entityEdit : onCoverCameraClick) ? (
+          <button
+            type="button"
+            onClick={openCover}
+            className="absolute top-0 left-0 right-0 h-16 flex items-start justify-start p-2 z-10 cursor-pointer"
+            style={{
+              background: 'linear-gradient(to bottom, rgba(0,0,0,0.45), transparent)',
+            }}
+            title={t('athlete_banner_change_cover')}
+            aria-label={t('athlete_banner_change_cover')}
+          >
+            <span className="text-white/95 p-2 rounded bg-black/25 pointer-events-none">
+              <Camera className="w-5 h-5" />
+            </span>
+          </button>
+        ) : null}
 
         {/* Avatar + club badge */}
         <div className="absolute bottom-0 left-0 right-0 flex items-end gap-3 p-3 z-10">
@@ -233,16 +243,17 @@ export default function AthleteLegacyBanner({
                   </div>
                 )}
               </div>
-              <button
-                type="button"
-                onClick={openAvatar}
-                disabled={entityMode ? !entityEdit : !onAvatarCameraClick}
-                className="absolute -bottom-0.5 -right-0.5 w-7 h-7 rounded bg-black/70 text-white flex items-center justify-center text-[10px] hover:bg-black/85 focus:outline-none focus:ring-2 focus:ring-white/70 disabled:pointer-events-none disabled:opacity-50 z-10"
-                title={t('athlete_banner_change_photo')}
-                aria-label={t('athlete_banner_change_photo')}
-              >
-                <Camera className="w-3.5 h-3.5" />
-              </button>
+              {(entityMode ? entityEdit : onAvatarCameraClick) ? (
+                <button
+                  type="button"
+                  onClick={openAvatar}
+                  className="absolute -bottom-0.5 -right-0.5 w-7 h-7 rounded bg-black/70 text-white flex items-center justify-center text-[10px] hover:bg-black/85 focus:outline-none focus:ring-2 focus:ring-white/70 z-10"
+                  title={t('athlete_banner_change_photo')}
+                  aria-label={t('athlete_banner_change_photo')}
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                </button>
+              ) : null}
             </div>
             {entityLabel ? (
               <span className="mb-1 px-2 py-0.5 bg-blue-700 text-white text-xs font-semibold uppercase tracking-wide rounded shadow max-w-[12rem] truncate">
@@ -253,38 +264,16 @@ export default function AthleteLegacyBanner({
         </div>
       </div>
 
-      {/* Sponsored column (legacy ns-right) */}
-      <aside className="w-full sm:w-64 md:w-72 flex-shrink-0 bg-[#e8e8e8] border-t sm:border-t-0 sm:border-l border-gray-300 flex flex-col min-h-[140px] sm:min-h-0">
-        <div className="bg-[#222] text-white text-center text-xs font-bold tracking-widest py-2 px-2">
-          {t('sidebar_sponsored')}
-        </div>
-        <div className="flex-1 overflow-y-auto p-2 space-y-2">
-          {[0, 1].map((i) => (
-            <div
-              key={i}
-              className="flex gap-2 bg-white/80 p-2 rounded border border-gray-200/80"
-            >
-              <div className="w-12 h-12 flex-shrink-0 bg-gray-300 overflow-hidden relative">
-                <Image
-                  src="/images/banner.jpg"
-                  alt=""
-                  width={48}
-                  height={48}
-                  className="object-cover w-full h-full opacity-80"
-                />
-              </div>
-              <div className="min-w-0 text-xs leading-snug">
-                <a href="#" className="text-blue-700 font-medium hover:underline block truncate">
-                  {t('athlete_sponsor_placeholder_title')}
-                </a>
-                <span className="text-gray-500">{t('athlete_sponsor_placeholder_domain')}</span>
-                <br />
-                <span className="text-gray-600">{t('athlete_sponsor_placeholder_desc')}</span>
-              </div>
-            </div>
-          ))}
-        </div>
-      </aside>
+      {/* Sponsored column (legacy ns-right) — User Homepage placements */}
+      {showSponsoredColumn ? (
+        <aside className="w-full sm:w-64 md:w-72 flex-shrink-0 bg-[#e8e8e8] border-t sm:border-t-0 sm:border-l border-gray-300 flex flex-col min-h-[140px] sm:min-h-0">
+          <HomepageSponsorsPanel
+            orgId={homepageSponsorsOrgId}
+            variant="banner"
+            className="flex flex-1 flex-col min-h-0"
+          />
+        </aside>
+      ) : null}
     </div>
   );
 }

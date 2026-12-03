@@ -3,11 +3,14 @@ import Image from 'next/image';
 
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { CalendarClock, Eye, Pencil, Trash2, UserPlus } from 'lucide-react';
+import { CalendarClock, Eye, Pencil, Trash2, UserMinus, UserPlus } from 'lucide-react';
 import ClubMemberArchivePage, {
   memberTypeBadge,
   type MemberArchiveViewMode,
 } from '@/components/club/members/ClubMemberArchivePage';
+import ClubCreditDisplay from '@/components/club/promocodes/ClubCreditDisplay';
+import type { ClubCreditDisplayShape } from '@/lib/club/promocodes/clubApiFetch';
+import MemberArchiveGroupsCell from '@/components/club/members/MemberArchiveGroupsCell';
 import AddMemberModal from '@/components/AddMemberModal';
 import {
   ADMIN_AS_MEMBER_CONFIRM_CODE,
@@ -28,14 +31,7 @@ import LowSlotsNoticeModal from '@/components/club/memberArchive/LowSlotsNoticeM
 import AddAvailableSlotsModal from '@/components/club/memberArchive/AddAvailableSlotsModal';
 import ClubStaffList from '@/components/club/staff/ClubStaffList';
 import { clubApiFetch, getAuthHeaders, withSelectedClubId } from '@/lib/club/servicePurchasesClient';
-import {
-  computeClubMemberCapacity,
-  type ClubMemberCapacityStats,
-} from '@/lib/club/clubMemberCapacity';
-import {
-  getUsersAvailableFirstSubscription,
-  getUsersAvailableRenewal,
-} from '@/lib/admin/subscriptionManageableUsers';
+import { type ClubMemberCapacityStats } from '@/lib/club/clubMemberCapacity';
 import { SUBSCRIPTION_SETTINGS_UPDATED_EVENT } from '@/lib/admin/subscriptionSettingsMock';
 import { useClubWorkspace } from '@/contexts/ClubWorkspaceContext';
 import { useAuth } from '@/hooks/useAuth';
@@ -60,6 +56,7 @@ import { sanitizeRichHtml } from '@/lib/sanitizeRichHtml';
 import { longTextDisplayHtml } from '@/utils/richTextTranslation';
 import { normalizeToolsLanguage } from '@/utils/toolsProfileLanguage';
 import AutoTranslate from '@/components/i18n/AutoTranslate';
+import MemberAutofillSettingsPanel from '@/components/club/memberAutofill/MemberAutofillSettingsPanel';
 
 type MemberCapacityResponse = {
   subscriptionSettingId: number | null;
@@ -130,7 +127,9 @@ function MemberListPageContent() {
   const [addError, setAddError] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [archiveViewMode, setArchiveViewMode] = useState<MemberArchiveViewMode>('all');
+  const [selectedArchiveGroupId, setSelectedArchiveGroupId] = useState<string | null>(null);
   const [favouritePendingRemove, setFavouritePendingRemove] = useState<Member | null>(null);
+  const [groupRemovePending, setGroupRemovePending] = useState<Member | null>(null);
   const [capacityPayload, setCapacityPayload] = useState<MemberCapacityResponse | null>(null);
   const [settingsRevision, setSettingsRevision] = useState(0);
   const [teamId, setTeamId] = useState<string | null>(null);
@@ -138,6 +137,9 @@ function MemberListPageContent() {
   const [lowSlotsNoticeOpen, setLowSlotsNoticeOpen] = useState(false);
   const [lowSlotsNoticeShownFor, setLowSlotsNoticeShownFor] = useState<string | null>(null);
   const [addAvailableSlotsOpen, setAddAvailableSlotsOpen] = useState(false);
+  /** Athletes toolbar → show Events-style share banner on the archive list. */
+  const [showAutofillBanner, setShowAutofillBanner] = useState(false);
+  const [creditLedgers, setCreditLedgers] = useState<Record<string, ClubCreditDisplayShape>>({});
 
   const entityKind = useMemo(
     () => managedEntityKindFromUserType(user?.userType),
@@ -273,6 +275,40 @@ function MemberListPageContent() {
 
   const workspaceId = isCoachWorkspace ? user?.id ?? null : isTeamWorkspace ? teamId : clubId;
 
+  useEffect(() => {
+    if (!clubId || isTeamWorkspace || isCoachWorkspace) {
+      setCreditLedgers({});
+      return;
+    }
+    let cancelled = false;
+    const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+    void fetch(`/api/club/credits/ledger?all=1&clubId=${encodeURIComponent(clubId)}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    })
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || cancelled) return;
+        setCreditLedgers((data.ledgers || {}) as Record<string, ClubCreditDisplayShape>);
+      })
+      .catch(() => {
+        if (!cancelled) setCreditLedgers({});
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [clubId, isCoachWorkspace, isTeamWorkspace, refreshKey]);
+
+  const openMemberCredits = useCallback(
+    (member: Member) => {
+      const id = String(member.memberId || member.id || '');
+      if (!id || !clubId) return;
+      router.push(
+        `/club/credits?clubId=${encodeURIComponent(clubId)}&memberUserId=${encodeURIComponent(id)}`,
+      );
+    },
+    [clubId, router],
+  );
+
   const openMemberProfile = useCallback(
     (member: Member, mode: 'view' | 'edit') => {
       const id = member.memberId || member.id;
@@ -282,6 +318,13 @@ function MemberListPageContent() {
       else if (isTeamWorkspace && teamId) q.set('teamId', teamId);
       else if (clubId) q.set('clubId', clubId);
       q.set('mode', mode);
+      // View = new browser tab with Movesbook logo + user banner + profile only (no club shell).
+      if (mode === 'view') {
+        q.set('bare', '1');
+        const url = `/clubMembers/memberProfile/${encodeURIComponent(id)}?${q.toString()}`;
+        window.open(url, '_blank', 'noopener,noreferrer');
+        return;
+      }
       router.push(`/clubMembers/memberProfile/${encodeURIComponent(id)}?${q.toString()}`);
     },
     [clubId, isCoachWorkspace, isTeamWorkspace, router, teamId, user?.id],
@@ -322,6 +365,41 @@ function MemberListPageContent() {
       setBusyId(null);
     }
   }, [favouritePendingRemove]);
+
+  const handleConfirmRemoveFromGroup = useCallback(async () => {
+    const member = groupRemovePending;
+    const groupId = selectedArchiveGroupId;
+    if (!member || !groupId) return;
+    const id = member.memberId || member.id;
+    if (!id) {
+      setGroupRemovePending(null);
+      return;
+    }
+    setBusyId(id);
+    setAddError('');
+    try {
+      const res = await fetch(
+        withSelectedClubId(`/api/club/member-groups/${encodeURIComponent(groupId)}/members`),
+        {
+          method: 'DELETE',
+          headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+          body: JSON.stringify({ memberId: id }),
+        },
+      );
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(
+          typeof payload.error === 'string' ? payload.error : 'Failed to remove from group',
+        );
+      }
+      setGroupRemovePending(null);
+      setRefreshKey((k) => k + 1);
+    } catch (e: unknown) {
+      setAddError(e instanceof Error ? e.message : 'Failed to remove from group');
+    } finally {
+      setBusyId(null);
+    }
+  }, [groupRemovePending, selectedArchiveGroupId]);
 
   const handleConfirmDeleteMember = useCallback(async () => {
     const member = memberPendingDelete;
@@ -396,13 +474,13 @@ function MemberListPageContent() {
             <Image
           src={String(value)}
           alt=""
-              className="h-10 w-10 rounded-full object-cover"
-              width={40}
-              height={40}
+              className="h-16 w-16 rounded-full object-cover"
+              width={64}
+              height={64}
               unoptimized
         />
       ) : (
-            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-gray-100 text-xs text-gray-400">
+            <span className="flex h-16 w-16 items-center justify-center rounded-full bg-gray-100 text-xs text-gray-400">
           —
         </span>
       ),
@@ -439,6 +517,25 @@ function MemberListPageContent() {
           );
         },
       },
+      {
+        key: 'groupIds',
+        header: 'Groups',
+        render: (_value, row) => {
+          const id = String(row.memberId || row.id || '');
+          const ids = Array.isArray(row.groupIds)
+            ? row.groupIds.map(String).filter(Boolean)
+            : [];
+          if (!id) return <span className="text-gray-400">-</span>;
+          return (
+            <MemberArchiveGroupsCell
+              memberId={id}
+              groupIds={ids}
+              disabled={busyId === id}
+              onSaved={() => setRefreshKey((k) => k + 1)}
+            />
+          );
+        },
+      },
   {
     key: 'memberType',
     header: 'Member Type',
@@ -450,6 +547,33 @@ function MemberListPageContent() {
     render: (value, row) => String(value || row.Localcity || '-'),
   },
   { key: 'phone', header: 'Phone' },
+  {
+    key: 'credits',
+    header: 'Credits',
+    render: (_value, row) => {
+      if (isTeamWorkspace || isCoachWorkspace || !clubId) {
+        return <span className="text-gray-400">-</span>;
+      }
+      const id = String(row.memberId || row.id || '');
+      const credits = creditLedgers[id];
+      if (!credits) {
+        return (
+          <button
+            type="button"
+            className="text-xs text-teal-700 hover:underline"
+            onClick={() => openMemberCredits(row)}
+          >
+            0+0+0\0
+          </button>
+        );
+      }
+      return (
+        <button type="button" onClick={() => openMemberCredits(row)} className="hover:opacity-80">
+          <ClubCreditDisplay {...credits} />
+        </button>
+      );
+    },
+  },
   {
     key: 'insertDate',
     header: 'Insert Date',
@@ -466,9 +590,14 @@ function MemberListPageContent() {
             <div className="flex items-center justify-center gap-2 text-gray-600">
               <button
                 type="button"
-                title="Open member profile"
+                title="Open member profile (double-click for Club Credits)"
                 disabled={busy}
                 onClick={() => openMemberProfile(row, 'view')}
+                onDoubleClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  openMemberCredits(row);
+                }}
                 className="rounded p-1 hover:bg-blue-50 hover:text-blue-600 disabled:opacity-40"
               >
                 <Eye className="h-4 w-4" />
@@ -490,6 +619,21 @@ function MemberListPageContent() {
               >
                 <CalendarClock className="h-4 w-4" />
               </button>
+              {archiveViewMode === 'group-members' && selectedArchiveGroupId ? (
+                <button
+                  type="button"
+                  title="REMOVE from GROUP (keeps club/team membership)"
+                  disabled={busy}
+                  onClick={() => {
+                    setAddError('');
+                    setGroupRemovePending(row);
+                  }}
+                  className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-800 hover:bg-amber-100 disabled:opacity-40"
+                >
+                  <UserMinus className="h-3.5 w-3.5" />
+                  REMOVE from GROUP
+                </button>
+              ) : null}
               <button
                 type="button"
                 title={
@@ -519,25 +663,38 @@ function MemberListPageContent() {
         },
       },
     ],
-    [archiveViewMode, busyId, isCoachWorkspace, isTeamWorkspace, openMemberProfile, requestDeleteMember],
+    [
+      archiveViewMode,
+      busyId,
+      clubId,
+      creditLedgers,
+      isCoachWorkspace,
+      isTeamWorkspace,
+      openMemberCredits,
+      openMemberProfile,
+      requestDeleteMember,
+      selectedArchiveGroupId,
+    ],
   );
 
-  const capacityOwnerId = isCoachWorkspace ? null : workspaceId;
+  /** Coach Archive uses PCU slots (Group trained); club/team use entity id. */
+  const capacityOwnerId = workspaceId;
   const loadCapacity = useCallback(async () => {
-    if (!capacityOwnerId) {
+    if (!capacityOwnerId && !isCoachWorkspace) {
       setCapacityPayload(null);
       return;
     }
     try {
-      const param = isTeamWorkspace ? 'teamId' : 'clubId';
+      const param = isCoachWorkspace ? 'coachId' : isTeamWorkspace ? 'teamId' : 'clubId';
+      const id = capacityOwnerId || 'self';
       const response = await clubApiFetch<MemberCapacityResponse>(
-        `/api/club/member-capacity?${param}=${encodeURIComponent(capacityOwnerId)}`,
+        `/api/club/member-capacity?${param}=${encodeURIComponent(id)}`,
       );
       setCapacityPayload(response);
     } catch {
       setCapacityPayload(null);
     }
-  }, [capacityOwnerId, isTeamWorkspace]);
+  }, [capacityOwnerId, isCoachWorkspace, isTeamWorkspace]);
 
   useEffect(() => {
     void loadCapacity();
@@ -555,26 +712,9 @@ function MemberListPageContent() {
 
   const capacity = useMemo(() => {
     void settingsRevision;
+    // Server already applies PCU memberSlotsGranted — trust that payload.
     if (!capacityPayload?.capacity) return null;
-
-    const base = capacityPayload.capacity;
-    const subscriptionSettingId = capacityPayload.subscriptionSettingId;
-    if (!subscriptionSettingId) return base;
-
-    return computeClubMemberCapacity({
-      currentMembers: base.currentMembers,
-      membersAdded: base.membersAdded,
-      membersPurchasedBase: base.membersPurchasedBase,
-      subscriptionSettingId,
-      subscriptionPhase: base.subscriptionPhase,
-      subscriptionEndDate: base.subscriptionEndDateIso
-        ? new Date(`${base.subscriptionEndDateIso}T12:00:00.000Z`)
-        : null,
-      usersAllowanceFirst: getUsersAvailableFirstSubscription(subscriptionSettingId),
-      usersAllowanceRenewal: getUsersAvailableRenewal(subscriptionSettingId),
-      renamesUsed: base.renameQuota?.used ?? 0,
-      ...(base.renameQuota?.quota != null ? { renameQuotaA: base.renameQuota.quota } : {}),
-    });
+    return capacityPayload.capacity;
   }, [capacityPayload, settingsRevision]);
 
   const openAddAvailableSlotsForm = useCallback(() => {
@@ -729,13 +869,13 @@ function MemberListPageContent() {
             />
           ) : null}
 
-          {archiveSection === 'athletes' && !capacity && capacityOwnerId ? (
+          {archiveSection === 'athletes' && !capacity && (capacityOwnerId || isCoachWorkspace) ? (
             <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
               Loading member capacity from your subscription version…
             </div>
           ) : null}
 
-          {!workspaceId ? (
+          {!workspaceId && !isCoachWorkspace ? (
             <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
               {isTeamWorkspace
                 ? 'Select a team under My Team to view members.'
@@ -744,14 +884,34 @@ function MemberListPageContent() {
       ) : null}
 
           {addError ? <p className="text-sm text-red-600">{addError}</p> : null}
+          {showAutofillBanner && archiveSection === 'athletes' && workspaceId && !isCoachWorkspace ? (
+            <div className="space-y-2">
+              <MemberAutofillSettingsPanel orgId={workspaceId} bannerOnly />
+              <p className="text-xs text-gray-600">
+                Configure documents and the welcome text under{' '}
+                <button
+                  type="button"
+                  className="font-semibold text-red-700 underline"
+                  onClick={() => setArchiveSection('settings')}
+                >
+                  Settings
+                </button>
+                .
+              </p>
+            </div>
+          ) : null}
           <ClubMemberArchivePage
         columns={columns}
         refreshKey={refreshKey}
             membershipStatusFilter={membershipStatusFilter}
             onMembershipStatusChanged={() => setRefreshKey((k) => k + 1)}
             onViewModeChange={setArchiveViewMode}
+            onSelectedGroupIdChange={setSelectedArchiveGroupId}
             statusChangesEnabled={!isCoachWorkspace}
             clubChannelMessaging={!isTeamWorkspace && !isCoachWorkspace}
+            onRowDoubleClick={(row) => {
+              if (!isTeamWorkspace && !isCoachWorkspace) openMemberCredits(row);
+            }}
             footerHint={
               isCoachWorkspace
                 ? 'Athletes trained by you: added directly or members of your groups trained. Groups and the Group of training filter use your groups trained.'
@@ -765,17 +925,26 @@ function MemberListPageContent() {
             }
             addMemberAction={
               archiveSection === 'athletes' ? (
-          <button
-            type="button"
-            onClick={() => {
-              setAddError('');
-              setShowAddMemberModal(true);
-            }}
-            className="inline-flex items-center gap-1.5 rounded bg-white px-3 py-1.5 text-sm font-semibold text-teal-800 hover:bg-teal-50"
-          >
-            <UserPlus className="h-4 w-4" />
-            Add a member
-          </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowAutofillBanner((v) => !v)}
+                    className="inline-flex items-center gap-1.5 rounded bg-white px-3 py-1.5 text-sm font-semibold text-teal-800 hover:bg-teal-50"
+                  >
+                    Link to autofill profile
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAddError('');
+                      setShowAddMemberModal(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded bg-white px-3 py-1.5 text-sm font-semibold text-teal-800 hover:bg-teal-50"
+                  >
+                    <UserPlus className="h-4 w-4" />
+                    Add a member
+                  </button>
+                </div>
               ) : null
             }
           />
@@ -812,9 +981,21 @@ function MemberListPageContent() {
       ) : archiveSection === 'club-profile' ? (
         <ArchiveEntityProfilePanel clubId={clubId} />
       ) : (
-        <div className="rounded-lg border border-gray-200 bg-white p-6 text-sm text-gray-700">
-          <h2 className="mb-2 text-lg font-bold text-gray-900">Settings</h2>
-          <p>Archive settings for this club/team will appear here.</p>
+        <div className="space-y-4">
+          <div className="rounded-lg border border-gray-200 bg-white p-4 md:p-6">
+            <h2 className="mb-1 text-lg font-bold text-gray-900">Settings</h2>
+            <p className="mb-4 text-sm text-gray-600">
+              Share a link so new members can fill their profile on a smartphone. Configure required
+              documents and the message shown on the autofill page.
+            </p>
+            {workspaceId && !isCoachWorkspace ? (
+              <MemberAutofillSettingsPanel orgId={workspaceId} />
+            ) : (
+              <p className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                Select a club or team workspace to configure the autofill profile link.
+              </p>
+            )}
+          </div>
         </div>
       )}
 
@@ -871,6 +1052,29 @@ function MemberListPageContent() {
           setFavouritePendingRemove(null);
         }}
         onConfirm={() => void handleConfirmRemoveFavourite()}
+      />
+
+      <PromocodeConfirmModal
+        open={Boolean(groupRemovePending)}
+        title="REMOVE from GROUP"
+        message={`Remove ${
+          [groupRemovePending?.name, groupRemovePending?.surname].filter(Boolean).join(' ') ||
+          'this member'
+        } from this group? The member stays in the ${
+          isCoachWorkspace ? 'athletes trained list' : isTeamWorkspace ? 'team' : 'club'
+        }.`}
+        confirmLabel="REMOVE from GROUP"
+        cancelLabel="Cancel"
+        destructive
+        loading={Boolean(
+          groupRemovePending &&
+            busyId === (groupRemovePending.memberId || groupRemovePending.id),
+        )}
+        onClose={() => {
+          if (busyId) return;
+          setGroupRemovePending(null);
+        }}
+        onConfirm={() => void handleConfirmRemoveFromGroup()}
       />
 
       <LowSlotsNoticeModal

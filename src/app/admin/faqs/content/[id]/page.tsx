@@ -12,6 +12,11 @@ import {
   type FaqTranslationDto,
 } from '@/lib/faqs/faqConstants';
 import type { FaqDetailDto } from '@/lib/faqs/faqService';
+import { hasFaqText, runLimited, translateFaqFields } from '@/lib/faqs/faqTranslate';
+
+function langLabel(code: FaqLanguageCode): string {
+  return FAQ_LANGUAGES.find((l) => l.code === code)?.name ?? code;
+}
 
 const CKEditor4 = dynamic(() => import('@/components/promocodes/PromocodeInviteCKEditor4'), {
   ssr: false,
@@ -59,6 +64,7 @@ export default function AdminFaqContentPage() {
   const [editing, setEditing] = useState(false);
   const [lang, setLang] = useState<FaqLanguageCode>('en');
   const [saving, setSaving] = useState(false);
+  const [translating, setTranslating] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
   const load = useCallback(async () => {
@@ -95,6 +101,75 @@ export default function AdminFaqContentPage() {
       setMessage({ ok: false, text: e instanceof Error ? e.message : 'Save failed' });
     } finally {
       setSaving(false);
+    }
+  };
+
+  /**
+   * "Translation" (same service as the exercise editor): from English to every other language.
+   * Written in another language (e.g. Italian): first that language → English, then English → the rest.
+   * Fills the draft only — the operator checks the texts and presses Save.
+   */
+  const translateAll = async () => {
+    if (!draft) return;
+    const source = lang;
+    if (!hasFaqText(draft[source])) {
+      setMessage({ ok: false, text: `Write the FAQ in ${langLabel(source)} first, then press Translation.` });
+      return;
+    }
+    const targets = FAQ_LANGUAGES.map((l) => l.code).filter((c) => c !== source);
+    const overwritten = targets.filter((c) => hasFaqText(draft[c]));
+    if (
+      overwritten.length &&
+      !window.confirm(
+        `Translate from ${langLabel(source)} into all the other languages?\n\n` +
+          `The text already written in ${overwritten.map(langLabel).join(', ')} will be replaced.`,
+      )
+    ) {
+      return;
+    }
+
+    setTranslating(true);
+    setMessage({ ok: true, text: 'Translating…' });
+    // Only the translated languages are written back (merged into the latest draft below), so
+    // anything typed while the translation runs is kept.
+    const next: Partial<Draft> = {};
+    const failed: FaqLanguageCode[] = [];
+    try {
+      let english = draft[source];
+      if (source !== 'en') {
+        setMessage({ ok: true, text: `Translating ${langLabel(source)} → English…` });
+        english = await translateFaqFields(draft[source], source, 'en');
+        next.en = english;
+      }
+      const rest = targets.filter((c) => c !== 'en');
+      let done = 0;
+      const results = await runLimited(
+        rest.map((code) => async () => {
+          const out = await translateFaqFields(english, 'en', code);
+          done += 1;
+          setMessage({ ok: true, text: `Translating… ${done}/${rest.length}` });
+          return out;
+        }),
+      );
+      results.forEach((r, i) => {
+        if (r.status === 'fulfilled') next[rest[i]] = r.value;
+        else failed.push(rest[i]);
+      });
+      setDraft((d) => (d ? { ...d, ...next } : d));
+      setMessage({
+        ok: failed.length === 0,
+        text:
+          (failed.length
+            ? `Translated, except: ${failed.map(langLabel).join(', ')} (try again or write them manually). `
+            : 'Translated into all languages. ') + 'Check the texts by selecting each language, then press Save.',
+      });
+    } catch (e) {
+      setMessage({
+        ok: false,
+        text: `Translation into English failed: ${e instanceof Error ? e.message : 'error'}. Nothing was changed.`,
+      });
+    } finally {
+      setTranslating(false);
     }
   };
 
@@ -231,8 +306,21 @@ export default function AdminFaqContentPage() {
           <div className="mt-4 flex justify-center gap-3">
             <button
               type="button"
+              onClick={translateAll}
+              disabled={translating || saving}
+              title={
+                lang === 'en'
+                  ? 'Translate from English into all the other languages'
+                  : `Translate from ${langLabel(lang)} into English, then into all the other languages`
+              }
+              className="rounded bg-[#4f46e5] px-4 py-1.5 text-sm font-bold text-white hover:bg-[#4338ca] disabled:opacity-60"
+            >
+              {translating ? 'Translating…' : 'Translation'}
+            </button>
+            <button
+              type="button"
               onClick={save}
-              disabled={saving}
+              disabled={saving || translating}
               className="rounded border border-red-800 bg-[#e53935] px-4 py-1.5 text-sm font-bold text-white hover:bg-red-700 disabled:opacity-60"
             >
               {saving ? 'Saving…' : 'Save'}

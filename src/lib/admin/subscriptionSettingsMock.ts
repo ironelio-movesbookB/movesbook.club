@@ -8,6 +8,7 @@ import type {
 import {
   getDefaultManageableUsersForUserType,
   hasCreatableCompaniesSetting,
+  usesCoachTeamClubSharingLayout,
 } from '@/lib/admin/subscriptionEditSettingsLayout';
 import { hasRichTextContent } from '@/utils/richTextTranslation';
 import { getAdminBearerToken } from '@/lib/admin/clientAdminAuth';
@@ -35,12 +36,13 @@ function notify(...channels: SubscriptionListRow['notifyChannels'][number][]): S
 
 type SubscriptionListRowSeed = Omit<
   SubscriptionListRow,
-  'creatableCompanies' | 'usersFirstSubscription' | 'usersRenewal'
->;
+  'creatableCompanies' | 'usersFirstSubscription' | 'usersRenewal' | 'inviteCoaches'
+> & { inviteCoaches?: number };
 
 function completeListRow(row: SubscriptionListRowSeed): SubscriptionListRow {
   return {
     ...row,
+    inviteCoaches: row.inviteCoaches ?? 1,
     ...getDefaultManageableUsersForUserType(row.userType),
   };
 }
@@ -52,26 +54,22 @@ const RAW_SUBSCRIPTION_LIST_ROWS: SubscriptionListRowSeed[] = [
   { id: 3, listOrder: 3, code: 'U02', name: 'User- base version', userType: 'athlete', days1: 180, days2: 30, price1: 10, price2: 10, credit1: 10, credit2: 10, credit3: 10, credit4: 10, inviteAthletes: 1, inviteTeams: 1, inviteGroups: 1, inviteClubs: 1, notifyChannels: notify('mail', 'network') },
   { id: 4, listOrder: 4, code: 'U03', name: 'User- premium', userType: 'athlete', days1: 123, days2: 30, price1: 123, price2: 20, credit1: 20, credit2: 20, credit3: 20, credit4: 20, inviteAthletes: 5, inviteTeams: 3, inviteGroups: 2, inviteClubs: 1, notifyChannels: notify('mail', 'network', 'cellular') },
   { id: 5, listOrder: 5, code: 'U04', name: 'User- professional', userType: 'athlete', days1: 300, days2: 30, price1: 60, price2: 50, credit1: 30, credit2: 30, credit3: 30, credit4: 30, inviteAthletes: 10, inviteTeams: 5, inviteGroups: 5, inviteClubs: 3, notifyChannels: notify('mail', 'network', 'cellular', 'facebook') },
-  // Coach
-  { id: 6, listOrder: 6, code: 'C01', name: 'Coach Base PFU pay for users', userType: 'coach', days1: 365, days2: 30, price1: 50, price2: 20, credit1: 10, credit2: 10, credit3: 10, credit4: 10, inviteAthletes: 5, inviteTeams: 1, inviteGroups: 1, inviteClubs: 1, notifyChannels: notify('mail', 'network', 'cellular', 'facebook'), isDefault: true },
-  { id: 7, listOrder: 7, code: 'C02', name: "Coach Base don't pay for users", userType: 'coach', days1: 365, days2: 30, price1: 1.99, price2: 1.99, credit1: 15, credit2: 15, credit3: 15, credit4: 15, inviteAthletes: 10, inviteTeams: 3, inviteGroups: 2, inviteClubs: 2, notifyChannels: notify('mail', 'network') },
-  { id: 8, listOrder: 8, code: 'C03', name: 'Coach Premium PFU', userType: 'coach', days1: 365, days2: 30, price1: 1.99, price2: 1.99, credit1: 20, credit2: 20, credit3: 20, credit4: 20, inviteAthletes: 20, inviteTeams: 5, inviteGroups: 5, inviteClubs: 3, notifyChannels: notify('mail', 'network', 'cellular') },
-  { id: 9, listOrder: 9, code: 'C04', name: 'Coach Premium', userType: 'coach', days1: 365, days2: 30, price1: 29, price2: 29, credit1: 5, credit2: 5, credit3: 5, credit4: 5, inviteAthletes: 2, inviteTeams: 1, inviteGroups: 1, inviteClubs: 1, notifyChannels: notify('mail', 'network') },
-  { id: 19, listOrder: 10, code: 'C05', name: 'Coach Professional PFU', userType: 'coach', days1: 365, days2: 30, price1: 1.99, price2: 1.99, credit1: 20, credit2: 20, credit3: 20, credit4: 20, inviteAthletes: 20, inviteTeams: 5, inviteGroups: 5, inviteClubs: 3, notifyChannels: notify('mail', 'network', 'cellular') },
-  // Team
-  { id: 10, listOrder: 11, code: 'T01', name: 'Team Base PFU pay for users', userType: 'team', days1: 365, days2: 30, price1: 1.99, price2: 1.99, credit1: 10, credit2: 10, credit3: 10, credit4: 10, inviteAthletes: 10, inviteTeams: 1, inviteGroups: 1, inviteClubs: 1, notifyChannels: notify('mail', 'network', 'cellular', 'facebook'), isDefault: true },
-  { id: 11, listOrder: 12, code: 'T02', name: "Team Base don't pay for user", userType: 'team', days1: 365, days2: 30, price1: 1.99, price2: 1.99, credit1: 15, credit2: 15, credit3: 15, credit4: 15, inviteAthletes: 20, inviteTeams: 2, inviteGroups: 2, inviteClubs: 2, notifyChannels: notify('mail', 'network') },
-  { id: 12, listOrder: 13, code: 'T03', name: 'Team Premium PFU', userType: 'team', days1: 365, days2: 30, price1: 1.99, price2: 1.99, credit1: 24, credit2: 24, credit3: 24, credit4: 24, inviteAthletes: 50, inviteTeams: 5, inviteGroups: 5, inviteClubs: 3, notifyChannels: notify('mail', 'network', 'cellular') },
-  { id: 22, listOrder: 14, code: 'T04', name: 'Team Premium', userType: 'team', days1: 365, days2: 30, price1: 1.88, price2: 1.88, credit1: 15, credit2: 15, credit3: 15, credit4: 15, inviteAthletes: 20, inviteTeams: 2, inviteGroups: 2, inviteClubs: 2, notifyChannels: notify('mail', 'network') },
-  { id: 23, listOrder: 15, code: 'T05', name: 'Team Professional PFU', userType: 'team', days1: 0, days2: 0, price1: 0, price2: 0, credit1: 24, credit2: 24, credit3: 24, credit4: 24, inviteAthletes: 50, inviteTeams: 5, inviteGroups: 5, inviteClubs: 3, notifyChannels: notify('mail', 'network', 'cellular') },
-  // Group
+  // Coach — only Base / Premium / Professional (PFU / dual-base rows removed)
+  { id: 6, listOrder: 6, code: 'C01', name: 'Coach Base', userType: 'coach', days1: 365, days2: 30, price1: 50, price2: 20, credit1: 10, credit2: 10, credit3: 10, credit4: 10, inviteAthletes: 5, inviteCoaches: 1, inviteTeams: 1, inviteGroups: 1, inviteClubs: 1, notifyChannels: notify('mail', 'network', 'cellular', 'facebook'), isDefault: true },
+  { id: 9, listOrder: 7, code: 'C02', name: 'Coach Premium', userType: 'coach', days1: 365, days2: 30, price1: 29, price2: 29, credit1: 5, credit2: 5, credit3: 5, credit4: 5, inviteAthletes: 2, inviteCoaches: 1, inviteTeams: 1, inviteGroups: 1, inviteClubs: 1, notifyChannels: notify('mail', 'network') },
+  { id: 19, listOrder: 8, code: 'C03', name: 'Coach Professional', userType: 'coach', days1: 365, days2: 30, price1: 1.99, price2: 1.99, credit1: 20, credit2: 20, credit3: 20, credit4: 20, inviteAthletes: 20, inviteCoaches: 1, inviteTeams: 5, inviteGroups: 5, inviteClubs: 3, notifyChannels: notify('mail', 'network', 'cellular') },
+  // Team — only Base / Premium / Professional
+  { id: 10, listOrder: 9, code: 'T01', name: 'Team Base', userType: 'team', days1: 365, days2: 30, price1: 1.99, price2: 1.99, credit1: 10, credit2: 10, credit3: 10, credit4: 10, inviteAthletes: 10, inviteCoaches: 1, inviteTeams: 1, inviteGroups: 1, inviteClubs: 1, notifyChannels: notify('mail', 'network', 'cellular', 'facebook'), isDefault: true },
+  { id: 22, listOrder: 10, code: 'T02', name: 'Team Premium', userType: 'team', days1: 365, days2: 30, price1: 1.88, price2: 1.88, credit1: 15, credit2: 15, credit3: 15, credit4: 15, inviteAthletes: 20, inviteCoaches: 1, inviteTeams: 2, inviteGroups: 2, inviteClubs: 2, notifyChannels: notify('mail', 'network') },
+  { id: 23, listOrder: 11, code: 'T03', name: 'Team Professional', userType: 'team', days1: 365, days2: 30, price1: 49, price2: 49, credit1: 24, credit2: 24, credit3: 24, credit4: 24, inviteAthletes: 50, inviteCoaches: 1, inviteTeams: 5, inviteGroups: 5, inviteClubs: 3, notifyChannels: notify('mail', 'network', 'cellular') },
+  // Club — only Base / Premium / Professional (Trial kept as template only, hidden from signup)
+  { id: 15, listOrder: 12, code: 'Club Base', name: 'Club Base', userType: 'club', days1: 90, days2: 30, price1: 0, price2: 0, credit1: 20, credit2: 20, credit3: 20, credit4: 20, inviteAthletes: 13, inviteCoaches: 1, inviteTeams: 1, inviteGroups: 10, inviteClubs: 1, notifyChannels: notify('mail', 'network'), isDefault: true },
+  { id: 16, listOrder: 13, code: 'C02', name: 'Club Premium', userType: 'club', days1: 181, days2: 30, price1: 11, price2: 11, credit1: 30, credit2: 30, credit3: 30, credit4: 30, inviteAthletes: 13, inviteCoaches: 1, inviteTeams: 1, inviteGroups: 10, inviteClubs: 1, notifyChannels: notify('mail', 'network', 'facebook') },
+  { id: 17, listOrder: 14, code: 'Club Pro', name: 'Club Professional', userType: 'club', days1: 90, days2: 30, price1: 30, price2: 30, credit1: 40, credit2: 40, credit3: 40, credit4: 40, inviteAthletes: 13, inviteCoaches: 1, inviteTeams: 1, inviteGroups: 10, inviteClubs: 1, notifyChannels: notify('mail', 'network', 'cellular', 'facebook') },
+  { id: 18, listOrder: 15, code: 'C04', name: 'Club Trial', userType: 'club', days1: 30, days2: 10, price1: 0, price2: 0, credit1: 10, credit2: 10, credit3: 10, credit4: 10, inviteAthletes: 13, inviteCoaches: 1, inviteTeams: 1, inviteGroups: 10, inviteClubs: 1, notifyChannels: notify('mail', 'network'), isTemplate: true },
+  // Group (after Club in list order)
   { id: 13, listOrder: 20, code: 'G01', name: 'Group Standard Version', userType: 'group', days1: 365, days2: 30, price1: 30, price2: 15, credit1: 10, credit2: 10, credit3: 10, credit4: 10, inviteAthletes: 10, inviteTeams: 1, inviteGroups: 1, inviteClubs: 1, notifyChannels: notify('mail', 'network') },
   { id: 14, listOrder: 21, code: 'G02', name: 'Group Premium', userType: 'group', days1: 365, days2: 30, price1: 60, price2: 30, credit1: 15, credit2: 15, credit3: 15, credit4: 15, inviteAthletes: 20, inviteTeams: 2, inviteGroups: 2, inviteClubs: 2, notifyChannels: notify('mail', 'network', 'cellular') },
-  // Club
-  { id: 15, listOrder: 16, code: 'Club Base', name: 'Club Base', userType: 'club', days1: 90, days2: 30, price1: 0, price2: 0, credit1: 20, credit2: 20, credit3: 20, credit4: 20, inviteAthletes: 13, inviteTeams: 1, inviteGroups: 10, inviteClubs: 1, notifyChannels: notify('mail', 'network'), isDefault: true },
-  { id: 16, listOrder: 17, code: 'C02', name: 'Club Premium', userType: 'club', days1: 181, days2: 30, price1: 11, price2: 11, credit1: 30, credit2: 30, credit3: 30, credit4: 30, inviteAthletes: 13, inviteTeams: 1, inviteGroups: 10, inviteClubs: 1, notifyChannels: notify('mail', 'network', 'facebook') },
-  { id: 17, listOrder: 18, code: 'Club Pro', name: 'Club Professional', userType: 'club', days1: 90, days2: 30, price1: 30, price2: 30, credit1: 40, credit2: 40, credit3: 40, credit4: 40, inviteAthletes: 13, inviteTeams: 1, inviteGroups: 10, inviteClubs: 1, notifyChannels: notify('mail', 'network', 'cellular', 'facebook') },
-  { id: 18, listOrder: 19, code: 'C04', name: 'Club Trial', userType: 'club', days1: 30, days2: 10, price1: 0, price2: 0, credit1: 10, credit2: 10, credit3: 10, credit4: 10, inviteAthletes: 13, inviteTeams: 1, inviteGroups: 10, inviteClubs: 1, notifyChannels: notify('mail', 'network'), isTemplate: true },
 ];
 
 const INITIAL_SUBSCRIPTION_LIST_ROWS: SubscriptionListRow[] =
@@ -107,6 +105,7 @@ export const CLUB_TEMPLATE_ROWS: SubscriptionListRow[] = Array.from({ length: 12
     credit3: 0,
     credit4: 0,
     inviteAthletes: 13,
+    inviteCoaches: 1,
     inviteTeams: 1,
     inviteGroups: 10,
     inviteClubs: 1,
@@ -137,10 +136,23 @@ export function formatNotifyChannels(channels: SubscriptionListRow['notifyChanne
   return channels.map((c) => labels[c]).join('-');
 }
 
+const USER_TYPE_DISPLAY_ORDER: SubscriptionUserType[] = [
+  'athlete',
+  'coach',
+  'team',
+  'club',
+  'group',
+];
+
 export function getSubscriptionRowsByUserType(userType?: SubscriptionUserType | null): SubscriptionListRow[] {
   const rows = userType
     ? subscriptionListRows.filter((r) => r.userType === userType)
-    : subscriptionListRows;
+    : [...subscriptionListRows].sort((a, b) => {
+        const ai = USER_TYPE_DISPLAY_ORDER.indexOf(a.userType);
+        const bi = USER_TYPE_DISPLAY_ORDER.indexOf(b.userType);
+        if (ai !== bi) return ai - bi;
+        return a.listOrder - b.listOrder;
+      });
   return rows.map(getEffectiveListRow);
 }
 
@@ -227,7 +239,10 @@ function buildDefaultEditData(row: SubscriptionListRow): SubscriptionEditData {
           ? row.inviteAthletes
           : 0,
       athleteTiers: { trial: true, base: false, premium: false, pro: false },
-      coachSharing: { limit: 1, sharingEnabled: true },
+      coachSharing: {
+        limit: row.inviteCoaches,
+        sharingEnabled: true,
+      },
       creatableCompanies: row.creatableCompanies,
       usersAvailableFirstSubscription: row.usersFirstSubscription,
       usersAvailableRenewal: row.usersRenewal,
@@ -305,6 +320,9 @@ function applyEditDataToListRow(
     inviteAthletes: usesAthletesInviteLimit(row.userType)
       ? settings.athletesLimit
       : row.inviteAthletes,
+    inviteCoaches: usesCoachTeamClubSharingLayout(row.userType)
+      ? (settings.coachSharing?.limit ?? row.inviteCoaches)
+      : settings.coachesLimit,
     inviteTeams: settings.teams.limit,
     inviteGroups: settings.groups.limit,
     inviteClubs: settings.clubs.limit,

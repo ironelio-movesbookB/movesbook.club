@@ -7,6 +7,7 @@ import { clubApiFetch } from '@/lib/club/servicePurchasesClient';
 import { resolvePublicImageUrl } from '@/lib/profileImageUrl';
 import SocialShareModal from '@/components/news/SocialShareModal';
 import PromocodeConfirmModal from '@/components/promocodes/PromocodeConfirmModal';
+import AddCoachModal from '@/components/club/coaches/AddCoachModal';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { formatSportText, translateSportLabel } from '@/lib/sport/sportI18n';
 import {
@@ -62,6 +63,7 @@ export default function ClubCoachArchive({ embedded = false }: { embedded?: bool
   } | null>(null);
   const [copied, setCopied] = useState(false);
   const [origin, setOrigin] = useState('');
+  const [addCoachOpen, setAddCoachOpen] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -105,8 +107,21 @@ export default function ClubCoachArchive({ embedded = false }: { embedded?: bool
     const q = filters.search.trim().toLowerCase();
     const rows = items.filter((c) => {
       if (c.status !== tab) return false;
-      if (filters.groupId && c.groupId !== filters.groupId) return false;
-      if (filters.role && c.role !== filters.role) return false;
+      if (
+        filters.groupId &&
+        !(
+          c.groupId === filters.groupId ||
+          c.clubRoles?.some((r) => r.groupId === filters.groupId)
+        )
+      ) {
+        return false;
+      }
+      if (
+        filters.role &&
+        !(c.role === filters.role || c.clubRoles?.some((r) => r.role === filters.role))
+      ) {
+        return false;
+      }
       if (!q) return true;
       return `${c.surname} ${c.firstName} ${c.firstName} ${c.surname} ${c.taxCode}`.toLowerCase().includes(q);
     });
@@ -224,7 +239,7 @@ export default function ClubCoachArchive({ embedded = false }: { embedded?: bool
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => router.push('/club/coaches/new')}
+              onClick={() => setAddCoachOpen(true)}
               className="inline-flex items-center gap-1.5 rounded-md bg-violet-700 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-800"
             >
               <Plus className="h-4 w-4" /> Create new
@@ -408,7 +423,7 @@ export default function ClubCoachArchive({ embedded = false }: { embedded?: bool
             )}
             <button
               type="button"
-              onClick={() => router.push('/club/coaches/new')}
+              onClick={() => setAddCoachOpen(true)}
               className="rounded bg-teal-700 h-9 px-3 text-sm font-semibold text-white hover:bg-teal-800"
             >
               Add a coach
@@ -558,8 +573,20 @@ export default function ClubCoachArchive({ embedded = false }: { embedded?: bool
                       <td className="px-3 py-2" translate="no">
                         {row.city && row.province ? `${row.city} (${row.province})` : row.city || row.province}
                       </td>
-                      <td className="px-3 py-2">{row.role}</td>
-                      <td className="px-3 py-2" translate="no">{row.groupName}</td>
+                      <td className="px-3 py-2">
+                        {(row.clubRoles?.length
+                          ? row.clubRoles.map((r) => r.role).filter(Boolean)
+                          : [row.role]
+                        ).join('; ')}
+                      </td>
+                      <td className="px-3 py-2" translate="no">
+                        {(row.clubRoleGroupNames?.length
+                          ? row.clubRoleGroupNames
+                          : [row.groupName]
+                        )
+                          .filter(Boolean)
+                          .join('; ')}
+                      </td>
                       <td className="px-3 py-2">
                         <div className="flex items-center gap-1">
                           {tab === 'pending' ? (
@@ -576,7 +603,22 @@ export default function ClubCoachArchive({ embedded = false }: { embedded?: bool
                           ) : null}
                           <button
                             type="button"
-                            onClick={() => router.push(`/club/coaches/${row.id}`)}
+                            onClick={() => {
+                              void (async () => {
+                                try {
+                                  const { staff } = await clubApiFetch<{ staff: { id: string } }>(
+                                    '/api/club/staff/from-coach',
+                                    {
+                                      method: 'POST',
+                                      body: JSON.stringify({ coachId: row.id }),
+                                    },
+                                  );
+                                  router.push(`/club/staff/${staff.id}`);
+                                } catch {
+                                  router.push(`/club/coaches/${row.id}`);
+                                }
+                              })();
+                            }}
                             className="rounded p-1 text-gray-700 hover:bg-white/70"
                             aria-label={formatSportText(t, 'Edit {0}', coachFullName(row))}
                             title="Edit"
@@ -623,6 +665,13 @@ export default function ClubCoachArchive({ embedded = false }: { embedded?: bool
         loading={busy}
         onClose={() => setConfirmDelete(null)}
         onConfirm={() => void confirmDeleteNow()}
+      />
+
+      <AddCoachModal
+        isOpen={addCoachOpen}
+        onClose={() => setAddCoachOpen(false)}
+        onCreateNew={() => router.push('/club/coaches/new')}
+        onAdded={() => void load()}
       />
     </div>
   );

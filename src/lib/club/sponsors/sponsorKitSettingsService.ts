@@ -13,6 +13,15 @@ import { getSiteOrigin } from '@/lib/siteUrl';
 
 let tablesReady = false;
 
+type SettingsRow = {
+  use_banner: number | boolean;
+  gradient_from: string;
+  gradient_to: string;
+  report_interval_days: number;
+  user_homepage_slots?: number | null;
+  members_app_position?: string | null;
+};
+
 async function ensureKitSettingsTables(): Promise<void> {
   if (tablesReady) return;
   await ensureSponsorTables();
@@ -24,6 +33,8 @@ async function ensureKitSettingsTables(): Promise<void> {
       gradient_from VARCHAR(9) NOT NULL DEFAULT '${DEFAULT_GRADIENT_FROM}',
       gradient_to VARCHAR(9) NOT NULL DEFAULT '${DEFAULT_GRADIENT_TO}',
       report_interval_days INT NOT NULL DEFAULT 0,
+      user_homepage_slots TINYINT NOT NULL DEFAULT 1,
+      members_app_position VARCHAR(10) NOT NULL DEFAULT 'bottom',
       updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
       PRIMARY KEY (workspace_kind, workspace_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
@@ -35,31 +46,41 @@ async function ensureKitSettingsTables(): Promise<void> {
       PRIMARY KEY (sponsor_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
+  try {
+    await prisma.$executeRawUnsafe(
+      `ALTER TABLE org_sponsor_settings ADD COLUMN user_homepage_slots TINYINT NOT NULL DEFAULT 1`,
+    );
+  } catch {
+    /* exists */
+  }
+  try {
+    await prisma.$executeRawUnsafe(
+      `ALTER TABLE org_sponsor_settings ADD COLUMN members_app_position VARCHAR(10) NOT NULL DEFAULT 'bottom'`,
+    );
+  } catch {
+    /* exists */
+  }
   tablesReady = true;
 }
 
-type SettingsRow = {
-  use_banner: number | boolean;
-  gradient_from: string;
-  gradient_to: string;
-  report_interval_days: number;
-};
-
 function rowToSettings(row: SettingsRow | undefined): SponsorKitSettings {
   if (!row) return { ...DEFAULT_SPONSOR_KIT_SETTINGS };
+  const slots = Number(row.user_homepage_slots);
   return {
     useBanner: Boolean(Number(row.use_banner)),
     gradientFrom: cleanHexColor(row.gradient_from, DEFAULT_GRADIENT_FROM),
     gradientTo: cleanHexColor(row.gradient_to, DEFAULT_GRADIENT_TO),
     reportIntervalDays: Math.max(0, Number(row.report_interval_days) || 0),
+    userHomepageSlots: slots === 2 ? 2 : 1,
+    membersAppPosition: row.members_app_position === 'top' ? 'top' : 'bottom',
   };
 }
 
 export async function getSponsorKitSettings(ws: SponsorWorkspace): Promise<SponsorKitSettings> {
   await ensureKitSettingsTables();
   const rows = await prisma.$queryRawUnsafe<SettingsRow[]>(
-    `SELECT use_banner, gradient_from, gradient_to, report_interval_days FROM org_sponsor_settings
-     WHERE workspace_kind = ? AND workspace_id = ? LIMIT 1`,
+    `SELECT use_banner, gradient_from, gradient_to, report_interval_days, user_homepage_slots, members_app_position
+     FROM org_sponsor_settings WHERE workspace_kind = ? AND workspace_id = ? LIMIT 1`,
     ws.kind,
     ws.id,
   );
@@ -77,13 +98,17 @@ export async function saveSponsorKitSettings(
     gradientFrom: cleanHexColor(input.gradientFrom, DEFAULT_GRADIENT_FROM),
     gradientTo: cleanHexColor(input.gradientTo, DEFAULT_GRADIENT_TO),
     reportIntervalDays: Number.isFinite(days) ? Math.min(SPONSOR_REPORT_MAX_INTERVAL_DAYS, Math.max(0, days)) : 0,
+    userHomepageSlots: Number(input.userHomepageSlots) === 2 ? 2 : 1,
+    membersAppPosition: input.membersAppPosition === 'top' ? 'top' : 'bottom',
   };
   await prisma.$executeRawUnsafe(
     `INSERT INTO org_sponsor_settings
-       (workspace_kind, workspace_id, use_banner, gradient_from, gradient_to, report_interval_days, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)
+       (workspace_kind, workspace_id, use_banner, gradient_from, gradient_to, report_interval_days,
+        user_homepage_slots, members_app_position, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON DUPLICATE KEY UPDATE use_banner = VALUES(use_banner), gradient_from = VALUES(gradient_from),
        gradient_to = VALUES(gradient_to), report_interval_days = VALUES(report_interval_days),
+       user_homepage_slots = VALUES(user_homepage_slots), members_app_position = VALUES(members_app_position),
        updated_at = VALUES(updated_at)`,
     ws.kind,
     ws.id,
@@ -91,6 +116,8 @@ export async function saveSponsorKitSettings(
     next.gradientFrom,
     next.gradientTo,
     next.reportIntervalDays,
+    next.userHomepageSlots,
+    next.membersAppPosition,
     new Date(),
   );
   return next;

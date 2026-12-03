@@ -194,9 +194,7 @@ export function parseFaqMetaInput(
     seen.add(key);
     pairs.push({ section: section as FaqSectionKey, subsection: subsection as FaqSubsectionKey });
   }
-  if (!pairs.length) return { ok: false, error: 'Select a Section - SubSection' };
-  // One Section - SubSection per FAQ (dropdown, as in PHP).
-  pairs.splice(1);
+  if (!pairs.length) return { ok: false, error: 'Select at least one Section - SubSection' };
 
   const docType = isFaqDocType(b.docType) ? b.docType : 'document';
   const url = sanitizeUrl(b.url);
@@ -537,6 +535,25 @@ export async function saveFaqPages(id: string, body: unknown): Promise<boolean> 
     }
   });
   return true;
+}
+
+/** FAQs linked to a page (Pages Linked → 📖): titles + subtitles, in the operator's order. */
+export async function listFaqsLinkedToPage(
+  pageUrl: string,
+): Promise<{ path: string; faqs: { id: string; code: string; title: string; subtitle: string }[] }> {
+  await ensureFaqTables();
+  const path = normalizeFaqPagePath(pageUrl);
+  if (!path) return { path, faqs: [] };
+  const rows = await prisma.$queryRaw<{ id: string; code: string; title: string; subtitle: string }[]>`
+    SELECT DISTINCT e.id, e.code, e.title, e.subtitle
+    FROM faq_entry_pages p
+    JOIN faq_entries e ON e.id = p.faq_id
+    WHERE p.page_path = ${path}`;
+  const order = await prisma.$queryRaw<{ faq_id: string; position: number }[]>`
+    SELECT faq_id, position FROM faq_list_items WHERE kind = 'faq'`;
+  const pos = new Map(order.map((o) => [o.faq_id, Number(o.position)]));
+  rows.sort((a, b) => (pos.get(a.id) ?? 0) - (pos.get(b.id) ?? 0));
+  return { path, faqs: rows };
 }
 
 export async function deleteFaqs(ids: string[]): Promise<number> {

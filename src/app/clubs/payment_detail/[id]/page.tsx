@@ -9,7 +9,6 @@ import ProcedureArchiveShell from '@/components/procedures/ProcedureArchiveShell
 import PaymentFormArchiveView, {
   type PaymentFormArchiveTab,
 } from '@/components/procedures/PaymentFormArchiveView';
-import { getServiceSaleTabs } from '@/components/procedures/configs/serviceSale';
 import type { ProcedureTab } from '@/components/procedures/types';
 import {
   addPayment,
@@ -25,7 +24,6 @@ import { updateInstallment } from '@/lib/club/archives/clubArchiveClient';
 import { fetchOtherSettings } from '@/lib/club/otherSettingsClient';
 import { createProcedureClient, type ProcedurePaymentView, type ProcedureRecordView } from '@/lib/club/procedureClient';
 import { normalizePaymentTypeValue } from '@/lib/procedures/payModes';
-import { getProcedureTabs } from '@/lib/procedures/registry';
 import { PROCEDURE_TYPE_CODES } from '@/lib/procedures/types';
 
 function toProductPurchase(record: ProcedureRecordView): ServiceSalePurchase {
@@ -97,12 +95,12 @@ function PaymentDetailPageInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const id = String(params?.id ?? '');
-  const hintedProductSale = searchParams.get('type') === 'product_sale';
+  const hintedProductSale = searchParams?.get('type') === 'product_sale';
   const [productSale, setProductSale] = useState(hintedProductSale);
   const procedureCode = productSale ? PROCEDURE_TYPE_CODES.PRODUCT_SALE : 'service_sale';
 
   const extraIds = useMemo(() => {
-    const raw = searchParams.get('ids') ?? '';
+    const raw = searchParams?.get('ids') ?? '';
     return raw
       .split(',')
       .map((s) => s.trim())
@@ -315,21 +313,22 @@ function PaymentDetailPageInner() {
         (record) => record.id === purchase.id || scopedRecordIds.includes(record.id),
       )
     : [];
-  const productTabs: ProcedureTab[] = getProcedureTabs(
-    PROCEDURE_TYPE_CODES.PRODUCT_SALE,
-    'deadlines',
-    id,
-    purchase?.userId ?? null,
-  ).map((tab) => {
-    const tabView = tab.id === 'deadlines' ? 'deadline' : (tab.id as PaymentFormArchiveTab);
-    return { id: tabView, label: tab.label, onClick: () => setView(tabView) };
-  });
+  // In-form Historical / Payments / Receipts (product already had this; service gets the same).
+  const formTabs: ProcedureTab[] = [
+    { id: 'historical', label: 'Historical', onClick: () => setView('records') },
+    { id: 'deadline', label: 'Payment form', onClick: () => setView('deadline') },
+    { id: 'payments', label: 'Payments', onClick: () => setView('payments') },
+    { id: 'receipts', label: 'Receipts', onClick: () => setView('receipts') },
+  ];
+  const activeTab = view === 'records' ? 'historical' : view === 'deadline' ? 'deadline' : view;
 
   return (
     <div className="p-4 max-w-4xl mx-auto">
       <ProcedureArchiveShell
         title={
-          extraPurchases.length > 0 ? 'Payment — More deadlines' : 'Payment — Deadline'
+          extraPurchases.length > 0
+            ? `Payment — More deadlines${purchase ? ` of ${purchase.memberName}` : ''}`
+            : `Payment — Deadline${purchase ? ` of ${purchase.memberName}` : ''}`
         }
         member={
           purchase
@@ -339,23 +338,19 @@ function PaymentDetailPageInner() {
               }
             : undefined
         }
-        activeTab={productSale ? view : 'deadline'}
-        tabs={
-          productSale
-            ? productTabs
-            : getServiceSaleTabs('deadline', id, scopedRecordIds, null, purchase?.userId ?? null)
-        }
+        activeTab={activeTab}
+        tabs={formTabs}
         error={!purchase ? error : undefined}
       >
-        {productSale && view !== 'deadline' && (
+        {view !== 'deadline' && (
           <PaymentFormArchiveView
-            procedureCode={PROCEDURE_TYPE_CODES.PRODUCT_SALE}
+            procedureCode={procedureCode}
             tab={view}
             records={openRecords}
           />
         )}
         {purchase && options && (
-          <div className={productSale && view !== 'deadline' ? 'hidden' : undefined}>
+          <div className={view !== 'deadline' ? 'hidden' : undefined}>
             <ServicePaymentForm
               purchase={purchase}
               extraPurchases={extraPurchases}

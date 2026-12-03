@@ -357,6 +357,22 @@ form.member-archive-filters select {
   animation: shake 400ms ease-in-out;
 }
 
+/* Club document “HTML preview” disclosure — soft flash on RGB(255,250,200) */
+@keyframes mbHtmlPreviewFlash {
+  0%,
+  100% {
+    background-color: rgb(255, 250, 200);
+  }
+  50% {
+    background-color: rgb(255, 255, 245);
+  }
+}
+
+.mb-html-preview-flash {
+  background-color: rgb(255, 250, 200);
+  animation: mbHtmlPreviewFlash 1.2s ease-in-out infinite;
+}
+
 /* ==============================================
    PRINT STYLES - DISABLED (Using component-level CSS)
    ============================================== */

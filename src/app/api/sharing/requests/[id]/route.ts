@@ -16,9 +16,9 @@ export async function GET(request: NextRequest, { params }: { params: { id: stri
   }));
 }
 
-const ACTIONS = new Set(['accept', 'reject', 'hide', 'remove', 'update_sections']);
+const ACTIONS = new Set(['accept', 'reject', 'hide', 'cancel', 'remove', 'update_sections']);
 
-/** PATCH — accept / reject / hide notification / remove (password) / update own sections. */
+/** PATCH — accept / reject / hide / cancel pending (sender) / remove (password) / update sections. */
 export async function PATCH(request: NextRequest, { params }: { params: { id: string } }) {
   return withSharingViewer(request, async ({ userId }) => {
     const body = ((await request.json().catch(() => null)) ?? {}) as Record<string, unknown>;

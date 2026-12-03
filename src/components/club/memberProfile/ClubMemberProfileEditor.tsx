@@ -62,6 +62,7 @@ import SignaturePad, {
 } from '@/components/club/memberProfile/SignaturePad';
 import NewsCategoryMultiSelect from '@/components/club/memberProfile/NewsCategoryMultiSelect';
 import MemberAdministrationPanel from '@/components/club/memberProfile/MemberAdministrationPanel';
+import MemberSubscriptionsPanel from '@/components/club/memberProfile/MemberSubscriptionsPanel';
 import MemberProfileSettingsTab from '@/components/club/memberProfile/MemberProfileSettingsTab';
 import PaymentInfoModal from '@/components/club/memberProfile/PaymentInfoModal';
 import CoachNotesPanel from '@/components/club/memberProfile/CoachNotesPanel';
@@ -71,7 +72,7 @@ import { sanitizeRichHtml } from '@/lib/sanitizeRichHtml';
 import { rewriteUploadUrlsInHtml } from '@/lib/uploadMediaUrl';
 import AuthImage, { fetchWithAuth, needsAuthFetch } from '@/components/club/memberProfile/AuthImage';
 import PromocodeConfirmModal from '@/components/promocodes/PromocodeConfirmModal';
-import { getAuthHeaders, withSelectedClubId } from '@/lib/club/servicePurchasesClient';
+import { clubApiFetch, getAuthHeaders, withSelectedClubId } from '@/lib/club/servicePurchasesClient';
 import { parentsAcceptanceConfirmMessage } from '@/lib/club/parentsAcceptanceMailCopy';
 import { COUNTRIES } from '@/lib/news/countries';
 import { resolveRegionsForCountryName } from '@/lib/countries/countrySettingsStorage';
@@ -115,6 +116,7 @@ export type ProfileTabId =
   | 'other-details'
   | 'parents'
   | 'administration'
+  | 'subscriptions'
   | 'settings'
   | 'messages-staff'
   | 'notes-coach'
@@ -199,15 +201,42 @@ export default function ClubMemberProfileEditor({
     setOrigin(typeof window !== 'undefined' ? window.location.origin : '');
   }, []);
 
-  /** View-only member profile — default payload encoded in the user QR. */
+  /** View-only member profile — Opens in a new tab: Movesbook logo + user banner + profile only. */
   const defaultProfileViewUrl = useMemo(() => {
     if (!origin || !data.memberId || !data.clubId) return '';
     const q = new URLSearchParams();
     if (data.workspaceKind === 'team') q.set('teamId', data.clubId);
     else q.set('clubId', data.clubId);
     q.set('mode', 'view');
+    q.set('bare', '1');
     return `${origin}/clubMembers/memberProfile/${encodeURIComponent(data.memberId)}?${q.toString()}`;
   }, [origin, data.memberId, data.clubId, data.workspaceKind]);
+
+  /** Share URL for contacts marked "Show in public info". */
+  const publicContactsShareUrl = useMemo(() => {
+    if (!origin || !data.memberId) return '';
+    return `${origin}/shared/contacts/${encodeURIComponent(data.memberId)}`;
+  }, [origin, data.memberId]);
+
+  const handleCreatePublicContactsLink = async () => {
+    if (!publicContactsShareUrl) {
+      setMessage('Save the profile first, then create the link.');
+      return;
+    }
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(publicContactsShareUrl);
+        setMessage(`Link copied: ${publicContactsShareUrl}`);
+      } else {
+        setMessage(`Share link: ${publicContactsShareUrl}`);
+      }
+    } catch {
+      setMessage(`Share link: ${publicContactsShareUrl}`);
+    }
+    if (typeof window !== 'undefined') {
+      window.open(publicContactsShareUrl, '_blank', 'noopener,noreferrer');
+    }
+  };
 
   const residenceRegionOptions = useMemo(
     () => resolveRegionsForCountryName(data.owner.address.country || ''),
@@ -824,11 +853,25 @@ export default function ClubMemberProfileEditor({
               />
             </Field>
             <Field label="QR code URL">
-              <TextInput
-                disabled
-                value={defaultProfileViewUrl}
-                placeholder="View-only profile URL"
-              />
+              <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center">
+                <TextInput
+                  disabled
+                  value={defaultProfileViewUrl}
+                  placeholder="View-only profile URL"
+                  className="min-w-0 flex-1"
+                />
+                {defaultProfileViewUrl ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      window.open(defaultProfileViewUrl, '_blank', 'noopener,noreferrer')
+                    }
+                    className="shrink-0 rounded-md bg-teal-700 px-3 py-2 text-xs font-semibold text-white hover:bg-teal-800"
+                  >
+                    Open in new tab
+                  </button>
+                ) : null}
+              </div>
             </Field>
 
             <div className="min-h-[2.75rem]">
@@ -849,8 +892,9 @@ export default function ClubMemberProfileEditor({
               ) : null}
             </div>
             <p className="min-h-[2.75rem] text-xs text-gray-500">
-              Auto-generated link encoded in the QR. Scanning it opens this member&apos;s
-              profile in view-only mode. It is not an editable free-text field.
+              Auto-generated link encoded in the QR. Scanning it (or Open in new tab) opens
+              this member&apos;s profile in view-only mode in a separate tab — Movesbook logo
+              and user banner only, no club sidebars. It is not an editable free-text field.
             </p>
 
             <div>
@@ -1926,6 +1970,17 @@ export default function ClubMemberProfileEditor({
         <SectionCard
           title="MY CONTACTS (managed only by the user/member)"
           tone="blue"
+          headerAction={
+            publicContactsShareUrl ? (
+              <button
+                type="button"
+                onClick={() => void handleCreatePublicContactsLink()}
+                className="text-sm font-semibold text-white underline decoration-white/70 underline-offset-2 hover:decoration-white"
+              >
+                Create link
+              </button>
+            ) : null
+          }
         >
           <Field label="Alternate Email">
             <TextInput
@@ -2438,51 +2493,69 @@ export default function ClubMemberProfileEditor({
 
         {od.athleteStatus === 'Member' ? (
           <SectionCard title={`Group trained (${byAdmin})`}>
-            <Field label="Connect member to a group trained">
+            <Field label="Connect member to group(s) trained (multicheck)">
               {(() => {
                 const allGroups = data.memberGroups ?? [];
                 const presentIds = new Set(data.memberPresentGroupIds ?? []);
-                const presentGroups = allGroups.filter((g) => presentIds.has(g.id));
-                // Prefer groups this member already belongs to; otherwise full Archive list.
-                const groupOptions =
-                  presentGroups.length > 0 ? presentGroups : allGroups;
                 return (
                   <>
-                    <TextSelect
-                      disabled={readOnlyClub}
-                      value={od.groupTrainedId}
-                      onChange={(e) =>
-                        setClub((c) => ({
-                          ...c,
-                          otherDetails: {
-                            ...c.otherDetails,
-                            groupTrainedId: e.target.value,
-                          },
-                        }))
-                      }
-                    >
-                      <option value="">
-                        {allGroups.length === 0 ? 'No groups yet' : 'Select'}
-                      </option>
-                      {groupOptions.map((g) => (
-                        <option key={g.id} value={g.id}>
-                          {g.name}
-                        </option>
-                      ))}
-                      {od.groupTrainedId &&
-                      !groupOptions.some((g) => g.id === od.groupTrainedId) ? (
-                        <option value={od.groupTrainedId}>
-                          {allGroups.find((g) => g.id === od.groupTrainedId)?.name ||
-                            `Saved group #${od.groupTrainedId}`}
-                        </option>
-                      ) : null}
-                    </TextSelect>
+                    {allGroups.length === 0 ? (
+                      <p className="text-xs text-gray-500">
+                        Create groups under Archive of Users → Groups, then assign this member.
+                      </p>
+                    ) : (
+                      <div className="grid gap-1 sm:grid-cols-2">
+                        {allGroups.map((g) => {
+                          const checked = presentIds.has(g.id);
+                          return (
+                            <label
+                              key={g.id}
+                              className="flex items-center gap-2 rounded border border-gray-200 bg-white px-2 py-1.5 text-sm text-gray-800"
+                            >
+                              <input
+                                type="checkbox"
+                                disabled={readOnlyClub}
+                                checked={checked}
+                                onChange={async (e) => {
+                                  const next = e.target.checked
+                                    ? [...presentIds, g.id]
+                                    : [...presentIds].filter((id) => id !== g.id);
+                                  const unique = [...new Set(next.map(String))];
+                                  try {
+                                    await clubApiFetch('/api/club/member-groups/memberships', {
+                                      method: 'PUT',
+                                      headers: { 'Content-Type': 'application/json' },
+                                      body: JSON.stringify({
+                                        memberId: data.memberId,
+                                        groupIds: unique,
+                                      }),
+                                    });
+                                    onChange({
+                                      ...data,
+                                      memberPresentGroupIds: unique,
+                                    });
+                                    setClub((c) => ({
+                                      ...c,
+                                      otherDetails: {
+                                        ...c.otherDetails,
+                                        groupTrainedId: unique[0] || '',
+                                      },
+                                    }));
+                                  } catch (err) {
+                                    window.alert(
+                                      err instanceof Error ? err.message : 'Could not update groups',
+                                    );
+                                  }
+                                }}
+                              />
+                              <span className="truncate">{g.name}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
                     <p className="mt-1 text-xs text-gray-500">
-                      {presentGroups.length > 0
-                        ? 'Only groups this member is already in (Archive → Groups).'
-                        : allGroups.length > 0
-                          ? 'Member is not in any group yet — showing all Archive groups.'
-                          : 'Create groups under Archive of Users → Groups, then add this member.'}
+                      Checked groups control who appears when you open that group in Archive → Groups.
                     </p>
                   </>
                 );
@@ -3597,6 +3670,17 @@ export default function ClubMemberProfileEditor({
   if (activeTab === 'administration') {
     return (
       <MemberAdministrationPanel
+        data={data}
+        onChange={onChange}
+        onReload={onReload}
+        readOnly={readOnlyClub}
+      />
+    );
+  }
+
+  if (activeTab === 'subscriptions') {
+    return (
+      <MemberSubscriptionsPanel
         data={data}
         onChange={onChange}
         onReload={onReload}

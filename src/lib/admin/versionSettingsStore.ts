@@ -135,7 +135,11 @@ async function resolvePurchasedVersionId(
   return defaultVersionIdForType(subscriptionType);
 }
 
-/** Copy the version settings into the user's PCU (overwrites an existing copy). */
+/**
+ * Copy the version settings into the user's PCU (overwrites template fields).
+ * Member-slot cumulative grant: on first copy, add the 1st-subscription allotment
+ * to existing (default 0). On re-copy, keep `memberSlotsGranted` / `membersAddedLifetime`.
+ */
 export async function copyVersionSettingsToUser(
   userId: string,
   versionId: number | null,
@@ -152,6 +156,30 @@ export async function copyVersionSettingsToUser(
   const data = effectiveVersionId != null ? getSubscriptionEditData(effectiveVersionId, false) : null;
   if (!data) return null;
 
+  const existing = await readUserVersionRow(userId);
+  const firstRaw = Number(data.settings.usersAvailableFirstSubscription);
+  const first = Number.isFinite(firstRaw) ? firstRaw : 0;
+  const prevGranted = existing?.data.settings.memberSlotsGranted;
+  const prevAdded = existing?.data.settings.membersAddedLifetime;
+
+  const memberSlotsGranted =
+    typeof prevGranted === 'number' && Number.isFinite(prevGranted)
+      ? prevGranted
+      : first === -1
+        ? -1
+        : Math.max(0, first);
+
+  const payload: SubscriptionEditData = {
+    ...data,
+    settings: {
+      ...data.settings,
+      memberSlotsGranted,
+      ...(typeof prevAdded === 'number' && Number.isFinite(prevAdded)
+        ? { membersAddedLifetime: prevAdded }
+        : {}),
+    },
+  };
+
   await prisma.$executeRawUnsafe(
     `INSERT INTO \`${USER_VERSIONS}\` (user_id, version_id, user_type, data, updated_by)
      VALUES (?, ?, ?, ?, ?)
@@ -160,7 +188,7 @@ export async function copyVersionSettingsToUser(
     userId,
     effectiveVersionId,
     subscriptionType,
-    JSON.stringify(data),
+    JSON.stringify(payload),
     updatedBy,
   );
   return readUserVersionRow(userId);

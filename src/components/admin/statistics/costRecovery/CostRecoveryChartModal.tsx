@@ -175,8 +175,8 @@ export default function CostRecoveryChartModal({
             Real
           </span>
           <div className="flex gap-2">
-            {metricButton('users', 'Users')}
             {metricButton('income', 'Income')}
+            {metricButton('users', 'Users')}
           </div>
           <button
             type="button"

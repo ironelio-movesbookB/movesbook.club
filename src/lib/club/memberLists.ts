@@ -22,8 +22,11 @@ import {
   listCoachFavouriteIds,
   listCoachGroupMemberIds,
   listCoachGroups,
+  mapCoachAthleteGroupIds,
+  removeCoachAthleteFromGroup,
   removeCoachFavourites,
   renameCoachGroup,
+  setCoachAthleteGroupIds,
   validateCoachAthleteIds,
 } from '@/lib/club/coachMemberLists';
 import {
@@ -34,8 +37,11 @@ import {
   listTeamMemberFavouriteIds,
   listTeamMemberGroupMemberIds,
   listTeamMemberGroups,
+  mapTeamMemberGroupIds,
   removeTeamMemberFavourites,
+  removeTeamMemberFromGroup,
   renameTeamMemberGroup,
+  setTeamMemberGroupIds,
   validateTeamMemberIds,
 } from '@/lib/club/teamMemberLists';
 
@@ -182,9 +188,11 @@ export async function listClubMemberArchiveRows(
     const allowed = memberIds && params.memberIdsIn
       ? memberIds.filter((id) => params.memberIdsIn!.includes(id))
       : memberIds ?? params.memberIdsIn;
-    return isCoach(ctx)
-      ? listCoachAthletesArchive(ctx, { ...params, memberIdsIn: allowed })
-      : listTeamMembersArchive(ctx, { ...params, memberIdsIn: allowed });
+    const result = isCoach(ctx)
+      ? await listCoachAthletesArchive(ctx, { ...params, memberIdsIn: allowed })
+      : await listTeamMembersArchive(ctx, { ...params, memberIdsIn: allowed });
+    await attachArchiveGroupIds(ctx, result.items);
+    return result;
   }
   const rows = await fetchClubMemberRows(ctx.club.id, memberIds);
 
@@ -214,6 +222,7 @@ export async function listClubMemberArchiveRows(
 
   const memberTypeNames = await loadClubMemberTypeNames(ctx.club.id);
   const items = mapClubMemberRows(rows, ownerSportByUser, memberTypeNames);
+  await attachArchiveGroupIds(ctx, items);
   return paginate(applyFilters(items, params), page, pageSize);
 }
 
@@ -466,6 +475,109 @@ export async function countClubMemberFavourites(clubId: string): Promise<number>
   return (await listClubMemberFavouriteIdsForClub(clubId)).length;
 }
 
+async function mapClubMemberGroupIds(
+  clubId: string,
+  memberIds: string[],
+): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>();
+  if (memberIds.length === 0) return out;
+  const rows = await prisma.clubMemberGroupMember.findMany({
+    where: { memberId: { in: memberIds }, group: { clubId } },
+    select: { memberId: true, groupId: true },
+  });
+  for (const row of rows) {
+    const list = out.get(row.memberId) ?? [];
+    list.push(row.groupId);
+    out.set(row.memberId, list);
+  }
+  return out;
+}
+
+/** Attach `groupIds` on archive rows so the Groups multi-check can render. */
+export async function attachArchiveGroupIds(
+  ctx: ClubAuthContext,
+  items: Record<string, unknown>[],
+): Promise<void> {
+  const memberIds = items
+    .map((row) => String(row.memberId || row.id || ''))
+    .filter(Boolean);
+  if (memberIds.length === 0) return;
+  const map = isCoach(ctx)
+    ? await mapCoachAthleteGroupIds(ctx.club.id, memberIds)
+    : isTeam(ctx)
+      ? await mapTeamMemberGroupIds(ctx.club.id, memberIds)
+      : await mapClubMemberGroupIds(ctx.club.id, memberIds);
+  for (const row of items) {
+    const id = String(row.memberId || row.id || '');
+    row.groupIds = map.get(id) ?? [];
+  }
+}
+
+/** Replace which archive groups a member belongs to. */
+export async function setMemberArchiveGroupIds(
+  ctx: ClubAuthContext,
+  memberId: string,
+  groupIds: string[],
+): Promise<string[]> {
+  if (isCoach(ctx)) return setCoachAthleteGroupIds(ctx.club.id, memberId, groupIds);
+  if (isTeam(ctx)) return setTeamMemberGroupIds(ctx.club.id, memberId, groupIds);
+
+  const membership = await prisma.clubMember.findFirst({
+    where: { clubId: ctx.club.id, memberId },
+    select: { id: true },
+  });
+  if (!membership) throw new Error('Member not found in this club');
+
+  const clubGroups = await prisma.clubMemberGroup.findMany({
+    where: { clubId: ctx.club.id },
+    select: { id: true },
+  });
+  const allowed = new Set(clubGroups.map((g) => g.id));
+  const next = [...new Set(groupIds.map(String).filter((id) => allowed.has(id)))];
+
+  const currentRows = await prisma.clubMemberGroupMember.findMany({
+    where: { memberId, group: { clubId: ctx.club.id } },
+    select: { groupId: true },
+  });
+  const current = new Set(currentRows.map((r) => r.groupId));
+  const nextSet = new Set(next);
+  const toRemove = [...current].filter((id) => !nextSet.has(id));
+  const toAdd = next.filter((id) => !current.has(id));
+
+  if (toRemove.length > 0) {
+    await prisma.clubMemberGroupMember.deleteMany({
+      where: { memberId, groupId: { in: toRemove } },
+    });
+  }
+  if (toAdd.length > 0) {
+    await prisma.clubMemberGroupMember.createMany({
+      data: toAdd.map((groupId) => ({ groupId, memberId })),
+      skipDuplicates: true,
+    });
+  }
+  return next;
+}
+
+/** Remove one member from one archive group (club membership untouched). */
+export async function removeMemberFromArchiveGroup(
+  ctx: ClubAuthContext,
+  groupId: string,
+  memberId: string,
+): Promise<boolean> {
+  if (isCoach(ctx)) return removeCoachAthleteFromGroup(ctx.club.id, groupId, memberId);
+  if (isTeam(ctx)) return removeTeamMemberFromGroup(ctx.club.id, groupId, memberId);
+
+  const group = await prisma.clubMemberGroup.findFirst({
+    where: { id: groupId, clubId: ctx.club.id },
+    select: { id: true },
+  });
+  if (!group) return false;
+  const deleted = await prisma.clubMemberGroupMember.deleteMany({
+    where: { groupId, memberId },
+  });
+  return deleted.count > 0;
+}
+
 export async function listClubMemberFavourites(
   ctx: ClubAuthContext,
   params: ArchiveQueryParams = {}
@@ -473,3 +585,5 @@ export async function listClubMemberFavourites(
   const memberIds = await listClubMemberFavouriteIds(ctx);
   return listClubMemberArchiveRows(ctx, params, memberIds);
 }
+
+// group membership helpers exported above (setMemberArchiveGroupIds / removeMemberFromArchiveGroup)
