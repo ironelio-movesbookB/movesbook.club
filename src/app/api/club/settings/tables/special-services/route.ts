@@ -800,7 +800,9 @@ export async function POST(request: NextRequest) {
         imageUrl: normalizeServiceImagePath(imagePath),
         howMany: payload.howMany ? Number(payload.howMany) : null,
         videoUrl: videoUrl ?? ''
-      }
+      },
+      // "Load an existing Service": false when the loaded service's image could not be copied.
+      imageCopied: payload.image || !payload.sourceImage ? undefined : Boolean(imagePath)
     }, { status: 201 });
   } catch (error) {
     console.error('POST /api/club/settings/tables/special-services:', error);

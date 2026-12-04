@@ -5,11 +5,12 @@ import { useRouter } from 'next/navigation';
 import { closestCenter, DndContext, DragEndEvent, PointerSensor, useSensor, useSensors } from '@dnd-kit/core';
 import { arrayMove, SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { ArrowLeft, GripVertical, Loader2, RotateCcw, Save } from 'lucide-react';
+import { ArrowLeft, ArrowUpDown, GripVertical, Loader2, RotateCcw, Save } from 'lucide-react';
 import ClubSettingsTypologyTabs from '@/components/club/settings/ClubSettingsTypologyTabs';
 import ListpriceEditSubTabs, { PRICELIST_PATH } from './ListpriceEditSubTabs';
 import { authFetch, formatMoney, type PackageDetailResponse, type PackageService } from './types';
 import StatusToast, { type Toast } from './StatusToast';
+import TypologyBadge from './TypologyBadge';
 
 type Draft = {
   packageName: string;
@@ -36,6 +37,7 @@ export default function SubscriptionPackageForm({ listpriceId }: { listpriceId: 
   const [draft, setDraft] = useState<Draft | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [copyingOrder, setCopyingOrder] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
@@ -109,6 +111,36 @@ export default function SubscriptionPackageForm({ listpriceId }: { listpriceId: 
   const servicesById = new Map(data.services.map((s) => [s.id, s]));
   const orderedServices = draft.order.map((id) => servicesById.get(id)).filter(Boolean) as PackageService[];
 
+  /** Price of the subscription plus the cost of every Special Service ticked (before the package discount). */
+  const theoreticalCost =
+    subscriptionCost +
+    orderedServices
+      .filter((s) => draft.selected.has(s.id))
+      .reduce((sum, s) => sum + (Number(String(s.cost ?? '').replace(',', '.')) || 0), 0);
+
+  /**
+   * Copies the order of the rows below to the columns of "All subscription packages" (that order stays independent),
+   * and keeps it on this page too (it is not saved by dragging while the package is not in the table).
+   */
+  const copyOrderToTable = async () => {
+    setCopyingOrder(true);
+    try {
+      await authFetch('/api/club/settings/subscription-package', {
+        method: 'PATCH',
+        body: JSON.stringify({ listpriceId, viewOrder: draft.order })
+      });
+      await authFetch('/api/club/settings/subscription-packages', {
+        method: 'PUT',
+        body: JSON.stringify({ serviceOrders: draft.order.map((id, index) => ({ id, orderPosition: index + 1 })) })
+      });
+      setToast({ type: 'success', message: 'The table of "All subscription packages" now uses this sorting' });
+    } catch (e) {
+      setToast({ type: 'error', message: e instanceof Error ? e.message : 'Failed to update the sorting' });
+    } finally {
+      setCopyingOrder(false);
+    }
+  };
+
   const toggleService = (id: string, checked: boolean) => {
     const selected = new Set(draft.selected);
     if (checked) selected.add(id);
@@ -133,7 +165,10 @@ export default function SubscriptionPackageForm({ listpriceId }: { listpriceId: 
       <section className="rounded-md border border-gray-200 bg-white shadow-sm">
         <ClubSettingsTypologyTabs listPriceTypologyId={data.listprice.typologyId || null} />
         <div className="flex items-center justify-between border-b border-gray-200 bg-gray-50 px-4 py-4">
-          <h1 className="text-xl font-semibold">Typology of subscription</h1>
+          <div className="flex min-w-0 flex-wrap items-center gap-3">
+            <h1 className="text-xl font-semibold">Typology of subscription</h1>
+            <TypologyBadge name={data.listprice.typologyName} />
+          </div>
           <button
             type="button"
             onClick={() => router.push(`${PRICELIST_PATH}?typologyId=${encodeURIComponent(data.listprice.typologyId)}`)}
@@ -203,7 +238,16 @@ export default function SubscriptionPackageForm({ listpriceId }: { listpriceId: 
               />
               <span className="text-gray-500">{currency}</span>
             </label>
-            <label className="flex items-center gap-2 text-gray-700">
+            <div
+              className="flex items-center gap-3 font-medium text-gray-700"
+              title="Cost of the subscription + cost of the Special Services selected"
+            >
+              Total theoretical cost
+              <span className="flex h-9 min-w-[6rem] items-center justify-center rounded-md border-2 border-red-600 px-3 text-base font-semibold text-gray-700">
+                {formatMoney(theoreticalCost, currency)}
+              </span>
+            </div>
+            <label className="flex basis-full items-center gap-2 text-gray-700">
               <input
                 type="checkbox"
                 checked={draft.putTable}
@@ -251,6 +295,16 @@ export default function SubscriptionPackageForm({ listpriceId }: { listpriceId: 
               </DndContext>
             </table>
           </div>
+          <button
+            type="button"
+            disabled={copyingOrder || orderedServices.length < 2}
+            onClick={copyOrderToTable}
+            title="The sorting of this page and of 'All subscription packages' are independent: this copies the current sorting once"
+            className="inline-flex items-center gap-2 rounded-md border border-red-300 px-4 py-2 text-sm font-semibold text-red-600 hover:bg-red-50 disabled:opacity-50"
+          >
+            {copyingOrder ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUpDown className="h-4 w-4" />}
+            Update this sorting in the table of &apos;All subscription packages&apos;
+          </button>
         </div>
 
         <div className="flex justify-end gap-2 bg-gray-50 px-4 py-4">

@@ -14,7 +14,7 @@ export async function GET(request: NextRequest) {
     if (!shared) return NextResponse.json({ error: 'Invalid or expired link.' }, { status: 403 });
 
     const context = await buildContext(shared.userId, shared.clubId);
-    const [{ services, packages }, banner] = await Promise.all([
+    const [{ services, packages, hideUnusedTypologyIds }, banner] = await Promise.all([
       fetchPackagesTable(context),
       // The club banner (as on its website) is optional: the table is shown even if it fails.
       context.club?.id
@@ -24,7 +24,7 @@ export async function GET(request: NextRequest) {
           })
         : Promise.resolve(null),
     ]);
-    return NextResponse.json({ club: context.club, services, packages, banner });
+    return NextResponse.json({ club: context.club, services, packages, hideUnusedTypologyIds, banner });
   } catch (error) {
     console.error('GET public shared-subscription-packages:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });

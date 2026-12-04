@@ -3,6 +3,7 @@ import {
   createShareToken,
   fetchPackagesTable,
   getAuthorizedContext,
+  setHideUnusedServices,
   text,
   updatePackageOrder,
   updateServiceOrder
@@ -16,8 +17,8 @@ export async function GET(request: NextRequest) {
   try {
     const context = await getAuthorizedContext(request);
     if ('error' in context) return context.error;
-    const { services, packages } = await fetchPackagesTable(context);
-    return NextResponse.json({ club: context.club, services, packages });
+    const { services, packages, hideUnusedTypologyIds } = await fetchPackagesTable(context);
+    return NextResponse.json({ club: context.club, services, packages, hideUnusedTypologyIds });
   } catch (error) {
     console.error('GET subscription-packages:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
@@ -27,12 +28,22 @@ export async function GET(request: NextRequest) {
 /**
  * Column drag & drop: persist service order_position (legacy update_special_service_order).
  * Row drag & drop: `packageOrders` = package ids top to bottom.
+ * `{ typologyId, hideUnusedServices }`: hide (also in shared links) the Special Services no package of the course includes.
  */
 export async function PUT(request: NextRequest) {
   try {
     const context = await getAuthorizedContext(request);
     if ('error' in context) return context.error;
     const body = await request.json().catch(() => ({}));
+    if (typeof body.hideUnusedServices === 'boolean') {
+      const typologyId = text(body.typologyId);
+      if (!typologyId) {
+        return NextResponse.json({ success: false, error: 'Course not specified' }, { status: 400 });
+      }
+      const saved = await setHideUnusedServices(context, typologyId, body.hideUnusedServices);
+      if (!saved) return NextResponse.json({ success: false, error: 'Course not found' }, { status: 404 });
+      return NextResponse.json({ success: true });
+    }
     if (Array.isArray(body.packageOrders)) {
       const ids = body.packageOrders.map((id: unknown) => text(id)).filter(Boolean);
       if (ids.length === 0) {

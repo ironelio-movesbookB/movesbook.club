@@ -8,6 +8,7 @@ import ClubSettingsTypologyTabs from '@/components/club/settings/ClubSettingsTyp
 import ListpriceEditSubTabs, { PRICELIST_PATH } from './ListpriceEditSubTabs';
 import { authFetch, type PackageDetailResponse } from './types';
 import StatusToast, { type Toast } from './StatusToast';
+import TypologyBadge from './TypologyBadge';
 
 const MovesbookEditor = dynamic(() => import('@/components/club/Editor'), { ssr: false });
 
@@ -87,7 +88,10 @@ export default function PackageFeaturesForm({ listpriceId }: { listpriceId: stri
       <section className="rounded-md border border-gray-200 bg-white shadow-sm">
         <ClubSettingsTypologyTabs listPriceTypologyId={data.listprice.typologyId || null} />
         <div className="flex items-center justify-between border-b border-gray-200 bg-gray-50 px-4 py-4">
-          <h1 className="text-xl font-semibold">Package Features</h1>
+          <div className="flex min-w-0 flex-wrap items-center gap-3">
+            <h1 className="text-xl font-semibold">Package Features</h1>
+            <TypologyBadge name={data.listprice.typologyName} />
+          </div>
           <button
             type="button"
             onClick={() => router.push(backHref)}

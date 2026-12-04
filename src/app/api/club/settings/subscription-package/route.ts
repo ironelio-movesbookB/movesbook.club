@@ -100,7 +100,10 @@ export async function PUT(request: NextRequest) {
   }
 }
 
-/** Save the "Package features" tab. */
+/**
+ * Save the "Package features" tab.
+ * With `viewOrder` only (no `packageFeature`): saves just the row order of the Subscription package tab.
+ */
 export async function PATCH(request: NextRequest) {
   try {
     const context = await getAuthorizedContext(request);
@@ -109,6 +112,14 @@ export async function PATCH(request: NextRequest) {
     const listpriceId = text(body.listpriceId);
     if (!listpriceId || !(await fetchListprice(context, listpriceId))) {
       return NextResponse.json({ error: 'Price list not found' }, { status: 404 });
+    }
+
+    if (Array.isArray(body.viewOrder) && body.packageFeature === undefined) {
+      const viewOrder: string[] = body.viewOrder.map((id: unknown) => text(id)).filter(Boolean);
+      await upsertPackage(context, listpriceId, {
+        view_order: viewOrder.map((id, index) => `${id}:${index + 1}`).join(',')
+      });
+      return NextResponse.json({ success: true, message: 'Order saved.' });
     }
 
     await upsertPackage(context, listpriceId, {

@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { verifyToken } from '@/lib/auth';
 import { sanitizeRichHtml } from '@/lib/sanitizeRichHtml';
+import { ensureDbColumn } from '@/lib/ensureDbColumn';
 
 /**
  * Server helpers for the legacy "Subscription package" / "Package features" /
@@ -502,11 +503,53 @@ export async function updateServiceOrder(context: PackageContext, orders: { id: 
 
 /* ---------------- Packages table ---------------- */
 
+/** Per course (typology): hide the Special Services that no package of the course includes. */
+const HIDE_UNUSED_COLUMN = 'hide_unused_services';
+
+async function ensureHideUnusedColumn(): Promise<string | null> {
+  const typologyTable = await findExistingTable(TYPOLOGY_TABLE_CANDIDATES);
+  if (!typologyTable) return null;
+  await ensureDbColumn(typologyTable, `${HIDE_UNUSED_COLUMN} TINYINT(1) NOT NULL DEFAULT 0`);
+  return typologyTable;
+}
+
+/** Ids of the courses whose operator chose to hide the Special Services never used in the course. */
+async function fetchHideUnusedTypologyIds(context: PackageContext, typologyIds: string[]): Promise<string[]> {
+  if (typologyIds.length === 0) return [];
+  const typologyTable = await ensureHideUnusedColumn();
+  if (!typologyTable) return [];
+  const rows = await prisma.$queryRawUnsafe<{ id: unknown }[]>(
+    `SELECT id FROM \`${typologyTable}\`
+     WHERE id IN (${placeholders(typologyIds)}) AND user_id IN (${placeholders(context.userIds)})
+       AND ${HIDE_UNUSED_COLUMN} = 1`,
+    ...typologyIds,
+    ...context.userIds
+  );
+  return rows.map((row) => text(row.id));
+}
+
+/** Saves the "hide unused Special Services" choice of a course. Returns false if the course is not the user's. */
+export async function setHideUnusedServices(context: PackageContext, typologyId: string, hide: boolean) {
+  const typologyTable = await ensureHideUnusedColumn();
+  if (!typologyTable) return false;
+  const columns = await getTableColumns(typologyTable);
+  const club = clubFilter(columns, context);
+  const count = await prisma.$executeRawUnsafe(
+    `UPDATE \`${typologyTable}\` SET ${HIDE_UNUSED_COLUMN} = ?
+     WHERE id = ? AND user_id IN (${placeholders(context.userIds)}) ${club.sql}`,
+    hide ? 1 : 0,
+    typologyId,
+    ...context.userIds,
+    ...club.params
+  );
+  return Number(count) > 0;
+}
+
 export async function fetchPackagesTable(context: PackageContext) {
   const packageTable = await ensurePackageTable();
   const listpriceTable = await findExistingTable(LISTPRICE_TABLE_CANDIDATES);
   const services = await fetchSpecialServices(context);
-  if (!listpriceTable) return { services, packages: [] as PackageTableRow[] };
+  if (!listpriceTable) return { services, packages: [] as PackageTableRow[], hideUnusedTypologyIds: [] as string[] };
 
   const typologyTable = await findExistingTable(TYPOLOGY_TABLE_CANDIDATES);
   const packageColumns = await getTableColumns(packageTable);
@@ -540,7 +583,9 @@ export async function fetchPackagesTable(context: PackageContext) {
     reference: buildSubscriptionReference(row),
     serviceIds: parseServiceIds(row.service_ids)
   }));
-  return { services, packages };
+  const typologyIds = Array.from(new Set(packages.map((p) => p.typologyId).filter(Boolean)));
+  const hideUnusedTypologyIds = await fetchHideUnusedTypologyIds(context, typologyIds);
+  return { services, packages, hideUnusedTypologyIds };
 }
 
 /** Persists the vertical order of the packages (row drag & drop on the packages table). */

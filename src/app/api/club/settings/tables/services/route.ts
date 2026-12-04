@@ -1,5 +1,5 @@
-import { mkdir, unlink, writeFile } from 'fs/promises';
-import { extname, join } from 'path';
+import { copyFile, mkdir, unlink, writeFile } from 'fs/promises';
+import { basename, extname, join } from 'path';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { verifyToken } from '@/lib/auth';
@@ -22,6 +22,8 @@ type ServicePayload = {
   available: boolean;
   removeImage: boolean;
   image: File | null;
+  /** "Load an existing Service": image of the service being duplicated (copied to a new file). */
+  sourceImage: string;
 };
 
 type ServiceRow = {
@@ -405,7 +407,8 @@ function parsePayload(formData: FormData): ServicePayload {
     howMany: text(formData.get('howMany')),
     available: formData.get('available') === '1',
     removeImage: formData.get('removeImage') === '1',
-    image: fileFromForm(formData)
+    image: fileFromForm(formData),
+    sourceImage: text(formData.get('sourceImage'))
   };
 }
 
@@ -510,6 +513,30 @@ async function saveServiceImage(file: File): Promise<{ path: string } | { error:
   const fileName = `Service_${Date.now()}_${Math.round(Math.random() * 1_000_000)}_${safeBaseName(file.name)}${extension}`;
   await writeFile(join(uploadDir, fileName), buffer, { flag: 'wx' });
   return { path: `/img/services/${fileName}` };
+}
+
+/**
+ * "Load an existing Service": copies the image of the service being duplicated to a new file,
+ * so deleting one of the two services never removes the other's image.
+ */
+async function copyExistingServiceImage(source: string): Promise<string | null> {
+  const match = source.match(/^(?:\/api\/media)?\/?img\/services\/([^/\\?#]+)$/);
+  if (!match) return null;
+  const fileName = basename(match[1]);
+  if (!fileName || fileName.includes('..')) return null;
+  const extension = normalizeExtension(fileName);
+  if (!extension) return null;
+
+  const uploadDir = join(getServerPublicDir(), ...SERVICE_IMAGE_DIR);
+  await mkdir(uploadDir, { recursive: true });
+  const baseName = safeBaseName(fileName.replace(/^Service_\d+_\d+_/, ''));
+  const targetName = `Service_${Date.now()}_${Math.round(Math.random() * 1_000_000)}_${baseName}${extension}`;
+  try {
+    await copyFile(join(uploadDir, fileName), join(uploadDir, targetName));
+  } catch {
+    return null;
+  }
+  return `/img/services/${targetName}`;
 }
 
 async function deleteServiceImage(value: unknown) {
@@ -624,6 +651,8 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: imageResult.error, fieldErrors: { image: imageResult.error } }, { status: 400 });
       }
       imagePath = imageResult.path;
+    } else if (payload.sourceImage) {
+      imagePath = await copyExistingServiceImage(payload.sourceImage);
     }
 
     const storageUserId = context.legacyUserId ?? context.userId;
@@ -662,7 +691,9 @@ export async function POST(request: NextRequest) {
         imageUrl: imagePath,
         howMany: payload.howMany,
         available: payload.available
-      }
+      },
+      // "Load an existing Service": false when the loaded service's image could not be copied.
+      imageCopied: payload.image || !payload.sourceImage ? undefined : Boolean(imagePath)
     }, { status: 201 });
   } catch (error) {
     console.error('POST /api/club/settings/tables/services:', error);

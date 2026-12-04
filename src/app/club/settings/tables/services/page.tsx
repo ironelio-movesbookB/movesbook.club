@@ -1,4 +1,6 @@
 'use client';
+
+import { withSelectedClubId } from '@/lib/club/servicePurchasesClient';
 import Image from 'next/image';
 
 import { ChangeEvent, FormEvent, ReactNode, useEffect, useMemo, useState } from 'react';
@@ -49,6 +51,8 @@ type ServiceDraft = {
   imageFile: File | null;
   imagePreview: string | null;
   removeImage: boolean;
+  /** Image of the service loaded with "Load an existing Service" (copied by the server on save). */
+  sourceImageUrl: string | null;
 };
 
 type FieldErrors = Partial<Record<'sectorId' | 'serviceName' | 'cost' | 'howMany' | 'image', string>>;
@@ -140,7 +144,8 @@ function makeEmptyDraft(): ServiceDraft {
     currentImageUrl: null,
     imageFile: null,
     imagePreview: null,
-    removeImage: false
+    removeImage: false,
+    sourceImageUrl: null
   };
 }
 
@@ -162,6 +167,7 @@ export default function ClubTablesServicesPage() {
   const [draft, setDraft] = useState<ServiceDraft | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [deleteTarget, setDeleteTarget] = useState<ServiceItem | null>(null);
+  const [selectedExistingId, setSelectedExistingId] = useState('');
 
   const loadItems = async (signal?: AbortSignal) => {
     setLoading(true);
@@ -169,7 +175,7 @@ export default function ClubTablesServicesPage() {
 
     try {
       const token = localStorage.getItem('token');
-      const response = await fetch(API_PATH, {
+      const response = await fetch(withSelectedClubId(API_PATH), {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
         signal
       });
@@ -257,6 +263,7 @@ export default function ClubTablesServicesPage() {
 
   const openAddModal = () => {
     setDraft(makeEmptyDraft());
+    setSelectedExistingId('');
     setFieldErrors({});
     setError(null);
     setSuccess(null);
@@ -273,7 +280,8 @@ export default function ClubTablesServicesPage() {
       currentImageUrl: item.imageUrl,
       imageFile: null,
       imagePreview: null,
-      removeImage: false
+      removeImage: false,
+      sourceImageUrl: null
     });
     setFieldErrors({});
     setError(null);
@@ -293,6 +301,37 @@ export default function ClubTablesServicesPage() {
     setDraft({ ...draft, ...patch });
   };
 
+  /** Services that can be loaded, in alphabetical order. */
+  const existingServices = useMemo(
+    () =>
+      [...items].sort((a, b) =>
+        a.serviceName.localeCompare(b.serviceName, undefined, { sensitivity: 'base', numeric: true })
+      ),
+    [items]
+  );
+
+  /** "Load an existing Service": prefill the form with a copy of a service of this table. */
+  const applyExistingService = (serviceId: string) => {
+    setSelectedExistingId(serviceId);
+    if (!draft) return;
+    const service = items.find((entry) => entry.id === serviceId);
+    if (!service) return;
+    if (draft.imagePreview) URL.revokeObjectURL(draft.imagePreview);
+    setDraft({
+      ...draft,
+      sectorId: sectors.some((sector) => sector.id === service.sectorId) ? service.sectorId : draft.sectorId,
+      // The same name in the same sector is refused: suggest a copy name the operator can change.
+      serviceName: `${service.serviceName} (copy)`,
+      cost: service.cost,
+      howMany: service.howMany ?? '',
+      available: service.available,
+      imageFile: null,
+      imagePreview: null,
+      sourceImageUrl: service.imageUrl
+    });
+    setFieldErrors({});
+  };
+
   const handleImageChange = (event: ChangeEvent<HTMLInputElement>) => {
     if (!draft) return;
 
@@ -305,6 +344,7 @@ export default function ClubTablesServicesPage() {
       ...draft,
       imageFile: file,
       imagePreview: file ? URL.createObjectURL(file) : null,
+      sourceImageUrl: file ? null : draft.sourceImageUrl,
       removeImage: false
     });
     setFieldErrors((current) => ({ ...current, image: undefined }));
@@ -347,10 +387,12 @@ export default function ClubTablesServicesPage() {
       formData.append('removeImage', draft.removeImage ? '1' : '0');
       if (draft.imageFile) {
         formData.append('image', draft.imageFile);
+      } else if (!draft.id && draft.sourceImageUrl) {
+        formData.append('sourceImage', draft.sourceImageUrl);
       }
 
       const token = localStorage.getItem('token');
-      const response = await fetch(API_PATH, {
+      const response = await fetch(withSelectedClubId(API_PATH), {
         method: draft.id ? 'PUT' : 'POST',
         headers: token ? { Authorization: `Bearer ${token}` } : {},
         body: formData
@@ -367,7 +409,13 @@ export default function ClubTablesServicesPage() {
 
       await loadItems();
       closeModal();
-      setSuccess(draft.id ? 'Service updated successfully.' : 'Service added successfully.');
+      setSuccess(
+        draft.id
+          ? 'Service updated successfully.'
+          : data?.imageCopied === false
+            ? 'Service added, but the image of the loaded service could not be copied: edit the service to choose an image.'
+            : 'Service added successfully.'
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save service.');
     } finally {
@@ -384,7 +432,7 @@ export default function ClubTablesServicesPage() {
       setSuccess(null);
 
       const token = localStorage.getItem('token');
-      const response = await fetch(`${API_PATH}?id=${encodeURIComponent(deleteTarget.id)}`, {
+      const response = await fetch(withSelectedClubId(`${API_PATH}?id=${encodeURIComponent(deleteTarget.id)}`), {
         method: 'DELETE',
         headers: token ? { Authorization: `Bearer ${token}` } : {}
       });
@@ -556,8 +604,31 @@ export default function ClubTablesServicesPage() {
       {draft && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-gray-950/45 px-4 py-6" role="dialog" aria-modal="true">
           <form onSubmit={saveDraft} className="w-full max-w-2xl rounded-md bg-white shadow-xl">
-            <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4">
-              <h2 className="text-lg font-semibold text-gray-950">{draft.id ? 'Edit service' : 'Add service'}</h2>
+            <div className="flex items-center justify-between gap-3 border-b border-gray-200 px-5 py-4">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2">
+                <h2 className="text-lg font-semibold text-gray-950">{draft.id ? 'Edit service' : 'Add service'}</h2>
+                {!draft.id && (
+                  <select
+                    value={selectedExistingId}
+                    onChange={(event) => applyExistingService(event.target.value)}
+                    disabled={existingServices.length === 0}
+                    aria-label="Load an existing Service"
+                    title="Duplicate a service of this table: the form is filled with a copy of it"
+                    className="h-9 min-w-0 max-w-xs flex-1 rounded-md border border-blue-300 bg-blue-50 px-2 text-sm font-medium text-blue-800 outline-none focus:border-blue-500 disabled:opacity-60"
+                  >
+                    <option value="">
+                      {existingServices.length === 0 ? 'No services to load yet' : 'Load an existing Service'}
+                    </option>
+                    {existingServices.map((service) => (
+                      <option key={service.id} value={service.id}>
+                        {service.serviceName}
+                        {service.sectorName ? ` — ${service.sectorName}` : ''}
+                        {service.cost ? ` (${formatCost(service.cost, currencyCode)})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
               <button type="button" onClick={closeModal} className="rounded p-1 text-gray-500 hover:bg-gray-100" aria-label="Close">
                 <X className="h-5 w-5" />
               </button>
@@ -615,9 +686,9 @@ export default function ClubTablesServicesPage() {
 
                 <div className="flex flex-col gap-3 sm:flex-row">
                   <div className="flex h-28 w-full items-center justify-center rounded-md border border-dashed border-gray-300 bg-white sm:w-40">
-                    {draft.imagePreview || (draft.currentImageUrl && !draft.removeImage) ? (
+                    {draft.imagePreview || draft.sourceImageUrl || (draft.currentImageUrl && !draft.removeImage) ? (
                       <Image
-                        src={draft.imagePreview || draft.currentImageUrl || ''}
+                        src={draft.imagePreview || draft.sourceImageUrl || draft.currentImageUrl || ''}
                         alt=""
                         className="h-full w-full rounded-md object-cover"
                         width={200}
@@ -631,12 +702,22 @@ export default function ClubTablesServicesPage() {
 
                   <div className="flex flex-1 flex-col justify-center gap-2">
                     <input
+                      key={selectedExistingId || 'file'}
                       type="file"
                       accept="image/png,image/jpeg,image/gif,image/webp"
                       onChange={handleImageChange}
                       className="block w-full text-sm text-gray-700 file:mr-3 file:rounded-md file:border-0 file:bg-gray-900 file:px-3 file:py-2 file:text-sm file:font-semibold file:text-white hover:file:bg-gray-800"
                     />
                     <div className="flex flex-wrap gap-2">
+                      {draft.sourceImageUrl && !draft.imageFile && (
+                        <button
+                          type="button"
+                          onClick={() => updateDraft({ sourceImageUrl: null })}
+                          className="rounded-md border border-gray-300 px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-white"
+                        >
+                          Don&apos;t use the loaded image
+                        </button>
+                      )}
                       {draft.imageFile && (
                         <button
                           type="button"
