@@ -7,7 +7,6 @@
   aspect-ratio: 1.67;
   overflow: hidden;
   border-radius: 8px;
-  background: repeating-linear-gradient(90deg, #236348 0% 10%, #286b4d 10% 20%);
 }
 
 .field {
@@ -67,10 +66,15 @@
   border: 1.5px solid #173a32;
   border-radius: 50%;
   box-shadow: 0 2px 4px rgb(0 0 0 / 38%);
-  color: #172436;
   font-size: clamp(9px, 2cqw, 15px);
   font-weight: 800;
   line-height: 1;
+}
+
+.photo {
+  border-width: clamp(2px, .6cqw, 5px);
+  background-position: center;
+  background-size: cover;
 }
 
 .thumbnail { --line-width: 1px; border-radius: 4px; }

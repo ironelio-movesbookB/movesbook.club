@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from 'react';
 import { Share2 } from 'lucide-react';
+import QRCode from 'qrcode';
 import SocialShareModal from '@/components/news/SocialShareModal';
 import ShareModal from '@/components/ShareModal';
 import PostInviteToMovesbookModal from '@/components/club/PostInviteToMovesbookModal';
@@ -13,6 +14,9 @@ type Props = {
   /** Site-relative path of the public page. */
   path: string;
   qrFileName: string;
+  /** Build QR codes in the browser when the link grants access to private content. */
+  localQr?: boolean;
+  onShare?: (url: string) => void;
   /** Optional richer body for Post on Movesbook (HTML). */
   postBodyHtml?: string;
   /** Post on Movesbook targets every member (confirmation before posting). */
@@ -36,6 +40,8 @@ export default function PublicLinkBanner({
   description,
   path,
   qrFileName,
+  localQr = false,
+  onShare,
   postBodyHtml,
   postToAllMembers = false,
   mailShareOnly = false,
@@ -48,10 +54,22 @@ export default function PublicLinkBanner({
   const [copied, setCopied] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [postOpen, setPostOpen] = useState(false);
+  const [qrData, setQrData] = useState<{ url: string; src: string }>();
 
   useEffect(() => {
     setUrl(`${window.location.origin}${path}`);
   }, [path]);
+
+  useEffect(() => {
+    if (!localQr || !url) return;
+    let cancelled = false;
+    void QRCode.toDataURL(url, { width: 600, margin: 4 })
+      .then((src) => { if (!cancelled) setQrData({ url, src }); })
+      .catch(() => { if (!cancelled) setQrData({ url, src: '' }); });
+    return () => { cancelled = true; };
+  }, [localQr, url]);
+
+  const qrSrc = localQr ? (qrData?.url === url ? qrData.src : '') : url && qrImageUrl(url);
 
   const copy = async () => {
     try {
@@ -64,6 +82,14 @@ export default function PublicLinkBanner({
   };
 
   const downloadQr = async () => {
+    if (localQr) {
+      if (!qrSrc) return;
+      const link = document.createElement('a');
+      link.href = qrSrc;
+      link.download = `${qrFileName}.png`;
+      link.click();
+      return;
+    }
     const src = qrImageUrl(url, 600);
     try {
       const blob = await (await fetch(src)).blob();
@@ -105,14 +131,14 @@ export default function PublicLinkBanner({
             <button
               type="button"
               onClick={downloadQr}
-              disabled={!url}
+              disabled={!qrSrc}
               className="rounded-md border border-white/60 px-3 py-1.5 text-sm font-semibold hover:bg-white/10 disabled:opacity-50"
             >
               Download QR
             </button>
             <button
               type="button"
-              onClick={() => setShareOpen(true)}
+              onClick={() => onShare ? onShare(url) : setShareOpen(true)}
               disabled={!url}
               className="inline-flex items-center gap-1.5 rounded-md bg-white px-3 py-1.5 text-sm font-semibold text-gray-900 hover:bg-blue-50 disabled:opacity-50"
             >
@@ -121,13 +147,15 @@ export default function PublicLinkBanner({
             </button>
           </div>
         </div>
-        {url ? (
+        {qrSrc ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={qrImageUrl(url)} alt="QR code" className="h-28 w-28 shrink-0 rounded-lg bg-white p-1.5" />
+          <img src={qrSrc} alt="QR code" className="h-28 w-28 shrink-0 rounded-lg bg-white p-1.5" />
+        ) : localQr && qrData?.url === url ? (
+          <p role="status" className="text-sm text-blue-100">QR code unavailable</p>
         ) : null}
       </div>
 
-      {useMailShare ? (
+      {!onShare && (useMailShare ? (
         <ShareModal
           open={shareOpen}
           onClose={() => setShareOpen(false)}
@@ -162,7 +190,7 @@ export default function PublicLinkBanner({
             allMembers={postToAllMembers}
           />
         </>
-      )}
+      ))}
     </>
   );
 }

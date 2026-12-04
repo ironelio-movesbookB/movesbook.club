@@ -2,20 +2,23 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Plus } from 'lucide-react';
+import { Plus, Share2 } from 'lucide-react';
 import { useClubWorkspace } from '@/contexts/ClubWorkspaceContext';
 import { clubApiFetch, formatDate } from '@/lib/club/servicePurchasesClient';
 import type { TacticalActionSummary } from '@/lib/club/tacticalActionTypes';
 import PromocodeConfirmModal from '@/components/promocodes/PromocodeConfirmModal';
 import { WHITEBOARD_PATH } from './stories';
 import { inSelectedWorkspace, listTacticalActions, tacticalActionEndpoint } from './tacticalActionClient';
+import TacticalActionShareBanner from './TacticalActionShareBanner';
 import WhiteboardLayout, { primaryAction, secondaryAction } from './WhiteboardLayout';
 
 export default function TacticalActionsArchive({ coachId }: { coachId?: string }) {
   const { selectedClubId } = useClubWorkspace();
   const [items, setItems] = useState<TacticalActionSummary[]>([]);
+  const [assignedCoach, setAssignedCoach] = useState(true);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [sharing, setSharing] = useState<TacticalActionSummary | null>(null);
   const [pendingDelete, setPendingDelete] = useState<TacticalActionSummary | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [signedOut, setSignedOut] = useState(false);
@@ -27,10 +30,15 @@ export default function TacticalActionsArchive({ coachId }: { coachId?: string }
     setError('');
     setItems([]);
     setPendingDelete(null);
+    setSharing(null);
     setLoading(!noToken);
     if (!noToken) {
       listTacticalActions(selectedClubId, coachId, controller.signal)
-        .then(({ items }) => { if (!controller.signal.aborted) setItems(items); })
+        .then(({ items, assignedCoach }) => {
+          if (controller.signal.aborted) return;
+          setItems(items);
+          setAssignedCoach(assignedCoach);
+        })
         .catch((reason: Error) => { if (!controller.signal.aborted) setError(reason.message); })
         .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     }
@@ -45,6 +53,7 @@ export default function TacticalActionsArchive({ coachId }: { coachId?: string }
     try {
       await clubApiFetch(inSelectedWorkspace(tacticalActionEndpoint(id), workspaceId), { method: 'DELETE' });
       setItems((current) => current.filter((item) => item.id !== id));
+      setSharing((current) => current?.id === id ? null : current);
       setPendingDelete(null);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not delete the Tactical Action.');
@@ -57,7 +66,7 @@ export default function TacticalActionsArchive({ coachId }: { coachId?: string }
   const query = new URLSearchParams();
   if (coachId) query.set('coachId', coachId);
   if (selectedClubId) query.set('workspaceId', selectedClubId);
-  const createAction = !signedOut && (
+  const createAction = !signedOut && !assignedCoach && (
     <Link href={`${WHITEBOARD_PATH}/new?${query}`} className={primaryAction}>
       <Plus size={16} /> New Tactical Action
     </Link>
@@ -70,6 +79,10 @@ export default function TacticalActionsArchive({ coachId }: { coachId?: string }
           <h2 className="text-xl font-bold">Tactical Actions</h2>
           {createAction}
         </div>
+      )}
+      {sharing && (
+        <TacticalActionShareBanner key={sharing.id} id={sharing.id} name={sharing.name} workspaceId={sharing.workspaceId}
+          onClose={() => setSharing(null)} />
       )}
       {error && <p role="alert" className="mb-3 text-sm text-red-700">{error}</p>}
       {signedOut ? (
@@ -104,7 +117,12 @@ export default function TacticalActionsArchive({ coachId }: { coachId?: string }
                       <div className="flex gap-2">
                         <Link className={secondaryAction} href={url}>Open</Link>
                         <Link className={secondaryAction} href={`${url}&mode=edit`}>Edit</Link>
-                        <button className={secondaryAction} type="button" onClick={() => setPendingDelete(item)}>Delete</button>
+                        <button className={secondaryAction} type="button" aria-label={`Share ${item.name}`} onClick={() => setSharing(item)}>
+                          <Share2 size={16} aria-hidden="true" /> Share
+                        </button>
+                        {!assignedCoach && (
+                          <button className={secondaryAction} type="button" onClick={() => setPendingDelete(item)}>Delete</button>
+                        )}
                       </div>
                     </td>
                   </tr>

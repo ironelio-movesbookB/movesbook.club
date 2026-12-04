@@ -38,15 +38,6 @@ const recover: Frame = {
   positions: [[9, 50], [24, 37], [24, 63], [40, 29], [40, 50], [40, 71], [59, 19], [62, 35], [64, 50], [62, 65], [59, 81]],
 };
 
-export const playerGroups = [
-  { name: 'Back', count: 1, color: '#f5c767' },
-  { name: 'Defense', count: 2, color: '#91cdfb' },
-  { name: 'Center', count: 3, color: '#d7baff' },
-  { name: 'Attack', count: 5, color: '#fff' },
-] as const;
-
-export const playerColors = playerGroups.flatMap(({ count, color }) => Array<string>(count).fill(color));
-
 export const stories: readonly Story[] = [
   {
     id: 'high-press', title: 'High Press', type: 'Pressing', date: '2026-11-24',

@@ -1,4 +1,5 @@
 import type { TranslationCategory, TranslationKey } from './language.constants';
+import { EDIT_PITCH_HELP_KEY, EDIT_PITCH_HELP_TEXT } from './editPitchHelpLongText';
 import {
   AUTO_PROCESS_INFO_DEFAULT_EN,
   AUTO_PROCESS_INFO_TRANSLATION_KEY,
@@ -72,6 +73,12 @@ export type KnownLongTextEntry = {
 
 /** App-linked long texts that must always appear under Language → Long texts. */
 export const KNOWN_LONG_TEXT_ENTRIES: KnownLongTextEntry[] = [
+  {
+    key: EDIT_PITCH_HELP_KEY,
+    category: 'management',
+    descriptionEn: 'Tactical Actions: help beside Edit pitch explaining player positions, replay, recording again, and saving.',
+    values: EDIT_PITCH_HELP_TEXT,
+  },
   {
     key: AUTO_PROCESS_INFO_TRANSLATION_KEY,
     category: 'social',

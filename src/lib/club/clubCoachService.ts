@@ -309,6 +309,14 @@ export async function listClubCoaches(ws: CoachWorkspace, status: ClubCoachStatu
   return rowsToCoaches(ws, rows);
 }
 
+export async function listLinkedCoachIds(userId: string) {
+  await ensureTable();
+  const rows = await prisma.$queryRaw<{ id: string }[]>`
+    SELECT id FROM club_coaches WHERE user_id = ${userId}
+  `;
+  return rows.map(({ id }) => id);
+}
+
 export async function getClubCoach(ws: CoachWorkspace, id: string): Promise<ClubCoach> {
   await ensureTable();
   const rows = await prisma.$queryRawUnsafe<CoachRow[]>(

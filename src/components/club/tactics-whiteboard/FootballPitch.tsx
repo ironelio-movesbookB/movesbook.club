@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
-import { playerColors, type Frame } from './stories';
+import type { Frame } from './stories';
+import { getPitchPlayer, type PitchPalette } from './pitchSettings';
 import styles from './pitch.module.css';
 
 type Position = Frame['positions'][number];
@@ -18,11 +19,13 @@ function clampPosition(x: number, y: number): Position {
 }
 
 export default function FootballPitch({
-  frame, thumbnail = false, onPlayerMove,
+  frame, palette, thumbnail = false, onPlayerMove, onPlayerEdit,
 }: {
   frame: Frame;
+  palette: PitchPalette;
   thumbnail?: boolean;
   onPlayerMove?: MovePlayer;
+  onPlayerEdit?: (index: number) => void;
 }) {
   const drag = useRef<AbortController | null>(null);
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
@@ -82,6 +85,7 @@ export default function FootballPitch({
   return (
     <div
       className={`${styles.pitch} ${thumbnail ? styles.thumbnail : ''}`}
+      style={{ background: `repeating-linear-gradient(90deg, ${palette.stripes[0]} 0% 10%, ${palette.stripes[1]} 10% 20%)` }}
       role={thumbnail ? undefined : interactive ? 'group' : 'img'}
       aria-hidden={thumbnail || undefined}
       aria-label={thumbnail ? undefined : `Football pitch, ${frame.title}, with ${frame.positions.length} players`}
@@ -98,22 +102,40 @@ export default function FootballPitch({
         <i className={`${styles.goal} ${styles.right}`} />
         <div className={styles.players}>
           {frame.positions.map(([x, y], index) => {
-            const style = { left: `${x}%`, top: `${y}%`, backgroundColor: playerColors[index] };
+            const { team, number, color, textColor, role, photo, borderColor } = getPitchPlayer(palette, index);
+            const style = {
+              left: `${x}%`, top: `${y}%`, backgroundColor: color, color: textColor,
+              backgroundImage: photo ? `url("${photo}")` : undefined,
+              borderColor: photo ? borderColor : undefined,
+            };
+            const playerClass = `${styles.player} ${photo ? styles.photo : ''}`;
             return interactive ? (
               <button
                 key={index}
                 type="button"
-                aria-label={`Player ${index + 1}`}
-                className={`${styles.player} ${styles.draggable} ${draggedIndex === index ? styles.dragging : ''}`}
+                aria-label={`${team} team player ${number}, ${role}`}
+                aria-haspopup={onPlayerEdit ? 'dialog' : undefined}
+                title={onPlayerEdit ? 'Double-click to edit player' : undefined}
+                className={`${playerClass} ${styles.draggable} ${draggedIndex === index ? styles.dragging : ''}`}
                 style={style}
                 onPointerDown={(event) => startDrag(event, index)}
-                onKeyDown={(event) => moveWithKeyboard(event, index, [x, y])}
+                onDoubleClick={() => onPlayerEdit?.(index)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    if (onPlayerEdit) {
+                      event.preventDefault();
+                      onPlayerEdit(index);
+                    }
+                    return;
+                  }
+                  moveWithKeyboard(event, index, [x, y]);
+                }}
               >
-                {index + 1}
+                {!photo && number}
               </button>
             ) : (
-              <span key={index} className={styles.player} style={style}>
-                {!thumbnail && index + 1}
+              <span key={index} className={playerClass} style={style}>
+                {!thumbnail && !photo && number}
               </span>
             );
           })}

@@ -1,59 +1,33 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ImageIcon, Link2, Paperclip, X } from 'lucide-react';
+import { ImageIcon, Link2, Paperclip } from 'lucide-react';
 import { isHttpUrl } from '@/lib/news/ogpSponsors';
 import { MAX_ATTACHMENT_BYTES } from '@/lib/periodizationAttachments';
+import FrameImageGallery, { useFrameImageUrl, type SharedFrameImage } from './FrameImageGallery';
 import { primaryAction, secondaryAction } from './WhiteboardLayout';
 
 const imageTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'image/webp'];
 
 export type SavedFrameAttachment =
-  | { kind: 'image'; file: File }
+  | { kind: 'images'; files: File[] }
   | { kind: 'link'; url: string };
 
-function ImagePreview({ file, onClose }: { file: File; onClose: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const [src, setSrc] = useState('');
-
-  useEffect(() => {
-    const url = URL.createObjectURL(file);
-    const element = dialog.current;
-    setSrc(url);
-    element?.showModal();
-    return () => URL.revokeObjectURL(url);
-  }, [file]);
-
-  return (
-    <dialog
-      ref={dialog}
-      aria-label="Frame image attachment"
-      onClose={onClose}
-      className="m-auto w-[min(90vw,56rem)] max-w-none rounded-xl bg-white p-4 text-slate-900 shadow-xl backdrop:bg-black/60"
-    >
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <h3 className="min-w-0 break-all text-base font-semibold">{file.name}</h3>
-        <form method="dialog">
-          <button type="submit" className={secondaryAction}><X size={16} /> Close</button>
-        </form>
-      </div>
-      {/* The attachment is a browser-local file. */}
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      {src && <img src={src} alt={file.name} className="mx-auto max-h-[72dvh] w-auto max-w-full object-contain" />}
-    </dialog>
-  );
-}
+export type SharedFrameImages = { kind: 'shared-images'; images: SharedFrameImage[] };
 
 export default function FrameAttachment({
   attachment, onChange,
 }: {
-  attachment?: SavedFrameAttachment;
+  attachment?: SavedFrameAttachment | SharedFrameImages;
   onChange?: (attachment: SavedFrameAttachment | undefined) => void;
 }) {
   const [editing, setEditing] = useState(false);
-  const [previewOpen, setPreviewOpen] = useState(false);
+  const [galleryOpen, setGalleryOpen] = useState(false);
   const [link, setLink] = useState('');
   const [error, setError] = useState('');
   const [checking, setChecking] = useState(false);
   const imageRequest = useRef(0);
+  const images = attachment?.kind === 'images' ? attachment.files
+    : attachment?.kind === 'shared-images' ? attachment.images : [];
+  const firstImageUrl = useFrameImageUrl(images[0]);
 
   useEffect(() => () => { imageRequest.current++; }, []);
 
@@ -65,28 +39,35 @@ export default function FrameAttachment({
     setEditing(false);
   }
 
-  async function attachImage(file: File) {
-    if (!imageTypes.includes(file.type) || !file.size || file.size > MAX_ATTACHMENT_BYTES) {
-      setError('Choose a JPEG, PNG, GIF or WebP image up to 10 MB.');
+  async function addImages(files: File[]) {
+    if (!files.length) return;
+    if (files.some((file) => !imageTypes.includes(file.type) || !file.size || file.size > MAX_ATTACHMENT_BYTES)) {
+      setError('Choose JPEG, PNG, GIF or WebP pictures up to 10 MB each.');
       return;
     }
 
     const request = ++imageRequest.current;
     setChecking(true);
     setError('');
-    const url = URL.createObjectURL(file);
     try {
-      const image = new Image();
-      image.src = url;
-      await image.decode();
-      if (request === imageRequest.current) {
-        onChange?.({ kind: 'image', file });
-        closeEditor();
+      for (const file of files) {
+        const url = URL.createObjectURL(file);
+        try {
+          const image = new Image();
+          image.src = url;
+          await image.decode();
+        } finally {
+          URL.revokeObjectURL(url);
+        }
+        if (request !== imageRequest.current) return;
       }
+
+      const alreadyAttached = attachment?.kind === 'images' ? attachment.files : [];
+      onChange?.({ kind: 'images', files: [...alreadyAttached, ...files] });
+      closeEditor();
     } catch {
-      if (request === imageRequest.current) setError('This image could not be opened.');
+      if (request === imageRequest.current) setError('One or more of these pictures could not be opened.');
     } finally {
-      URL.revokeObjectURL(url);
       if (request === imageRequest.current) setChecking(false);
     }
   }
@@ -102,25 +83,46 @@ export default function FrameAttachment({
     closeEditor();
   }
 
+  function movePicture(from: number, to: number) {
+    if (!onChange || attachment?.kind !== 'images') return;
+    const files = [...attachment.files];
+    [files[from], files[to]] = [files[to], files[from]];
+    onChange({ kind: 'images', files });
+  }
+
+  function deletePicture(index: number) {
+    if (!onChange || attachment?.kind !== 'images') return;
+    const files = attachment.files.filter((_, position) => position !== index);
+    onChange(files.length ? { kind: 'images', files } : undefined);
+  }
+
   if (!attachment && !onChange) return null;
 
   return (
     <div className="mt-1 grid gap-2">
       <div className="flex flex-wrap items-center gap-2">
-        {attachment?.kind === 'image' && (
-          <button type="button" className={secondaryAction} onClick={() => setPreviewOpen(true)}>
-            <ImageIcon size={16} /> Open image
+        {images.length > 0 && (
+          <button
+            type="button"
+            aria-label={`Open picture gallery (${images.length} ${images.length === 1 ? 'picture' : 'pictures'})`}
+            disabled={checking}
+            onClick={() => setGalleryOpen(true)}
+            className={secondaryAction}
+          >
+            {firstImageUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={firstImageUrl} alt="" width={40} height={32} className="h-8 w-10 rounded object-cover" />
+            ) : <ImageIcon size={16} aria-hidden="true" />}
+            {images.length} {images.length === 1 ? 'picture' : 'pictures'}
           </button>
         )}
         {attachment?.kind === 'link' && (
-          <a className={secondaryAction} href={attachment.url} target="_blank" rel="noopener noreferrer">
-            <Link2 size={16} /> Open link
-          </a>
-        )}
-        {attachment && (
-          <span className="min-w-0 break-all text-sm text-slate-600">
-            {attachment.kind === 'image' ? attachment.file.name : new URL(attachment.url).hostname}
-          </span>
+          <>
+            <a className={secondaryAction} href={attachment.url} target="_blank" rel="noopener noreferrer">
+              <Link2 size={16} /> Open link
+            </a>
+            <span className="min-w-0 break-all text-sm text-slate-600">{new URL(attachment.url).hostname}</span>
+          </>
         )}
         {onChange && !editing && (
           <button
@@ -131,10 +133,10 @@ export default function FrameAttachment({
               setEditing(true);
             }}
           >
-            <Paperclip size={16} /> {attachment ? 'Replace attachment' : 'Add attachment'}
+            <Paperclip size={16} /> {images.length ? 'Add pictures' : attachment ? 'Replace attachment' : 'Add attachment'}
           </button>
         )}
-        {onChange && attachment && (
+        {onChange && attachment?.kind === 'link' && (
           <button type="button" className={secondaryAction} onClick={() => { closeEditor(); onChange(undefined); }}>
             Remove attachment
           </button>
@@ -143,39 +145,48 @@ export default function FrameAttachment({
       {onChange && editing && (
         <div className="grid gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
           <label className="grid min-w-0 gap-1 text-sm font-medium text-slate-700">
-            Image
+            Pictures
             <input
               type="file"
+              multiple
               accept={imageTypes.join(',')}
               disabled={checking}
-              className="w-full text-sm"
+              className="w-full text-sm font-normal"
               onChange={(event) => {
-                const file = event.currentTarget.files?.[0];
+                const files = Array.from(event.currentTarget.files ?? []);
                 event.currentTarget.value = '';
-                if (file) void attachImage(file);
+                void addImages(files);
               }}
             />
           </label>
-          <form onSubmit={attachLink} noValidate className="flex flex-wrap items-end gap-2">
-            <label className="grid min-w-0 flex-1 basis-56 gap-1 text-sm font-medium text-slate-700">
-              Web URL
-              <input
-                type="url"
-                value={link}
-                onChange={(event) => setLink(event.target.value)}
-                placeholder="https://example.com"
-                disabled={checking}
-                className="w-full rounded-md border border-slate-300 bg-white px-2 py-2"
-              />
-            </label>
-            <button type="submit" className={primaryAction} disabled={checking}>Attach link</button>
-            <button type="button" className={secondaryAction} onClick={closeEditor}>Cancel</button>
-          </form>
+          {!images.length && (
+            <form onSubmit={attachLink} noValidate className="flex flex-wrap items-end gap-2">
+              <label className="grid min-w-0 flex-1 basis-56 gap-1 text-sm font-medium text-slate-700">
+                Web URL
+                <input
+                  type="url"
+                  value={link}
+                  onChange={(event) => setLink(event.target.value)}
+                  placeholder="https://example.com"
+                  disabled={checking}
+                  className="w-full rounded-md border border-slate-300 bg-white px-2 py-2 text-sm font-normal"
+                />
+              </label>
+              <button type="submit" className={primaryAction} disabled={checking}>Attach link</button>
+            </form>
+          )}
+          <button type="button" className={`${secondaryAction} w-fit`} onClick={closeEditor}>Cancel</button>
+          {checking && <p role="status" className="text-sm text-slate-600">Checking pictures…</p>}
           {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
         </div>
       )}
-      {previewOpen && attachment?.kind === 'image' && (
-        <ImagePreview file={attachment.file} onClose={() => setPreviewOpen(false)} />
+      {galleryOpen && images.length > 0 && (
+        <FrameImageGallery
+          images={images}
+          onMove={onChange && attachment?.kind === 'images' ? movePicture : undefined}
+          onDelete={onChange && attachment?.kind === 'images' ? deletePicture : undefined}
+          onClose={() => setGalleryOpen(false)}
+        />
       )}
     </div>
   );

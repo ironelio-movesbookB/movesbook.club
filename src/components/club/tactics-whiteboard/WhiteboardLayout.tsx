@@ -15,11 +15,13 @@ export function PlaceholderAction({ icon, label }: { icon: ReactNode; label: str
 }
 
 export default function WhiteboardLayout({
-  title, description, actions, children, editor = false,
+  title, description, actions, children, coachPhoto, editorLabelAction, editor = false,
 }: {
   title: string;
   description?: string;
   actions?: ReactNode;
+  editorLabelAction?: ReactNode;
+  coachPhoto?: { src: string; name: string };
   children: ReactNode;
   editor?: boolean;
 }) {
@@ -35,12 +37,27 @@ export default function WhiteboardLayout({
         </nav>
 
         <header className="mb-5 flex flex-wrap items-end justify-between gap-4 rounded-xl border border-[#ded4ef] bg-[#ebe3f6] p-4 sm:p-6">
-          <div className="flex min-w-0 items-start gap-3 sm:gap-4">
+          <div className={`flex min-w-0 gap-3 sm:gap-4 ${coachPhoto ? 'items-center' : 'items-start'}`}>
+            {coachPhoto && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={coachPhoto.src}
+                alt={`${coachPhoto.name}, coach`}
+                width={80}
+                height={80}
+                className="h-16 w-16 shrink-0 rounded-md border border-slate-200 bg-white object-cover sm:h-20 sm:w-20"
+              />
+            )}
             <div className="hidden rounded-lg bg-violet-700 p-2.5 text-white sm:block">
               <Goal size={24} aria-hidden="true" />
             </div>
             <div>
-              {editor && <p className="mb-1 text-sm font-semibold text-violet-800">Tactical Actions</p>}
+              {editor && (
+                <div className="mb-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <p className="text-sm font-semibold text-violet-800">Tactical Actions</p>
+                  {editorLabelAction}
+                </div>
+              )}
               <h1 className="text-2xl font-bold leading-tight tracking-tight sm:text-3xl">{title}</h1>
               {description && <p className="mt-1.5 max-w-xl text-sm leading-relaxed text-slate-700">{description}</p>}
             </div>
