@@ -60,6 +60,8 @@ type CategorizedRecord = ProcedureRecordView & {
 };
 
 const PAGE_SIZE = 100;
+const ADV_ROOT_ID = '__adv_spaces__';
+const ADV_RECORD_PREFIX = 'adv-dl-';
 const EXPENSE_CHART_COLORS = [
   '#0f766e',
   '#b45309',
@@ -71,6 +73,47 @@ const EXPENSE_CHART_COLORS = [
   '#a16207',
 ];
 const procedureClient = createProcedureClient(PROCEDURE_TYPE_CODES.EXPENSE);
+
+function advCategoryIdForSpaces(spaces: number): string {
+  return `${ADV_ROOT_ID}:${spaces}`;
+}
+
+function mapAdvDeadlineToRecord(
+  row: Record<string, unknown>,
+): CategorizedRecord | null {
+  const paymentId = String(row.advPaymentId || '');
+  const spaces = Number(String(row.name || '').replace(/\D/g, '')) || 0;
+  if (!paymentId) return null;
+  const value = Number(row.value) || 0;
+  const paid = Number(row.paid) || 0;
+  const rest = Number(row.rest) || Math.max(0, value - paid);
+  const due = String(row.expirationDate || row.insertDate || '');
+  return {
+    id: String(row.id || `${ADV_RECORD_PREFIX}${paymentId}`),
+    userId: '',
+    memberName: String(row.name || 'ADV'),
+    memberImage: null,
+    typology: 'Advertising',
+    procedureType: 'adv_space_purchase',
+    expenseDirection: 'OUT',
+    primaryLabel: String(row.name || 'ADV spaces'),
+    secondaryLabel: 'Purchase ADV spaces',
+    recordDate: due,
+    paydate: null,
+    expireDate: due,
+    expenseExpirationDate: due,
+    createdAt: due,
+    value,
+    pay: paid,
+    rest,
+    expenseId: advCategoryIdForSpaces(spaces),
+    notes: String(row.casual || ''),
+    operatorId: null,
+    operatorName: String(row.operator || ''),
+    lastPaymentDate: null,
+    categoryId: advCategoryIdForSpaces(spaces),
+  };
+}
 
 function toDateInput(value: Date): string {
   const year = value.getFullYear();
@@ -227,23 +270,63 @@ export default function PlannedExpensePaymentsPage() {
       setLoading(true);
       setError('');
       try {
-        const [categoryResponse, formOptions, deadlineRecords] =
+        const [categoryResponse, formOptions, deadlineRecords, advPayload] =
           await Promise.all([
             clubApiFetch<{ items: ExpenseCategory[] }>(
               '/api/club/settings/tables/expenses',
             ),
             procedureClient.fetchFormOptions<ExpenseFormOptions>(),
             fetchAllExpenseDeadlines(range, includeAll),
+            clubApiFetch<{
+              deadlines?: Record<string, unknown>[];
+              settings?: { packages?: { spaces: number }[] };
+            }>('/api/club/adv-spaces').catch(() => ({ deadlines: [] })),
           ]);
         const nextCategories = Array.isArray(categoryResponse.items)
           ? categoryResponse.items
           : [];
-        const mappedRecords = deadlineRecords.map((record) => ({
+
+        // Virtual Advertisings branch (ADV purchases from Movesbook — not org_sponsors).
+        const advDeadlines = Array.isArray(advPayload.deadlines)
+          ? advPayload.deadlines
+          : [];
+        const spaceSet = new Set<number>();
+        for (const row of advDeadlines) {
+          const spaces = Number(String(row.name || '').replace(/\D/g, '')) || 0;
+          if (spaces > 0) spaceSet.add(spaces);
+        }
+        for (const pkg of advPayload.settings?.packages ?? []) {
+          if (pkg.spaces > 0) spaceSet.add(pkg.spaces);
+        }
+        const advChildren: ExpenseCategory[] = [...spaceSet]
+          .sort((a, b) => a - b)
+          .map((spaces) => ({
+            id: advCategoryIdForSpaces(spaces),
+            name: spaces === 1 ? '1 sponsor' : `${spaces} sponsors`,
+            parentId: ADV_ROOT_ID,
+            icon: 'megaphone',
+            color: null,
+            children: [],
+          }));
+        const advRoot: ExpenseCategory = {
+          id: ADV_ROOT_ID,
+          name: 'Advertisings',
+          parentId: '',
+          icon: 'megaphone',
+          color: null,
+          children: advChildren,
+        };
+        const categoriesWithAdv = [advRoot, ...nextCategories];
+
+        const mappedExpense = deadlineRecords.map((record) => ({
           ...record,
           categoryId: findCategoryId(record, nextCategories),
         }));
+        const mappedAdv = advDeadlines
+          .map(mapAdvDeadlineToRecord)
+          .filter((row): row is CategorizedRecord => Boolean(row));
 
-        setCategories(nextCategories);
+        setCategories(categoriesWithAdv);
         setOptions(formOptions);
         setOperators(formOptions.operators ?? []);
         setOperatorId(
@@ -253,14 +336,14 @@ export default function PlannedExpensePaymentsPage() {
             formOptions.operators[0]?.id ||
             '',
         );
-        setRecords(mappedRecords);
+        setRecords([...mappedAdv, ...mappedExpense]);
         setSelectedCategoryId(
-          (current) => current ?? nextCategories[0]?.id ?? null,
+          (current) => current ?? ADV_ROOT_ID,
         );
         setExpandedIds((current) =>
           current.size
             ? current
-            : new Set(nextCategories.map((category) => category.id)),
+            : new Set([ADV_ROOT_ID, ...nextCategories.map((category) => category.id)]),
         );
       } catch (err) {
         setError(
@@ -655,6 +738,14 @@ export default function PlannedExpensePaymentsPage() {
       (item) => item.id === newExpenseCategoryId,
     );
     if (!category) return setNewExpenseError("Select an expense sector.");
+    if (
+      category.id === ADV_ROOT_ID ||
+      category.id.startsWith(`${ADV_ROOT_ID}:`)
+    ) {
+      return setNewExpenseError(
+        'Advertisings come from Purchase ADV spaces — buy a package under Marketing.',
+      );
+    }
     const amount = Number(newExpenseAmount);
     if (!Number.isFinite(amount) || amount <= 0) {
       return setNewExpenseError("Enter an amount greater than zero.");
@@ -796,15 +887,33 @@ export default function PlannedExpensePaymentsPage() {
     setSaving(true);
     setPaymentError('');
     try {
-      await procedureClient.addPayment(paymentTarget.id, {
-        amountPaid: amount,
-        paymentDate: toDateInput(new Date()),
-        notes: paymentNotes,
-        payMode: paymentMode,
-        operatorId,
-        operatorPassword,
-        createReceipt: false,
-      });
+      const isAdv =
+        paymentTarget.procedureType === 'adv_space_purchase' ||
+        paymentTarget.id.startsWith(ADV_RECORD_PREFIX);
+      if (isAdv) {
+        const paymentId = paymentTarget.id.startsWith(ADV_RECORD_PREFIX)
+          ? paymentTarget.id.slice(ADV_RECORD_PREFIX.length)
+          : paymentTarget.id;
+        await clubApiFetch(`/api/club/adv-spaces/payments/${encodeURIComponent(paymentId)}`, {
+          method: 'POST',
+          body: JSON.stringify({
+            paidAmount: amount,
+            payMode: paymentMode,
+            operatorUsername: selectedOperator?.name || '',
+            paymentDate: toDateInput(new Date()),
+          }),
+        });
+      } else {
+        await procedureClient.addPayment(paymentTarget.id, {
+          amountPaid: amount,
+          paymentDate: toDateInput(new Date()),
+          notes: paymentNotes,
+          payMode: paymentMode,
+          operatorId,
+          operatorPassword,
+          createReceipt: false,
+        });
+      }
       setPaymentTarget(null);
       await loadRecords(appliedRange, showAll);
     } catch (err) {
@@ -819,6 +928,15 @@ export default function PlannedExpensePaymentsPage() {
   async function deleteExpense(record: CategorizedRecord) {
     if (!isUnlocked) {
       window.alert("Unlock expenses before deleting an expense.");
+      return;
+    }
+    if (
+      record.procedureType === 'adv_space_purchase' ||
+      record.id.startsWith(ADV_RECORD_PREFIX)
+    ) {
+      window.alert(
+        'ADV space purchase deadlines cannot be deleted here. Manage them under Marketing → ADV spaces purchased.',
+      );
       return;
     }
     if (record.pay > 0 && record.rest > 0) {

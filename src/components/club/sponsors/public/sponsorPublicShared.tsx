@@ -58,8 +58,12 @@ export function sectionLabel(t: ReturnType<typeof makeSponsorT>, key: string): s
 }
 
 /** `mailto:` link, with an optional subject. */
-export function mailtoHref(email: string, subject?: string): string {
-  return `mailto:${email.trim()}${subject ? `?subject=${encodeURIComponent(subject)}` : ''}`;
+export function mailtoHref(email: string, subject?: string, body?: string): string {
+  const params = new URLSearchParams();
+  if (subject?.trim()) params.set('subject', subject.trim());
+  if (body?.trim()) params.set('body', body.trim());
+  const qs = params.toString();
+  return `mailto:${email.trim()}${qs ? `?${qs}` : ''}`;
 }
 
 /**

@@ -506,9 +506,9 @@ const SystemDashboardSidebarContent = ({ isOpen, onToggle }: SystemDashboardSide
           hasSubmenu: true,
           id: 'promo_ads',
           subItems: [
-            { label: 'Price list setting' },
-            { label: 'Ad plans purchased' },
-            { label: 'Ad spaces for clubs' }
+            { label: 'Price list setting', href: '/admin/advertisings/price-list' },
+            { label: 'Ad plans purchased', href: '/admin/products-purchased?product=advertising' },
+            { label: 'Ad spaces for clubs', href: '/admin/products-purchased?product=advertising' },
           ]
         }
       ]

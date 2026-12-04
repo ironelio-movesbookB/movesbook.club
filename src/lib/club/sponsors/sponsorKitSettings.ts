@@ -13,6 +13,18 @@ export type SponsorKitSettings = {
   userHomepageSlots: 1 | 2;
   /** MY CLUB right sidebar: SPONSORED block position. */
   membersAppPosition: 'top' | 'bottom';
+  /** HTML contract option 1 shown in the public purchase wizard. */
+  contractHtml1: string;
+  /** HTML contract option 2 shown in the public purchase wizard. */
+  contractHtml2: string;
+  /** Suggested sponsorship duration in days. */
+  contractDurationDays: number;
+  /** Max installment deadlines a sponsor may choose. */
+  contractMaxDeadlines: number;
+  /** Suggested spacing between installments (days). */
+  contractEveryDays: number;
+  /** Suggested total cost (€). */
+  contractTotalCost: number;
 };
 
 export const DEFAULT_GRADIENT_FROM = '#0f172a';
@@ -26,6 +38,12 @@ export const DEFAULT_SPONSOR_KIT_SETTINGS: SponsorKitSettings = {
   reportIntervalDays: 0,
   userHomepageSlots: 1,
   membersAppPosition: 'bottom',
+  contractHtml1: '',
+  contractHtml2: '',
+  contractDurationDays: 365,
+  contractMaxDeadlines: 4,
+  contractEveryDays: 90,
+  contractTotalCost: 0,
 };
 
 /** The part of the settings the public pages need to draw their header. */

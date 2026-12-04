@@ -144,6 +144,7 @@ export async function ensureSponsorTables(): Promise<void> {
   await ensureColumn('org_sponsor_payments', `pay_mode VARCHAR(64) NOT NULL DEFAULT ''`);
   await ensureColumn('org_sponsor_payments', `operator_username VARCHAR(191) NOT NULL DEFAULT ''`);
   await ensureColumn('org_sponsor_payments', `annotations TEXT NULL`);
+  await ensureColumn('org_sponsor_payments', `amount_paid DECIMAL(12,2) NOT NULL DEFAULT 0`);
   await ensureColumn('org_sponsors', `homepage_json TEXT NULL`);
   tablesReady = true;
 }
@@ -267,6 +268,7 @@ type PaymentRow = {
   id: string;
   sponsor_id: string;
   amount: unknown;
+  amount_paid?: unknown;
   due_date: Date | string;
   reminder_days: number;
   note: string;
@@ -296,9 +298,18 @@ function toContract(r: ContractRow): SponsorContract {
 }
 
 function toPayment(r: PaymentRow): SponsorPayment {
+  const amount = Number(r.amount) || 0;
+  const amountPaid = Number(r.amount_paid);
+  const paid =
+    Number.isFinite(amountPaid) && amountPaid > 0
+      ? amountPaid
+      : r.paid_at
+        ? amount
+        : 0;
   return {
     id: r.id,
-    amount: Number(r.amount) || 0,
+    amount,
+    amountPaid: paid,
     dueDate: dbYmd(r.due_date),
     reminderDays: Number(r.reminder_days) || 0,
     note: r.note,
@@ -796,20 +807,24 @@ export type SettlePaymentInput = {
   paymentDate?: string;
 };
 
-/** Mark as paid (whole/partial) or reopen unpaid. Partial splits the deadline. */
+/**
+ * Mark as paid (whole/partial) or reopen unpaid.
+ * Cost (`amount`) stays fixed; `amount_paid` accumulates; rest = amount - amount_paid.
+ * Does not split the deadline into a new Cost row.
+ */
 export async function settlePayment(
   ws: SponsorWorkspace,
   sponsorId: string,
   paymentId: string,
   input: SettlePaymentInput,
 ): Promise<Sponsor> {
-  const sponsor = await getSponsorRow(ws, sponsorId);
+  await getSponsorRow(ws, sponsorId);
   const payment = await getPaymentRow(sponsorId, paymentId);
 
   if (input.mode === 'unpaid') {
     await prisma.$executeRawUnsafe(
       `UPDATE org_sponsor_payments
-       SET paid_at = NULL, pay_mode = '', operator_username = '', annotations = NULL
+       SET paid_at = NULL, amount_paid = 0, pay_mode = '', operator_username = '', annotations = NULL
        WHERE id = ?`,
       paymentId,
     );
@@ -822,12 +837,15 @@ export async function settlePayment(
   const operatorUsername = str(input.operatorUsername, 191);
   const paymentDate = ymd(input.paymentDate) || todayYmd();
   const total = Number(payment.amount) || 0;
+  const alreadyPaid = Number(payment.amount_paid) || 0;
 
   if (input.mode === 'whole') {
     await prisma.$executeRawUnsafe(
       `UPDATE org_sponsor_payments
-       SET paid_at = ?, pay_mode = ?, operator_username = ?, annotations = ?, note = CASE WHEN note = '' THEN 'Sponsoring' ELSE note END
+       SET amount_paid = ?, paid_at = ?, pay_mode = ?, operator_username = ?, annotations = ?,
+           note = CASE WHEN note = '' THEN 'Sponsoring' ELSE note END
        WHERE id = ?`,
+      total,
       paymentDate,
       payMode,
       operatorUsername,
@@ -837,51 +855,26 @@ export async function settlePayment(
     return getSponsor(ws, sponsorId);
   }
 
-  const paidAmount = money(input.paidAmount);
-  if (paidAmount <= 0) throw new SponsorError('Enter the amount paid', 400);
-  if (paidAmount >= total - 0.001) {
-    return settlePayment(ws, sponsorId, paymentId, {
-      mode: 'whole',
-      payMode,
-      annotations,
-      operatorUsername,
-      paymentDate,
-    });
-  }
-
-  const remainder = Math.round((total - paidAmount) * 100) / 100;
-  const open = await prisma.$queryRawUnsafe<PaymentRow[]>(
-    `SELECT * FROM org_sponsor_payments
-     WHERE sponsor_id = ? AND paid_at IS NULL AND id <> ?
-     ORDER BY due_date ASC`,
-    sponsorId,
-    paymentId,
-  );
-  const nextDue = open[0] ? dbYmd(open[0].due_date) : dbYmd(payment.due_date);
+  const payMore = money(input.paidAmount);
+  if (payMore <= 0) throw new SponsorError('Enter the amount paid', 400);
+  const nextPaid = Math.min(total, Math.round((alreadyPaid + payMore) * 100) / 100);
+  const fullyPaid = nextPaid >= total - 0.001;
 
   await prisma.$executeRawUnsafe(
     `UPDATE org_sponsor_payments
-     SET amount = ?, paid_at = ?, pay_mode = ?, operator_username = ?, annotations = ?,
+     SET amount_paid = ?, paid_at = ?, pay_mode = ?, operator_username = ?, annotations = ?,
          note = CASE WHEN note = '' THEN 'Sponsoring' ELSE note END
      WHERE id = ?`,
-    paidAmount,
+    nextPaid,
     paymentDate,
     payMode,
     operatorUsername,
     annotations || null,
     paymentId,
   );
-  await prisma.$executeRawUnsafe(
-    `INSERT INTO org_sponsor_payments (id, sponsor_id, amount, due_date, reminder_days, note)
-     VALUES (?, ?, ?, ?, ?, ?)`,
-    randomUUID(),
-    sponsorId,
-    remainder,
-    nextDue,
-    payment.reminder_days || 7,
-    payment.note || 'Sponsoring',
-  );
-  void sponsor;
+  if (!fullyPaid) {
+    /* keep paid_at set so partial payments appear in Archive of Payments */
+  }
   return getSponsor(ws, sponsorId);
 }
 
@@ -901,6 +894,7 @@ export async function listSponsorArchiveDeadlines(ws: SponsorWorkspace): Promise
       sponsor_id: string;
       sponsor_name: string;
       amount: unknown;
+      amount_paid: unknown;
       due_date: Date | string;
       paid_at: Date | string | null;
       note: string;
@@ -909,7 +903,7 @@ export async function listSponsorArchiveDeadlines(ws: SponsorWorkspace): Promise
     }>
   >(
     `SELECT p.id AS payment_id, s.id AS sponsor_id, s.name AS sponsor_name,
-            p.amount, p.due_date, p.paid_at, p.note, p.operator_username, p.annotations
+            p.amount, p.amount_paid, p.due_date, p.paid_at, p.note, p.operator_username, p.annotations
      FROM org_sponsor_payments p
      INNER JOIN org_sponsors s ON s.id = p.sponsor_id
      WHERE s.workspace_kind = ? AND s.workspace_id = ?
@@ -919,7 +913,9 @@ export async function listSponsorArchiveDeadlines(ws: SponsorWorkspace): Promise
   );
   return rows.map((r) => {
     const amount = Number(r.amount) || 0;
-    const paid = r.paid_at ? amount : 0;
+    const paidRaw = Number(r.amount_paid);
+    const paid =
+      Number.isFinite(paidRaw) && paidRaw > 0 ? paidRaw : r.paid_at ? amount : 0;
     return {
       id: `sponsor-dl-${r.payment_id}`,
       name: r.sponsor_name,
@@ -932,7 +928,7 @@ export async function listSponsorArchiveDeadlines(ws: SponsorWorkspace): Promise
       expirationDate: dbYmd(r.due_date),
       value: amount,
       paid,
-      rest: Math.max(0, amount - paid),
+      rest: Math.max(0, Math.round((amount - paid) * 100) / 100),
       casual: r.note || r.annotations || 'Sponsoring',
       operator: r.operator_username || '',
       sponsorId: r.sponsor_id,
@@ -958,28 +954,33 @@ export async function listSponsorArchiveCash(ws: SponsorWorkspace): Promise<Reco
     }>
   >(
     `SELECT p.id AS payment_id, s.id AS sponsor_id, s.name AS sponsor_name,
-            p.amount, p.paid_at, p.pay_mode, p.operator_username, p.annotations, p.note
+            p.amount, p.amount_paid, p.paid_at, p.pay_mode, p.operator_username, p.annotations, p.note
      FROM org_sponsor_payments p
      INNER JOIN org_sponsors s ON s.id = p.sponsor_id
-     WHERE s.workspace_kind = ? AND s.workspace_id = ? AND p.paid_at IS NOT NULL
+     WHERE s.workspace_kind = ? AND s.workspace_id = ?
+       AND p.paid_at IS NOT NULL AND COALESCE(p.amount_paid, 0) > 0
      ORDER BY p.paid_at DESC`,
     ws.kind,
     ws.id,
   );
   return rows.map((r) => {
     const amount = Number(r.amount) || 0;
+    const paidRaw = Number((r as { amount_paid?: unknown }).amount_paid);
+    const paid = Number.isFinite(paidRaw) && paidRaw > 0 ? paidRaw : amount;
     return {
       id: `sponsor-cash-${r.payment_id}`,
       name: r.sponsor_name,
       typology: 'Advertising',
       service: 'Sponsoring',
       insertDate: dbYmd(r.paid_at),
-      paid: amount,
-      value: amount,
-      rest: 0,
+      paid,
+      value: paid,
+      rest: Math.max(0, Math.round((amount - paid) * 100) / 100),
       direction: 'IN',
       payMod: r.pay_mode || '-',
-      casual: r.annotations || r.note || 'Sponsoring',
+      casual:
+        r.annotations ||
+        `Payment sent by the ${r.sponsor_name} for ${r.note || 'Sponsoring'}`,
       operator: r.operator_username || '',
       sponsorId: r.sponsor_id,
       sponsorPaymentId: r.payment_id,

@@ -62,7 +62,7 @@ function useHomepageSponsors(orgId?: string | null) {
 function SponsorCard({ item, compact }: { item: SponsorSlotItem; compact?: boolean }) {
   const body = item.embedHtml ? (
     <div
-      className={compact ? 'min-h-[72px] text-[11px]' : 'min-h-[96px] text-xs'}
+      className={`sponsor-embed overflow-hidden ${compact ? 'min-h-[72px] text-[11px]' : 'min-h-[96px] text-xs'}`}
       // Sponsor-admin pasted embed (iframe/HTML). Only club/team operators can set this field.
       dangerouslySetInnerHTML={{ __html: item.embedHtml }}
     />

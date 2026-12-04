@@ -87,7 +87,10 @@ export type SponsorContract = {
 
 export type SponsorPayment = {
   id: string;
+  /** Original deadline cost — never reduced by partial payments. */
   amount: number;
+  /** Cumulative amount paid against this deadline. */
+  amountPaid: number;
   dueDate: string;
   reminderDays: number;
   note: string;
@@ -205,9 +208,10 @@ export function contractStatusOf(contract: SponsorContract | null, today = today
 
 export function paymentsStatusOf(payments: SponsorPayment[], today = todayYmd()): SponsorPaymentsStatus {
   if (payments.length === 0) return 'none';
-  const unpaid = payments.filter((p) => !p.paidAt);
-  if (unpaid.length === 0) return 'paid';
-  return unpaid.some((p) => p.dueDate < today) ? 'overdue' : 'pending';
+  // Partial pay: Cost stays fixed; rest = amount - amountPaid (do not treat paidAt alone as fully paid).
+  const withRest = payments.filter((p) => Math.max(0, p.amount - (p.amountPaid || 0)) > 0.001);
+  if (withRest.length === 0) return 'paid';
+  return withRest.some((p) => p.dueDate < today) ? 'overdue' : 'pending';
 }
 
 /** Contract in force today, else the next one, else the most recent. */

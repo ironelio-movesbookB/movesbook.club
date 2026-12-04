@@ -14,7 +14,9 @@ export const PURCHASE_PRODUCTS = [
   { code: 'slots', letter: 'D', label: 'New members slots' },
   { code: 'accounts', letter: 'E', label: 'Accounts' },
   { code: 'cards', letter: 'F', label: 'Identification cards' },
-  { code: 'hardware', letter: 'G', label: 'Hardware' },
+  /** Club ADV capacity bought from Movesbook (separate from org_sponsors CRM). */
+  { code: 'advertising', letter: 'G', label: 'Advertising' },
+  { code: 'hardware', letter: 'H', label: 'Hardware' },
 ] as const;
 
 export type PurchaseProductCode = (typeof PURCHASE_PRODUCTS)[number]['code'];
@@ -59,10 +61,23 @@ export function subscriptionPurchaseDescription(
   return `${buyerTypeLabel(userType)} - ${versionTierLabel(version)} - Qty ${qty}`;
 }
 
-/** Typology letter for a purchase product code (desk → A, …). */
+/**
+ * Typology letter for a purchase product code (desk → A, …).
+ * Risk: product filter letters G/H are Advertising/Hardware, but Movesbook deadline
+ * sectors still use G=Hardware and H=Collaborators — map by product code, not letter.
+ */
 export function typologyForPurchaseProduct(code: PurchaseProductCode): MovesbookTypology {
+  if (code === 'hardware') return 'G';
+  if (code === 'advertising') {
+    // ADV purchases use adv_space_* + club archive typology "Advertising", not movesbook A–K.
+    return 'G';
+  }
   const letter = PURCHASE_PRODUCTS.find((item) => item.code === code)?.letter ?? 'A';
   return typologyFromProductLetter(letter) ?? 'A';
+}
+
+export function advertisingPurchaseDescription(spaces: number): string {
+  return spaces === 1 ? '1 sponsor' : `${spaces} sponsors`;
 }
 
 /**
