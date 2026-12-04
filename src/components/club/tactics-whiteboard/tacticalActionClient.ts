@@ -21,7 +21,7 @@ export function tacticalActionEndpoint(id: string) {
 
 export function listTacticalActions(selectedId?: string | null, coachId?: string, signal?: AbortSignal) {
   const url = coachId ? `${tacticalActionsApi}?coachId=${encodeURIComponent(coachId)}` : tacticalActionsApi;
-  return clubApiFetch<{ items: TacticalActionSummary[] }>(inSelectedWorkspace(url, selectedId), { signal });
+  return clubApiFetch<{ items: TacticalActionSummary[]; assignedCoach: boolean }>(inSelectedWorkspace(url, selectedId), { signal });
 }
 
 async function fetchMedia(url: string, signal: AbortSignal) {
@@ -43,37 +43,56 @@ export async function loadTacticalAction(id: string, workspaceId: string | null,
   const action = await clubApiFetch<TacticalActionDetail>(inSelectedWorkspace(tacticalActionEndpoint(id), workspaceId), { signal });
   const video = await fetchMedia(action.videoUrl, signal);
   const frames: SavedRecordingFrame[] = [];
-  for (const { timestampMs, comment, imageUrl, attachment } of action.frames) {
+  for (const { timestampMs, point, comment, imageUrl, attachment } of action.frames) {
     const image = await readStill(await fetchMedia(imageUrl, signal));
-    if (attachment?.kind === 'image') {
-      const file = await fetchMedia(attachment.url, signal);
-      frames.push({ timestampMs, comment, image, attachment: { kind: 'image', file: new File([file], attachment.name, { type: file.type }) } });
+    if (attachment?.kind === 'image' || attachment?.kind === 'images') {
+      const images = attachment.kind === 'images' ? attachment.images : [attachment];
+      const files: File[] = [];
+      for (const { name, url } of images) {
+        const blob = await fetchMedia(url, signal);
+        files.push(new File([blob], name, { type: blob.type }));
+      }
+      frames.push({ timestampMs, point, comment, image, attachment: { kind: 'images', files } });
     } else {
-      frames.push({ timestampMs, comment, image, attachment });
+      frames.push({ timestampMs, point, comment, image, attachment });
     }
   }
-  return { action, recording: { video, frames } };
+  return { action, recording: { video, frames, pitchTrack: action.pitchTrack } };
+}
+
+export function saveTacticalActionDocument(id: string, workspaceId: string | null, documentHtml: string) {
+  return clubApiFetch<{ documentHtml: string | null }>(inSelectedWorkspace(tacticalActionEndpoint(id), workspaceId), {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ documentHtml }),
+  });
 }
 
 export async function saveTacticalAction(
   fields: TacticalActionFields,
   recording: RecordingDraft,
   workspaceId: string | null,
+  pitchSettings: TacticalActionDetail['pitchSettings'],
+  documentHtml: string | undefined,
   existing?: { id: string; revision: string },
+  copyOfId?: string,
 ) {
   const form = new FormData();
   form.set('video', recording.video, 'recording');
   const frames = [];
-  for (const [index, { timestampMs, comment, image, attachment }] of recording.frames.entries()) {
+  for (const [index, { timestampMs, point, comment, image, attachment }] of recording.frames.entries()) {
     form.set(`frame-${index}`, await fetch(image).then((response) => response.blob()), 'frame.png');
-    if (attachment?.kind === 'image') form.set(`attachment-${index}`, attachment.file);
+    if (attachment?.kind === 'images') {
+      attachment.files.forEach((file, imageIndex) => form.set(`attachment-${index}-${imageIndex}`, file));
+    }
     frames.push({
-      timestampMs, comment,
-      attachment: attachment?.kind === 'image' ? { kind: 'image' } : attachment,
+      timestampMs, point, comment,
+      attachment: attachment?.kind === 'images' ? { kind: 'images', count: attachment.files.length } : attachment,
     });
   }
-  form.set('details', JSON.stringify({ ...fields, revision: existing?.revision, frames }));
-  const url = existing ? tacticalActionEndpoint(existing.id) : tacticalActionsApi;
+  form.set('details', JSON.stringify({ ...fields, pitchSettings, pitchTrack: recording.pitchTrack, documentHtml, revision: existing?.revision, frames }));
+  const sourceId = existing?.id ?? copyOfId;
+  const url = sourceId ? tacticalActionEndpoint(sourceId) : tacticalActionsApi;
   const response = await fetch(inSelectedWorkspace(url, workspaceId), {
     method: existing ? 'PUT' : 'POST',
     headers: authHeaders(),

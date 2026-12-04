@@ -4964,6 +4964,7 @@ model TacticalAction {
   createdAt     DateTime @default(now())
   revision      String   @db.VarChar(36)
   media         Json
+  documentHtml  String?  @db.LongText
 
   @@index([workspaceKind, workspaceId, createdAt], map: "tactical_actions_workspace_idx")
   @@index([workspaceKind, workspaceId, coachId, createdAt], map: "tactical_actions_coach_idx")

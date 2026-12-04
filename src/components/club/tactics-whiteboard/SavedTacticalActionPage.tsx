@@ -14,7 +14,7 @@ import WhiteboardLayout from './WhiteboardLayout';
 type Ready = {
   action?: TacticalActionDetail;
   recording?: RecordingDraft;
-  coaches: { id: string; name: string }[];
+  coaches: { id: string; name: string; image: ClubCoach['image'] }[];
 };
 
 export default function SavedTacticalActionPage({
@@ -38,10 +38,14 @@ export default function SavedTacticalActionPage({
     async function load() {
       const loaded = id === 'new' ? undefined : await loadTacticalAction(id, workspaceId, signal);
       const scope = loaded?.action.workspaceId ?? workspaceId;
-      const coaches = edit
-        ? (await clubApiFetch<{ items: ClubCoach[] }>(inSelectedWorkspace('/api/club/coaches', scope), { signal }))
-          .items.map((coach) => ({ id: coach.id, name: coachFullName(coach) }))
-        : [];
+      let coaches: Ready['coaches'] = [];
+      if (edit) {
+        const action = loaded?.action;
+        coaches = action?.assignedCoach
+          ? [{ id: action.coachId, name: action.coachName, image: action.coachImage ?? null }]
+          : (await clubApiFetch<{ items: ClubCoach[] }>(inSelectedWorkspace('/api/club/coaches', scope), { signal }))
+            .items.map((coach) => ({ id: coach.id, name: coachFullName(coach), image: coach.image }));
+      }
       if (!signal.aborted) setReady({ ...loaded, coaches });
     }
     void load().catch((reason: Error) => { if (!signal.aborted) setError(reason.message); });

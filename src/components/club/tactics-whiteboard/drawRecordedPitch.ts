@@ -1,7 +1,13 @@
-import { playerColors, type Frame } from './stories';
+import type { Frame } from './stories';
+import { getPitchPlayer, type PitchPalette } from './pitchSettings';
 
 // Match the proportions of the interactive pitch in pitch.module.css.
-export function drawRecordedPitch(context: CanvasRenderingContext2D, positions: Frame['positions']) {
+export function drawRecordedPitch(
+  context: CanvasRenderingContext2D,
+  positions: Frame['positions'],
+  palette: PitchPalette,
+  portraits: ReadonlyMap<string, HTMLImageElement>,
+) {
   const { width, height } = context.canvas;
   const left = width * .06;
   const right = width - left;
@@ -12,7 +18,7 @@ export function drawRecordedPitch(context: CanvasRenderingContext2D, positions: 
   const centerY = height / 2;
 
   for (let stripe = 0; stripe < 10; stripe++) {
-    context.fillStyle = stripe % 2 === 0 ? '#236348' : '#286b4d';
+    context.fillStyle = palette.stripes[stripe % 2];
     context.fillRect(stripe * width / 10, 0, width / 10, height);
   }
 
@@ -46,15 +52,28 @@ export function drawRecordedPitch(context: CanvasRenderingContext2D, positions: 
   context.textAlign = 'center';
   context.textBaseline = 'middle';
   positions.forEach(([x, y], index) => {
+    const { number, color, textColor, photo, borderColor } = getPitchPlayer(palette, index);
     const markerX = left + x / 100 * fieldWidth;
     const markerY = top + y / 100 * fieldHeight;
+    const radius = 17.75;
+    const image = photo ? portraits.get(photo) : undefined;
     context.beginPath();
-    context.arc(markerX, markerY, 17.75, 0, Math.PI * 2);
-    context.fillStyle = playerColors[index];
+    context.arc(markerX, markerY, radius, 0, Math.PI * 2);
+    if (image) {
+      context.save();
+      context.clip();
+      context.drawImage(image, markerX - radius, markerY - radius, radius * 2, radius * 2);
+      context.lineWidth = 9;
+      context.strokeStyle = borderColor;
+      context.stroke();
+      context.restore();
+      return;
+    }
+    context.fillStyle = color;
     context.fill();
     context.strokeStyle = '#173a32';
     context.stroke();
-    context.fillStyle = '#172436';
-    context.fillText(String(index + 1), markerX, markerY + .5);
+    context.fillStyle = textColor;
+    context.fillText(String(number), markerX, markerY + .5);
   });
 }
