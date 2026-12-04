@@ -42,6 +42,8 @@ export default defineConfig({
       'club_setting_subscription_typologies',
       'club_setting_typology_listprices',
       'club_setting_subscription_packages',
+      'club_card_timetables',
+      'club_card_timetable',
       'lanes_for_days',
       'subscription_modality_presets',
       'movesbook_deadlines',
