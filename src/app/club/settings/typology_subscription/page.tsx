@@ -1,5 +1,7 @@
 'use client';
 
+import { withSelectedClubId } from '@/lib/club/servicePurchasesClient';
+
 import Image from 'next/image';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -132,7 +134,7 @@ export default function TypologySubscriptionPage() {
         setLoading(true);
         setError(null);
         const token = localStorage.getItem('token');
-        const response = await fetch('/api/club/settings/typology-subscription', {
+        const response = await fetch(withSelectedClubId('/api/club/settings/typology-subscription'), {
           headers: token ? { Authorization: `Bearer ${token}` } : {}
         });
 
@@ -226,7 +228,7 @@ export default function TypologySubscriptionPage() {
     setCopying(true);
     try {
       const token = localStorage.getItem('token');
-      const response = await fetch('/api/club/settings/typology-subscription', {
+      const response = await fetch(withSelectedClubId('/api/club/settings/typology-subscription'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -280,7 +282,7 @@ export default function TypologySubscriptionPage() {
 
     try {
       const token = localStorage.getItem('token');
-      const response = await fetch(`/api/club/settings/typology-subscription?id=${encodeURIComponent(row.id)}`, {
+      const response = await fetch(withSelectedClubId(`/api/club/settings/typology-subscription?id=${encodeURIComponent(row.id)}`), {
         method: 'DELETE',
         headers: token ? { Authorization: `Bearer ${token}` } : {}
       });
@@ -307,7 +309,7 @@ export default function TypologySubscriptionPage() {
 
     try {
       const token = localStorage.getItem('token');
-      const response = await fetch('/api/club/settings/typology-subscription', {
+      const response = await fetch(withSelectedClubId('/api/club/settings/typology-subscription'), {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
@@ -333,7 +335,7 @@ export default function TypologySubscriptionPage() {
 
     try {
       const token = localStorage.getItem('token');
-      const response = await fetch('/api/club/settings/typology-subscription', {
+      const response = await fetch(withSelectedClubId('/api/club/settings/typology-subscription'), {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
@@ -355,7 +357,7 @@ export default function TypologySubscriptionPage() {
     setSavingBooking(true);
     try {
       const token = localStorage.getItem('token');
-      const response = await fetch('/api/club/settings/typology-subscription', {
+      const response = await fetch(withSelectedClubId('/api/club/settings/typology-subscription'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

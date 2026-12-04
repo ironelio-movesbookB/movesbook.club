@@ -1,3 +1,5 @@
+import { withSelectedClubId } from '@/lib/club/servicePurchasesClient';
+
 export type PackageService = {
   id: string;
   sectorId: string;
@@ -75,7 +77,8 @@ export function formatMoney(value: number, currency: string): string {
 
 export async function authFetch<T>(url: string, init: RequestInit = {}): Promise<T> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
-  const response = await fetch(url, {
+  // Send the club selected in "My Clubs": without it the API falls back to the newest club of the owner.
+  const response = await fetch(withSelectedClubId(url), {
     ...init,
     headers: {
       ...(init.body ? { 'Content-Type': 'application/json' } : {}),

@@ -1,4 +1,6 @@
 'use client';
+
+import { withSelectedClubId } from '@/lib/club/servicePurchasesClient';
 import Image from 'next/image';
 
 import { ChangeEvent, FormEvent, ReactNode, useEffect, useMemo, useState } from 'react';
@@ -237,7 +239,7 @@ export default function ClubTablesSpecialServicesPage() {
     setExistingServicesError(null);
     try {
       const token = localStorage.getItem('token');
-      const response = await fetch(SERVICES_API_PATH, {
+      const response = await fetch(withSelectedClubId(SERVICES_API_PATH), {
         headers: token ? { Authorization: `Bearer ${token}` } : {}
       });
       const data = await response.json().catch(() => ({}));
@@ -269,7 +271,7 @@ export default function ClubTablesSpecialServicesPage() {
 
     try {
       const token = localStorage.getItem('token');
-      const response = await fetch(API_PATH, {
+      const response = await fetch(withSelectedClubId(API_PATH), {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
         signal
       });
@@ -378,7 +380,7 @@ export default function ClubTablesSpecialServicesPage() {
     }));
 
     const token = localStorage.getItem('token');
-    const response = await fetch(API_PATH, {
+    const response = await fetch(withSelectedClubId(API_PATH), {
       method: 'PATCH',
       headers: {
         'Content-Type': 'application/json',
@@ -549,7 +551,7 @@ export default function ClubTablesSpecialServicesPage() {
       }
 
       const token = localStorage.getItem('token');
-      const response = await fetch(API_PATH, {
+      const response = await fetch(withSelectedClubId(API_PATH), {
         method: draft.id ? 'PUT' : 'POST',
         headers: token ? { Authorization: `Bearer ${token}` } : {},
         body: formData
@@ -566,7 +568,13 @@ export default function ClubTablesSpecialServicesPage() {
 
       await loadItems();
       closeModal();
-      setSuccess(draft.id ? 'Service updated successfully.' : 'Service added successfully.');
+      setSuccess(
+        draft.id
+          ? 'Service updated successfully.'
+          : data?.imageCopied === false
+            ? 'Service added, but the image of the loaded service could not be copied: edit the service to choose an image.'
+            : 'Service added successfully.'
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save service.');
     } finally {
@@ -583,7 +591,7 @@ export default function ClubTablesSpecialServicesPage() {
       setSuccess(null);
 
       const token = localStorage.getItem('token');
-      const response = await fetch(`${API_PATH}?id=${encodeURIComponent(deleteTarget.id)}`, {
+      const response = await fetch(withSelectedClubId(`${API_PATH}?id=${encodeURIComponent(deleteTarget.id)}`), {
         method: 'DELETE',
         headers: token ? { Authorization: `Bearer ${token}` } : {}
       });
@@ -878,6 +886,7 @@ export default function ClubTablesSpecialServicesPage() {
 
                   <div className="flex flex-1 flex-col justify-center gap-2">
                     <input
+                      key={selectedExistingId || 'file'}
                       type="file"
                       accept="image/png,image/jpeg,image/gif,image/webp"
                       onChange={handleImageChange}

@@ -1,10 +1,13 @@
 'use client';
 
+import { withSelectedClubId } from '@/lib/club/servicePurchasesClient';
+
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, Loader2, Save } from 'lucide-react';
 import ClubSettingsTypologyTabs from '@/components/club/settings/ClubSettingsTypologyTabs';
 import ListpriceEditSubTabs from '@/components/club/settings/subscriptionPackages/ListpriceEditSubTabs';
+import TypologyBadge from '@/components/club/settings/subscriptionPackages/TypologyBadge';
 import {
   createEmptyListpriceForm,
   type TypologyListpriceForm as FormState
@@ -124,7 +127,7 @@ export default function TypologyListpriceForm({ mode, listpriceId, initialTypolo
           mode === 'edit' && listpriceId
             ? `?id=${encodeURIComponent(listpriceId)}`
             : '';
-        const response = await fetch(`/api/club/settings/typology-listprice${query}`, {
+        const response = await fetch(withSelectedClubId(`/api/club/settings/typology-listprice${query}`), {
           headers: token ? { Authorization: `Bearer ${token}` } : {}
         });
         const data = await response.json().catch(() => null);
@@ -166,7 +169,7 @@ export default function TypologyListpriceForm({ mode, listpriceId, initialTypolo
     setSaving(true);
     try {
       const token = localStorage.getItem('token');
-      const response = await fetch('/api/club/settings/typology-listprice', {
+      const response = await fetch(withSelectedClubId('/api/club/settings/typology-listprice'), {
         method: mode === 'edit' ? 'PUT' : 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -219,9 +222,12 @@ export default function TypologyListpriceForm({ mode, listpriceId, initialTypolo
         {mode === 'edit' && listpriceId && <ListpriceEditSubTabs listpriceId={listpriceId} showAllPackagesLink />}
         <form onSubmit={onSubmit} className="divide-y divide-gray-200">
           <div className="flex items-center justify-between border-b border-gray-200 bg-gray-50 px-4 py-4">
-            <h1 className="text-xl font-semibold">
-              {mode === 'edit' ? 'Modify list price' : 'Add list price'}
-            </h1>
+            <div className="flex min-w-0 flex-wrap items-center gap-3">
+              <h1 className="text-xl font-semibold">
+                {mode === 'edit' ? 'Modify list price' : 'Add list price'}
+              </h1>
+              <TypologyBadge name={typologies.find((t) => t.id === form.typologyId)?.name} />
+            </div>
             <button
               type="button"
               onClick={() => router.push(backHref)}

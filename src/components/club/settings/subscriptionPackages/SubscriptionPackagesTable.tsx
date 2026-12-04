@@ -18,6 +18,7 @@ import {
   Copy,
   Flag,
   GripVertical,
+  Info,
   Loader2,
   MapPin,
   MoveHorizontal,
@@ -45,7 +46,13 @@ type ClubBanner = {
   labels: { members: string; staff: string; since: string };
 };
 
-type TableResponse = { services: PackageService[]; packages: PackageTableRow[]; banner?: ClubBanner | null };
+type TableResponse = {
+  services: PackageService[];
+  packages: PackageTableRow[];
+  /** Courses whose Special Services never used by their packages are hidden. */
+  hideUnusedTypologyIds?: string[];
+  banner?: ClubBanner | null;
+};
 
 type Props = {
   /** Authenticated club view (editable column order + Get link) or public shared view. */
@@ -81,6 +88,8 @@ export default function SubscriptionPackagesTable({ mode, fromPricelistId, share
   const [banner, setBanner] = useState<ClubBanner | null>(null);
   const [selectedTypologyId, setSelectedTypologyId] = useState<string | null>(initialTypologyId || null);
   const [shareOpen, setShareOpen] = useState(false);
+  const [hideUnusedIds, setHideUnusedIds] = useState<Set<string>>(new Set());
+  const [savingHideUnused, setSavingHideUnused] = useState(false);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
 
   useEffect(() => {
@@ -100,6 +109,7 @@ export default function SubscriptionPackagesTable({ mode, fromPricelistId, share
         if (cancelled) return;
         setServices(data.services ?? []);
         setPackages(data.packages ?? []);
+        setHideUnusedIds(new Set(data.hideUnusedTypologyIds ?? []));
         setBanner(data.banner ?? null);
       })
       .catch((e) => !cancelled && setLoadError(e instanceof Error ? e.message : 'Unable to load.'))
@@ -144,6 +154,50 @@ export default function SubscriptionPackagesTable({ mode, fromPricelistId, share
     () => (currentTypology ? packages.filter((p) => p.typologyId === currentTypology.id) : []),
     [packages, currentTypology]
   );
+
+  const hideUnused = Boolean(currentTypology && hideUnusedIds.has(currentTypology.id));
+
+  /** Special Service columns of the current course: without the ones no package uses, if the operator chose so. */
+  const shownServices = useMemo(() => {
+    if (!hideUnused) return services;
+    const used = new Set(visiblePackages.flatMap((p) => p.serviceIds));
+    return services.filter((s) => used.has(s.id));
+  }, [services, visiblePackages, hideUnused]);
+  const unusedCount = useMemo(() => {
+    const used = new Set(visiblePackages.flatMap((p) => p.serviceIds));
+    return services.filter((s) => !used.has(s.id)).length;
+  }, [services, visiblePackages]);
+
+  const toggleHideUnused = async (hide: boolean) => {
+    if (!currentTypology) return;
+    const typologyId = currentTypology.id;
+    const apply = (value: boolean) =>
+      setHideUnusedIds((prev) => {
+        const next = new Set(prev);
+        if (value) next.add(typologyId);
+        else next.delete(typologyId);
+        return next;
+      });
+    apply(hide);
+    setSavingHideUnused(true);
+    try {
+      await authFetch('/api/club/settings/subscription-packages', {
+        method: 'PUT',
+        body: JSON.stringify({ typologyId, hideUnusedServices: hide })
+      });
+      setToast({
+        type: 'success',
+        message: hide
+          ? `Special Services never used in "${currentTypology.name}" are now hidden`
+          : `All Special Services are shown again in "${currentTypology.name}"`
+      });
+    } catch (e) {
+      apply(!hide);
+      setToast({ type: 'error', message: e instanceof Error ? e.message : 'Failed to save the option.' });
+    } finally {
+      setSavingHideUnused(false);
+    }
+  };
 
   const moveTypology = (step: number) => {
     if (!currentTypology || typologies.length < 2) return;
@@ -316,7 +370,7 @@ export default function SubscriptionPackagesTable({ mode, fromPricelistId, share
                 <table className="w-full border-separate border-spacing-0 text-sm [&_td]:border-b [&_td]:border-r [&_td]:border-gray-300 [&_th]:border-b [&_th]:border-r [&_th]:border-gray-300">
                   <thead>
                     <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleColumnDragEnd}>
-                      <SortableContext items={services.map((s) => s.id)} strategy={horizontalListSortingStrategy}>
+                      <SortableContext items={shownServices.map((s) => s.id)} strategy={horizontalListSortingStrategy}>
                         <tr className="bg-gray-100">
                           <th className="sticky left-0 top-0 z-30 min-w-[170px] bg-gray-100 px-3 py-3 text-center font-bold text-red-600 shadow-[2px_0_4px_-2px_rgba(0,0,0,0.25)]">
                             Special Packages
@@ -329,7 +383,7 @@ export default function SubscriptionPackagesTable({ mode, fromPricelistId, share
                           <th className="sticky top-0 z-20 min-w-[110px] bg-gray-100 px-3 py-3 text-center font-bold text-red-600">
                             Total cost
                           </th>
-                          {services.map((service) => (
+                          {shownServices.map((service) => (
                             <ServiceHeader
                               key={service.id}
                               service={service}
@@ -345,7 +399,7 @@ export default function SubscriptionPackagesTable({ mode, fromPricelistId, share
                       <tbody>
                         {visiblePackages.length === 0 ? (
                           <tr>
-                            <td colSpan={services.length + 3} className="px-4 py-8 text-center text-gray-500">
+                            <td colSpan={shownServices.length + 3} className="px-4 py-8 text-center text-gray-500">
                               No subscription packages found with &quot;put_table&quot; enabled.
                             </td>
                           </tr>
@@ -354,7 +408,7 @@ export default function SubscriptionPackagesTable({ mode, fromPricelistId, share
                             <PackageRow
                               key={pkg.id}
                               pkg={pkg}
-                              services={services}
+                              services={shownServices}
                               currency={currency}
                               active={pkg.id === activePackageId}
                               draggable={editable && !reordering && visiblePackages.length > 1}
@@ -367,6 +421,35 @@ export default function SubscriptionPackagesTable({ mode, fromPricelistId, share
                   </DndContext>
                 </table>
               </div>
+            </div>
+          )}
+
+          {!loading && !loadError && visiblePackages.length > 0 && (
+            <div className="mt-3 space-y-2 text-sm">
+              <p className="flex items-center gap-2 text-red-600">
+                <Info className="h-4 w-4 shrink-0" />
+                Click on a Special Package to read its features below
+              </p>
+              {editable && (
+                <label
+                  className={`inline-flex cursor-pointer items-center gap-2 text-red-600 ${savingHideUnused ? 'opacity-60' : ''}`}
+                  title={
+                    unusedCount > 0
+                      ? `${unusedCount} Special ${unusedCount === 1 ? 'Service is' : 'Services are'} not available in any Special Package of this course`
+                      : 'Every Special Service is available in at least one Special Package of this course'
+                  }
+                >
+                  <input
+                    type="checkbox"
+                    checked={hideUnused}
+                    disabled={savingHideUnused || !currentTypology}
+                    onChange={(e) => toggleHideUnused(e.target.checked)}
+                    className="h-4 w-4 cursor-pointer accent-red-600"
+                  />
+                  Hide to the users the Special Services never used in the current Course
+                  {unusedCount > 0 && <span className="text-gray-500">({unusedCount})</span>}
+                </label>
+              )}
             </div>
           )}
 
