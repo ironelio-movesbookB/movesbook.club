@@ -627,9 +627,9 @@ const SystemDashboardSidebarContent = ({ isOpen, onToggle }: SystemDashboardSide
           hasSubmenu: true,
           id: 'lang_main',
           subItems: [
-            { label: 'Set official languages' },
-            { label: 'Languages settings' },
-            { label: 'Languages long texts' }
+            { label: 'Set official languages', href: '/settings/language?tab=official' },
+            { label: 'Languages settings', href: '/settings/language?tab=settings' },
+            { label: 'Languages long texts', href: '/settings/language?tab=texts' },
           ]
         }
       ]

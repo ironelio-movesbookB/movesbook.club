@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import Image from 'next/image';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { ChevronLeft, ChevronRight, Globe, Settings as SettingsIcon, FileText, ArrowUp, ArrowDown } from 'lucide-react';
 import { i18n } from '@/lib/i18n';
 import RichTextEditor from './RichTextEditor';
@@ -24,6 +25,11 @@ import {
   filterByCategory,
   filterBySearch
 } from '@/constants/language.constants';
+
+function parseLanguageTab(raw: string | null | undefined): LanguageTab {
+  if (raw === 'settings' || raw === 'texts' || raw === 'official') return raw;
+  return 'official';
+}
 import { getJsonAuthHeaders } from '@/utils/auth.utils';
 import {
   hasRichTextContent,
@@ -54,6 +60,8 @@ function normalizeEditorTranslations(values: Record<string, string>): Record<str
 }
 
 export default function LanguageSettings() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
   // Use custom hooks for data and logic management
   const {
     languages,
@@ -69,7 +77,20 @@ export default function LanguageSettings() {
     setIsLoading
   } = useLanguageData();
   
-  const [activeTab, setActiveTab] = useState<LanguageTab>('official');
+  const [activeTab, setActiveTab] = useState<LanguageTab>(() =>
+    parseLanguageTab(searchParams?.get('tab')),
+  );
+
+  useEffect(() => {
+    setActiveTab(parseLanguageTab(searchParams?.get('tab')));
+  }, [searchParams]);
+
+  const selectTab = (tab: LanguageTab) => {
+    setActiveTab(tab);
+    const next = new URLSearchParams(searchParams?.toString() || '');
+    next.set('tab', tab);
+    router.replace(`/settings/language?${next.toString()}`, { scroll: false });
+  };
   
   const {
     columnWidths,
@@ -666,7 +687,7 @@ export default function LanguageSettings() {
       {/* Main Tabs */}
       <div className="flex items-center gap-2 border-b border-gray-300">
         <button
-          onClick={() => setActiveTab('official')}
+          onClick={() => selectTab('official')}
           className={`flex items-center gap-2 px-6 py-3 font-semibold transition-all duration-300 border-b-4 ${
             activeTab === 'official'
               ? 'border-blue-600 text-blue-600 bg-blue-50'
@@ -677,7 +698,7 @@ export default function LanguageSettings() {
           Set Official Languages
         </button>
         <button
-          onClick={() => setActiveTab('settings')}
+          onClick={() => selectTab('settings')}
           className={`flex items-center gap-2 px-6 py-3 font-semibold transition-all duration-300 border-b-4 ${
             activeTab === 'settings'
               ? 'border-blue-600 text-blue-600 bg-blue-50'
@@ -688,7 +709,7 @@ export default function LanguageSettings() {
           Language Settings
         </button>
         <button
-          onClick={() => setActiveTab('texts')}
+          onClick={() => selectTab('texts')}
           className={`flex items-center gap-2 px-6 py-3 font-semibold transition-all duration-300 border-b-4 ${
             activeTab === 'texts'
               ? 'border-blue-600 text-blue-600 bg-blue-50'
