@@ -265,8 +265,8 @@ export default function RegistrationPackageInfoModal({
                           >
                             {blackCtaLabel(columnIndex, version.price)}
                           </button>
-                          <button
-                            type="button"
+                      <button
+                        type="button"
                             onClick={() => handleOtherInfo(version.key, columnIndex)}
                             className={`mt-2 block w-full text-[10px] font-semibold underline-offset-2 hover:underline ${
                               selectedEntity?.tierKey === version.key
@@ -290,110 +290,110 @@ export default function RegistrationPackageInfoModal({
                         <div className="mb-2 text-sm font-bold uppercase">Package</div>
                         <div className="flex flex-wrap gap-1">
                           {REGISTRATION_PACKAGE_SECTIONS.map((section) => (
-                            <button
+                      <button
                               key={section.key}
-                              type="button"
+                        type="button"
                               onClick={() => setCategory(section.key)}
                               className={`rounded px-2 py-1 text-[10px] font-bold sm:text-xs ${
                                 category === section.key
-                                  ? 'bg-[#444] text-white'
-                                  : 'bg-[#666] text-white/90 hover:bg-[#555]'
-                              }`}
-                            >
-                              {section.label}
-                            </button>
-                          ))}
-                        </div>
-                      </th>
-                      <th
-                        colSpan={versionColumns.length}
-                        className={`border-b ${line} px-2 py-2 text-center text-sm font-bold uppercase`}
+                            ? 'bg-[#444] text-white'
+                            : 'bg-[#666] text-white/90 hover:bg-[#555]'
+                        }`}
                       >
-                        {userTypeLabel}
-                      </th>
-                    </tr>
+                              {section.label}
+                      </button>
+                          ))}
+                    </div>
+                  </th>
+                  <th
+                    colSpan={versionColumns.length}
+                        className={`border-b ${line} px-2 py-2 text-center text-sm font-bold uppercase`}
+                  >
+                    {userTypeLabel}
+                  </th>
+                </tr>
                     <tr className={`border-b ${line}`}>
                       {versionColumns.map((version, columnIndex) => (
-                        <th
+                    <th
                           key={`${version.subscriptionId ?? version.key}-${columnIndex}`}
                           className={`border-r ${line} last:border-r-0 min-w-[100px] px-2 py-2 text-center align-top`}
-                        >
+                    >
                           <div className="text-[10px] font-bold leading-tight sm:text-xs">
-                            {version.label}
-                          </div>
+                        {version.label}
+                      </div>
                           <div className="mt-1 text-[11px] font-semibold text-[#dbeafe] sm:text-xs">
-                            {formatVersionPrice(version.price)}
-                          </div>
+                        {formatVersionPrice(version.price)}
+                      </div>
                           <div className="mt-0.5 text-[10px] text-white/90 sm:text-xs">
-                            Duration: {version.durationDays} days
-                          </div>
-                        </th>
-                      ))}
-                    </tr>
+                        Duration: {version.durationDays} days
+                      </div>
+                    </th>
+                  ))}
+                </tr>
                     <tr className={`border-b ${line} ${band}`}>
                       <td
                         className={`border-r ${line} px-3 py-2 text-xs font-semibold italic text-white/95`}
                       >
                         {labels.otherInfo}
-                      </td>
-                      {versionColumns.map((version, columnIndex) => (
-                        <td
-                          key={`other-info-${version.key}`}
+                  </td>
+                  {versionColumns.map((version, columnIndex) => (
+                    <td
+                      key={`other-info-${version.key}`}
                           className={`border-r ${line} last:border-r-0 px-2 py-2 text-center`}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => handleOtherInfo(version.key, columnIndex)}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleOtherInfo(version.key, columnIndex)}
                             className={`rounded bg-[#c0392b] px-2 py-1 text-[10px] font-bold text-white shadow hover:bg-[#962d22] sm:text-xs ${
-                              selectedEntity?.tierKey === version.key ? 'ring-2 ring-white' : ''
-                            }`}
-                          >
+                          selectedEntity?.tierKey === version.key ? 'ring-2 ring-white' : ''
+                        }`}
+                      >
                             {labels.otherInfo}
-                          </button>
-                        </td>
-                      ))}
-                    </tr>
+                      </button>
+                    </td>
+                  ))}
+                </tr>
                     <tr className={`border-b ${line} ${band}`}>
                       <td
                         className={`border-r ${line} px-3 py-2 text-xs font-semibold italic text-white/95`}
                       >
                         {labels.pricesForOneYearAccount}
-                      </td>
-                      {versionColumns.map((version, columnIndex) => (
-                        <td
-                          key={`price-${version.key}`}
+                  </td>
+                  {versionColumns.map((version, columnIndex) => (
+                    <td
+                      key={`price-${version.key}`}
                           className={`border-r ${line} last:border-r-0 px-2 py-2 text-center`}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => handlePurchase(version.key, columnIndex)}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handlePurchase(version.key, columnIndex)}
                             className={`rounded bg-[#c0392b] px-2 py-1 text-[10px] font-bold text-white shadow hover:bg-[#962d22] sm:text-xs ${
-                              purchasedTierKey === version.key ? 'ring-2 ring-white' : ''
-                            }`}
-                          >
+                          purchasedTierKey === version.key ? 'ring-2 ring-white' : ''
+                        }`}
+                      >
                             {labels.purchase}
-                          </button>
+                      </button>
                           <div className="mt-1 text-[10px] font-semibold text-[#dbeafe] sm:text-xs">
-                            {formatVersionPrice(version.price)}
-                          </div>
-                        </td>
-                      ))}
-                    </tr>
+                        {formatVersionPrice(version.price)}
+                      </div>
+                    </td>
+                  ))}
+                </tr>
                     <tr className={`border-b ${line} ${band}`}>
                       <td
                         className={`border-r ${line} px-3 py-2 text-xs font-semibold italic text-white/95`}
                       >
                         {labels.duration}
-                      </td>
-                      {versionColumns.map((version) => (
-                        <td
-                          key={`duration-${version.key}`}
+                  </td>
+                  {versionColumns.map((version) => (
+                    <td
+                      key={`duration-${version.key}`}
                           className={`border-r ${line} last:border-r-0 px-2 py-2 text-center text-xs font-semibold text-[#dbeafe]`}
-                        >
+                    >
                           {version.durationDays} {labels.days}
-                        </td>
-                      ))}
-                    </tr>
+                    </td>
+                  ))}
+                </tr>
                   </>
                 )}
               </thead>
@@ -441,8 +441,8 @@ export default function RegistrationPackageInfoModal({
                                 className="h-4 w-4"
                                 titleColor={pkg.titleColor}
                               />
-                              {pkg.title}
-                            </div>
+                          {pkg.title}
+                        </div>
                           </td>
                         </tr>
                       )
@@ -459,12 +459,12 @@ export default function RegistrationPackageInfoModal({
                           >
                             {pkg.title}
                           </button>
-                        </td>
+                      </td>
                         {versionColumns.map((version, columnIndex) => {
-                          const enabled = pkg.tiers[version.key] ?? false;
+                        const enabled = pkg.tiers[version.key] ?? false;
                           const markText = pkg.publishMarkText?.trim() || null;
-                          return (
-                            <td
+                        return (
+                          <td
                               key={`${pkg.id}-${version.subscriptionId ?? version.key}-${columnIndex}`}
                               className={`px-2 py-3 text-center align-middle ${
                                 columnIndex === highlightedColumn ? highlightCell : ''
@@ -542,8 +542,8 @@ export default function RegistrationPackageInfoModal({
                             <td
                               key={`${pkg.id}-${version.subscriptionId ?? version.key}-${columnIndex}`}
                               className={`border-r ${line} last:border-r-0 px-2 py-3 text-center align-middle`}
-                            >
-                              {enabled ? (
+                          >
+                            {enabled ? (
                                 markText ? (
                                   <span
                                     className="mx-auto inline-block max-w-[5.5rem] truncate text-sm font-bold text-[#7cfc00]"
@@ -553,18 +553,18 @@ export default function RegistrationPackageInfoModal({
                                     {markText}
                                   </span>
                                 ) : (
-                                  <Check
-                                    className="mx-auto h-6 w-6 text-[#7cfc00] stroke-[3]"
-                                    aria-label="Included"
-                                  />
+                              <Check
+                                className="mx-auto h-6 w-6 text-[#7cfc00] stroke-[3]"
+                                aria-label="Included"
+                              />
                                 )
-                              ) : (
-                                <span className="inline-block h-6 w-6" aria-hidden />
-                              )}
-                            </td>
-                          );
-                        })}
-                      </tr>
+                            ) : (
+                              <span className="inline-block h-6 w-6" aria-hidden />
+                            )}
+                          </td>
+                        );
+                      })}
+                    </tr>
                     ),
                   )
                 )}

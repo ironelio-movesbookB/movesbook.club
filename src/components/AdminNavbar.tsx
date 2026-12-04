@@ -319,7 +319,7 @@ export default function AdminNavbar({ onToggleLeft, onToggleRight }: AdminNavbar
       {/* Desktop gray bar — always on md+; overflow uses arrow scroll */}
       <div className="hidden bg-gray-700 text-white shadow-lg md:block">
         <div className="mx-auto max-w-[1800px] px-2 sm:px-4">
-          <div className="flex min-h-[2.75rem] items-stretch">
+          <div className="flex min-h-[2.75rem] min-w-0 items-stretch overflow-hidden">
             {useStaffStripNav ? (
               <nav className="flex min-w-0 flex-1 flex-nowrap items-center overflow-x-auto">
                 <Link
@@ -357,9 +357,9 @@ export default function AdminNavbar({ onToggleLeft, onToggleRight }: AdminNavbar
                   type="button"
                   onClick={() => scrollNavBy(-1)}
                   disabled={!canScrollLeft}
-                  className={`flex shrink-0 items-center justify-center border-r border-gray-600 px-1.5 transition ${
+                  className={`z-[1] flex shrink-0 items-center justify-center border-r border-gray-600 bg-gray-700 px-1.5 transition ${
                     canScrollLeft
-                      ? 'bg-gray-600 hover:bg-gray-500'
+                      ? 'hover:bg-gray-500'
                       : 'cursor-default opacity-30'
                   }`}
                   aria-label="Scroll navigation left"
@@ -368,90 +368,115 @@ export default function AdminNavbar({ onToggleLeft, onToggleRight }: AdminNavbar
                   <ChevronLeft className="h-5 w-5" />
                 </button>
 
-                <div
-                  ref={navScrollRef}
-                  className="flex min-w-0 flex-1 items-center overflow-x-auto scroll-smooth [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                {/* Scrollable section links only — Dashboard/Languages stay fixed so they never collide with Search */}
+                <div className="min-w-0 flex-1 overflow-hidden">
+                  <div
+                    ref={navScrollRef}
+                    className="flex h-full items-center overflow-x-auto scroll-smooth [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                  >
+                    <button
+                      onClick={onToggleLeft}
+                      className="flex shrink-0 items-center justify-center border-r border-gray-600 px-3 py-2.5 transition hover:bg-gray-600"
+                      title="Toggle Left Sidebar"
+                    >
+                      <Menu className="h-4 w-4" />
+                    </button>
+                    <Link href="/admin/dashboard" className={navItemClass}>
+                      <Home className="h-4 w-4" />
+                      <span className="font-medium">Home</span>
+                    </Link>
+                    <Link
+                      href="/admin/chat"
+                      className={`${navItemClass} ${
+                        pathname?.startsWith('/admin/chat')
+                          ? 'border-yellow-600 bg-yellow-500 font-semibold text-white hover:bg-yellow-600'
+                          : ''
+                      }`}
+                    >
+                      <MessageSquare className="h-4 w-4" />
+                      <span className="font-medium">Chat</span>
+                    </Link>
+                    <Link href="/admin/all" className={navItemClass}>
+                      <span className="flex items-center gap-0.5">
+                        <User className="h-3.5 w-3.5" />
+                        <Shield className="h-3.5 w-3.5" />
+                        <Building2 className="h-3.5 w-3.5" />
+                      </span>
+                      <span className="font-medium">All</span>
+                    </Link>
+                    <Link href="/admin/single-user" className={navItemClass}>
+                      <User className="h-4 w-4" />
+                      <span className="font-medium">Single User</span>
+                    </Link>
+                    <Link href="/admin/coaches" className={navItemClass}>
+                      <Shield className="h-4 w-4" />
+                      <span className="font-medium">Coaches</span>
+                    </Link>
+                    <Link href="/admin/teams" className={navItemClass}>
+                      <Users className="h-4 w-4" />
+                      <span className="font-medium">Teams</span>
+                    </Link>
+                    <Link href="/admin/groups" className={navItemClass}>
+                      <Users className="h-4 w-4" />
+                      <span className="font-medium">Groups</span>
+                    </Link>
+                    <Link href="/admin/clubs" className={navItemClass}>
+                      <Building2 className="h-4 w-4" />
+                      <span className="font-medium">Clubs</span>
+                    </Link>
+                    <Link href="/admin/global-settings" className={navItemClass}>
+                      <Globe className="h-4 w-4" />
+                      <span className="font-medium">Global settings</span>
+                    </Link>
+                    <Link href="/settings" className={navItemClass}>
+                      <Settings className="h-4 w-4" />
+                      <span className="font-medium">Sport settings</span>
+                    </Link>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => scrollNavBy(1)}
+                  disabled={!canScrollRight}
+                  className={`z-[1] flex shrink-0 items-center justify-center border-l border-gray-600 bg-gray-700 px-1.5 transition ${
+                    canScrollRight
+                      ? 'hover:bg-gray-500'
+                      : 'cursor-default opacity-30'
+                  }`}
+                  aria-label="Scroll navigation right"
+                  title="Next"
                 >
+                  <ChevronRight className="h-5 w-5" />
+                </button>
+
+                {/* Fixed trailing actions — never share the scroll clip with Search */}
+                <div className="relative z-[2] flex shrink-0 items-stretch bg-gray-700">
                   <button
-                    onClick={onToggleLeft}
-                    className="flex shrink-0 items-center justify-center border-r border-gray-600 px-3 py-2.5 transition hover:bg-gray-600"
-                    title="Toggle Left Sidebar"
-                  >
-                    <Menu className="h-4 w-4" />
-                  </button>
-                  <Link href="/admin/dashboard" className={navItemClass}>
-                    <Home className="h-4 w-4" />
-                    <span className="font-medium">Home</span>
-                  </Link>
-                  <Link
-                    href="/admin/chat"
-                    className={`${navItemClass} ${
-                      pathname?.startsWith('/admin/chat')
-                        ? 'border-yellow-600 bg-yellow-500 font-semibold text-white hover:bg-yellow-600'
-                        : ''
-                    }`}
-                  >
-                    <MessageSquare className="h-4 w-4" />
-                    <span className="font-medium">Chat</span>
-                  </Link>
-                  <Link href="/admin/all" className={navItemClass}>
-                    <span className="flex items-center gap-0.5">
-                      <User className="h-3.5 w-3.5" />
-                      <Shield className="h-3.5 w-3.5" />
-                      <Building2 className="h-3.5 w-3.5" />
-                    </span>
-                    <span className="font-medium">All</span>
-                  </Link>
-                  <Link href="/admin/single-user" className={navItemClass}>
-                    <User className="h-4 w-4" />
-                    <span className="font-medium">Single User</span>
-                  </Link>
-                  <Link href="/admin/coaches" className={navItemClass}>
-                    <Shield className="h-4 w-4" />
-                    <span className="font-medium">Coaches</span>
-                  </Link>
-                  <Link href="/admin/teams" className={navItemClass}>
-                    <Users className="h-4 w-4" />
-                    <span className="font-medium">Teams</span>
-                  </Link>
-                  <Link href="/admin/groups" className={navItemClass}>
-                    <Users className="h-4 w-4" />
-                    <span className="font-medium">Groups</span>
-                  </Link>
-                  <Link href="/admin/clubs" className={navItemClass}>
-                    <Building2 className="h-4 w-4" />
-                    <span className="font-medium">Clubs</span>
-                  </Link>
-                  <Link href="/admin/global-settings" className={navItemClass}>
-                    <Globe className="h-4 w-4" />
-                    <span className="font-medium">Global settings</span>
-                  </Link>
-                  <Link href="/settings" className={navItemClass}>
-                    <Settings className="h-4 w-4" />
-                    <span className="font-medium">Sport settings</span>
-                  </Link>
-                  <button
+                    type="button"
                     onClick={handleOpenDashboard}
-                    className="flex shrink-0 items-center gap-2 whitespace-nowrap border-r border-yellow-600 bg-yellow-500 px-3 py-2.5 text-sm font-semibold text-white transition hover:bg-yellow-600"
+                    className="flex shrink-0 items-center gap-2 whitespace-nowrap border-l border-yellow-600 bg-yellow-500 px-3 text-sm font-semibold text-white transition hover:bg-yellow-600"
                     title="Open user dashboard as Movesbook Staff"
                   >
-                    <LayoutDashboard className="h-4 w-4" />
+                    <LayoutDashboard className="h-4 w-4 shrink-0" />
                     <span className="font-medium">Dashboard</span>
                   </button>
-                  <div className="relative shrink-0" ref={languageRef}>
+                  <div className="relative flex shrink-0 items-stretch" ref={languageRef}>
                     <button
+                      type="button"
                       onClick={() => setShowLanguageDropdown(!showLanguageDropdown)}
-                      className="flex items-center gap-1.5 whitespace-nowrap px-3 py-2.5 text-sm transition hover:bg-gray-600"
+                      className="flex items-center gap-1.5 whitespace-nowrap border-l border-gray-600 px-3 text-sm transition hover:bg-gray-600"
                       title="Language"
                     >
-                      <Globe className="h-4 w-4" />
+                      <Globe className="h-4 w-4 shrink-0" />
                       <span className="font-medium">{currentLangCode}</span>
                     </button>
                     {showLanguageDropdown ? (
-                      <div className="absolute left-0 top-full z-50 min-w-[200px] rounded-b-lg bg-white text-gray-900 shadow-2xl dark:bg-gray-800 dark:text-white">
+                      <div className="absolute right-0 top-full z-50 min-w-[220px] rounded-b-lg bg-white text-gray-900 shadow-2xl dark:bg-gray-800 dark:text-white">
                         {availableLanguages.map((lang) => (
                           <button
                             key={lang.code}
+                            type="button"
                             onClick={() => {
                               setLanguage(lang.code);
                               setShowLanguageDropdown(false);
@@ -478,22 +503,7 @@ export default function AdminNavbar({ onToggleLeft, onToggleRight }: AdminNavbar
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => scrollNavBy(1)}
-                  disabled={!canScrollRight}
-                  className={`flex shrink-0 items-center justify-center border-l border-gray-600 px-1.5 transition ${
-                    canScrollRight
-                      ? 'bg-gray-600 hover:bg-gray-500'
-                      : 'cursor-default opacity-30'
-                  }`}
-                  aria-label="Scroll navigation right"
-                  title="Next"
-                >
-                  <ChevronRight className="h-5 w-5" />
-                </button>
-
-                <div className="flex shrink-0 items-center gap-1.5 self-center border-l border-gray-500 py-1.5 pl-2 pr-1">
+                <div className="relative z-[2] flex shrink-0 items-center gap-1.5 self-stretch border-l border-gray-500 bg-gray-700 py-1.5 pl-2 pr-1">
                   <form
                     onSubmit={handleSearch}
                     className="flex h-8 items-center gap-1.5"

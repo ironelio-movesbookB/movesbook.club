@@ -1054,7 +1054,7 @@ export default function DarkSidebar({
     const onArchiveRoute =
       !onShopRoute &&
       (pathname.startsWith('/clubMembers') ||
-        pathname.startsWith('/clubs/') ||
+      pathname.startsWith('/clubs/') ||
         pathname.startsWith('/club/staff') ||
         pathname.startsWith('/club/coaches'));
     if (!onArchiveRoute) return;
@@ -2413,7 +2413,7 @@ export default function DarkSidebar({
                   >
                     <BookOpen className="h-4 w-4 shrink-0 opacity-90" />
                     <span>Coach Info</span>
-                  </button>
+                    </button>
                   </div>
                 )}
               </div>
