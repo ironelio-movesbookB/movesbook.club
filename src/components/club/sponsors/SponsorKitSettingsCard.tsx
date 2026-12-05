@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { inputClass, labelClass, primaryButton } from '@/components/club/sponsors/sponsorUi';
+import { inputClass, labelClass, primaryButton, secondaryButton } from '@/components/club/sponsors/sponsorUi';
 import { sponsorApi } from '@/lib/club/sponsors/sponsorClient';
 import {
   DEFAULT_SPONSOR_KIT_SETTINGS,
@@ -17,6 +17,7 @@ export default function SponsorKitSettingsCard() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [previewWhich, setPreviewWhich] = useState<1 | 2 | null>(null);
 
   useEffect(() => {
     sponsorApi<{ settings: SponsorKitSettings }>('/settings')
@@ -171,11 +172,123 @@ export default function SponsorKitSettingsCard() {
         </div>
       </div>
 
+      <div className="mt-6 space-y-4 border-t border-gray-100 pt-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-gray-900">Set Contract</h3>
+            <p className="text-xs text-gray-600">
+              Two HTML contracts for the public “Purchase a sponsorship” wizard (invite / kit).
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={secondaryButton} disabled={!loaded} onClick={() => setPreviewWhich(1)}>
+              Preview 1
+            </button>
+            <button type="button" className={secondaryButton} disabled={!loaded} onClick={() => setPreviewWhich(2)}>
+              Preview 2
+            </button>
+          </div>
+        </div>
+        <div className="grid gap-3 md:grid-cols-2">
+          <label className="block">
+            <span className={labelClass}>Contract 1 (HTML)</span>
+            <textarea
+              className={`${inputClass} min-h-[140px] font-mono text-xs`}
+              disabled={!loaded}
+              value={form.contractHtml1}
+              onChange={(e) => set('contractHtml1', e.target.value)}
+              placeholder="<h2>Sponsorship contract A</h2><p>…</p>"
+            />
+          </label>
+          <label className="block">
+            <span className={labelClass}>Contract 2 (HTML)</span>
+            <textarea
+              className={`${inputClass} min-h-[140px] font-mono text-xs`}
+              disabled={!loaded}
+              value={form.contractHtml2}
+              onChange={(e) => set('contractHtml2', e.target.value)}
+              placeholder="<h2>Sponsorship contract B</h2><p>…</p>"
+            />
+          </label>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <label className="block">
+            <span className={labelClass}>Duration (days)</span>
+            <input
+              type="number"
+              min={1}
+              className={inputClass}
+              disabled={!loaded}
+              value={form.contractDurationDays}
+              onChange={(e) => set('contractDurationDays', Math.max(1, Math.round(Number(e.target.value)) || 365))}
+            />
+          </label>
+          <label className="block">
+            <span className={labelClass}>Max deadlines</span>
+            <input
+              type="number"
+              min={1}
+              max={12}
+              className={inputClass}
+              disabled={!loaded}
+              value={form.contractMaxDeadlines}
+              onChange={(e) =>
+                set('contractMaxDeadlines', Math.min(12, Math.max(1, Math.round(Number(e.target.value)) || 4)))
+              }
+            />
+          </label>
+          <label className="block">
+            <span className={labelClass}>Every (days)</span>
+            <input
+              type="number"
+              min={1}
+              className={inputClass}
+              disabled={!loaded}
+              value={form.contractEveryDays}
+              onChange={(e) => set('contractEveryDays', Math.max(1, Math.round(Number(e.target.value)) || 90))}
+            />
+          </label>
+          <label className="block">
+            <span className={labelClass}>Total cost (€)</span>
+            <input
+              type="number"
+              min={0}
+              step="0.01"
+              className={inputClass}
+              disabled={!loaded}
+              value={form.contractTotalCost}
+              onChange={(e) => set('contractTotalCost', Math.max(0, Number(e.target.value) || 0))}
+            />
+          </label>
+        </div>
+      </div>
+
       <div className="mt-4 flex justify-end">
         <button type="button" className={primaryButton} disabled={saving || !loaded} onClick={save}>
           {saving ? 'Saving…' : 'Save settings'}
         </button>
       </div>
+
+      {previewWhich ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="max-h-[90vh] w-full max-w-2xl overflow-auto rounded-xl bg-white p-5 shadow-xl">
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <h4 className="text-base font-bold">Preview — Contract {previewWhich}</h4>
+              <button type="button" className={secondaryButton} onClick={() => setPreviewWhich(null)}>
+                Close
+              </button>
+            </div>
+            <div
+              className="prose prose-sm max-w-none rounded-lg border border-gray-200 bg-gray-50 p-4"
+              dangerouslySetInnerHTML={{
+                __html:
+                  (previewWhich === 1 ? form.contractHtml1 : form.contractHtml2) ||
+                  '<p class="text-gray-500">Empty contract.</p>',
+              }}
+            />
+          </div>
+        </div>
+      ) : null}
     </section>
   );
 }

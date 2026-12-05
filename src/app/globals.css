@@ -450,3 +450,21 @@ form.member-archive-filters select {
 .faq-html hr { margin: 0.8em 0; border-color: #ccc; }
 .faq-html-dark a { color: #a5f3fc; }
 .faq-html-dark blockquote { color: #cbd5e1; }
+
+/* Sponsor homepage embeds — keep pasted iframes inside the SPONSORED slot */
+.sponsor-embed iframe,
+.sponsor-embed video,
+.sponsor-embed embed,
+.sponsor-embed object {
+  width: 100% !important;
+  max-width: 100% !important;
+  height: auto !important;
+  aspect-ratio: 16 / 9;
+  border: 0;
+  display: block;
+}
+.sponsor-embed img {
+  max-width: 100%;
+  height: auto;
+  display: block;
+}

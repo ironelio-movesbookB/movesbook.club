@@ -81,9 +81,23 @@ export default function SponsorListPage() {
             Sponsors are shown in your club presentation and in the sections you choose for each of them.
           </p>
         </div>
-        <Link href="/clubs/marketing/sponsors/new" className={primaryButton}>
-          + New sponsor
-        </Link>
+        <div className="flex flex-wrap gap-2">
+          <Link
+            href="/clubs/marketing/adv-spaces"
+            className="rounded-md bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800"
+          >
+            Purchase ADV spaces
+          </Link>
+          <Link
+            href="/clubs/marketing/sponsors"
+            className="rounded-md bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800"
+          >
+            Get the sponsors
+          </Link>
+          <Link href="/clubs/marketing/sponsors/new" className={primaryButton}>
+            + New sponsor
+          </Link>
+        </div>
       </div>
 
       {workspaceId ? (
@@ -218,7 +232,7 @@ export default function SponsorListPage() {
                   </td>
                   <td className="px-4 py-3 text-right">
                     <Link href={`/clubs/marketing/sponsors/${s.id}`} className={secondaryButton}>
-                      Edit
+                      Open
                     </Link>
                   </td>
                 </tr>

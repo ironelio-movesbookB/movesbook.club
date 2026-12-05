@@ -2654,6 +2654,8 @@ model OrgSponsorPaymentRow {
   id                 String    @id @db.VarChar(191)
   sponsor_id         String    @db.VarChar(191)
   amount             Decimal   @default(0) @db.Decimal(12, 2)
+  /// Partial pay: Cost (`amount`) stays fixed; Paid accumulates here; Rest = amount - amount_paid.
+  amount_paid        Decimal   @default(0) @db.Decimal(12, 2)
   due_date           DateTime  @db.Date
   reminder_days      Int       @default(7)
   note               String    @default("") @db.VarChar(255)
@@ -2693,10 +2695,67 @@ model OrgSponsorSettingsRow {
   user_homepage_slots    Int      @default(1) @db.TinyInt
   /// MY CLUB Members app SPONSORED block: "top" | "bottom".
   members_app_position   String   @default("bottom") @db.VarChar(10)
+  /// Public purchase wizard — HTML contract option 1.
+  contract_html_1        String?  @db.MediumText
+  /// Public purchase wizard — HTML contract option 2.
+  contract_html_2        String?  @db.MediumText
+  contract_duration_days Int      @default(365)
+  contract_max_deadlines Int      @default(4)
+  contract_every_days    Int      @default(90)
+  contract_total_cost    Decimal  @default(0) @db.Decimal(12, 2)
   updated_at             DateTime @default(now()) @db.DateTime(3)
 
   @@id([workspace_kind, workspace_id])
   @@map("org_sponsor_settings")
+  @@ignore
+}
+
+/// Movesbook Team ADV package price list (2/5/10/20/30). Raw SQL in advSpaceService.ts.
+/// Separate from org_sponsors CRM — do not merge domains.
+model AdvSpaceSettingsRow {
+  id            Int      @id @default(1) @db.TinyInt
+  purchase_html String?  @db.MediumText
+  packages_json String   @db.Text
+  updated_at    DateTime @default(now()) @db.DateTime(3)
+
+  @@map("adv_space_settings")
+  @@ignore
+}
+
+/// Club/team purchase of ADV capacity from Movesbook (expense OUT).
+model AdvSpacePurchaseRow {
+  id               String   @id @db.VarChar(191)
+  workspace_kind   String   @db.VarChar(10)
+  workspace_id     String   @db.VarChar(191)
+  spaces           Int
+  days             Int
+  cost             Decimal  @default(0) @db.Decimal(12, 2)
+  date_start       DateTime @db.Date
+  date_end         DateTime @db.Date
+  active           Boolean  @default(true)
+  deadlines_count  Int      @default(1)
+  created_at       DateTime @default(now()) @db.DateTime(3)
+
+  @@index([workspace_kind, workspace_id], map: "adv_space_purchases_ws_idx")
+  @@map("adv_space_purchases")
+  @@ignore
+}
+
+/// Installments for an ADV space purchase (Cost fixed; amount_paid for partial pay).
+model AdvSpacePurchasePaymentRow {
+  id                String    @id @db.VarChar(191)
+  purchase_id       String    @db.VarChar(191)
+  amount            Decimal   @default(0) @db.Decimal(12, 2)
+  amount_paid       Decimal   @default(0) @db.Decimal(12, 2)
+  due_date          DateTime  @db.Date
+  paid_at           DateTime? @db.Date
+  pay_mode          String    @default("") @db.VarChar(64)
+  operator_username String    @default("") @db.VarChar(191)
+  annotations       String?   @db.Text
+  created_at        DateTime  @default(now()) @db.DateTime(3)
+
+  @@index([purchase_id], map: "adv_space_purchase_payments_purchase_idx")
+  @@map("adv_space_purchase_payments")
   @@ignore
 }
 

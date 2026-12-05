@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ContractStatusBadge,
@@ -62,11 +62,17 @@ type SponsorResponse = { sponsor: Sponsor };
 export default function SponsorEditPage({ id }: { id: string }) {
   const isNew = id === 'new';
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const payFocusId = searchParams.get('pay') || '';
   const [sponsor, setSponsor] = useState<Sponsor | null>(null);
-  const [tab, setTab] = useState<Tab>('profile');
+  const [tab, setTab] = useState<Tab>(payFocusId ? 'payments' : 'profile');
   const [loading, setLoading] = useState(!isNew);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+
+  useEffect(() => {
+    if (payFocusId) setTab('payments');
+  }, [payFocusId]);
 
   useEffect(() => {
     if (isNew) return;
@@ -199,7 +205,7 @@ export default function SponsorEditPage({ id }: { id: string }) {
       ) : tab === 'contract' ? (
         <ContractTab sponsor={sponsor} run={run} />
       ) : tab === 'payments' ? (
-        <PaymentsTab sponsor={sponsor} run={run} />
+        <PaymentsTab sponsor={sponsor} run={run} focusPaymentId={payFocusId} />
       ) : tab === 'media' ? (
         <MediaTab sponsor={sponsor} run={run} />
       ) : tab === 'visibility' ? (
@@ -818,7 +824,15 @@ function Info({ label, value }: { label: string; value: string }) {
 
 // ---------- payments ----------
 
-function PaymentsTab({ sponsor, run }: { sponsor: Sponsor; run: RunFn }) {
+function PaymentsTab({
+  sponsor,
+  run,
+  focusPaymentId = '',
+}: {
+  sponsor: Sponsor;
+  run: RunFn;
+  focusPaymentId?: string;
+}) {
   const [form, setForm] = useState({ amount: '', dueDate: todayYmd(), reminderDays: '7', note: 'Sponsoring' });
   const [gen, setGen] = useState({
     open: false,
@@ -836,8 +850,26 @@ function PaymentsTab({ sponsor, run }: { sponsor: Sponsor; run: RunFn }) {
   } | null>(null);
   const [saving, setSaving] = useState(false);
   const today = todayYmd();
-  const paid = sponsor.payments.filter((p) => p.paidAt).reduce((s, p) => s + p.amount, 0);
-  const due = sponsor.payments.filter((p) => !p.paidAt).reduce((s, p) => s + p.amount, 0);
+  const paid = sponsor.payments.reduce((s, p) => s + (p.amountPaid || 0), 0);
+  const due = sponsor.payments.reduce(
+    (s, p) => s + Math.max(0, p.amount - (p.amountPaid || 0)),
+    0,
+  );
+
+  useEffect(() => {
+    if (!focusPaymentId) return;
+    const payment = sponsor.payments.find((p) => p.id === focusPaymentId);
+    if (!payment) return;
+    const rest = Math.max(0, payment.amount - (payment.amountPaid || 0));
+    if (rest <= 0.001) return;
+    setSettle({
+      payment,
+      mode: 'whole',
+      paidAmount: String(rest),
+      payMode: payment.payMode || 'cash',
+      annotations: payment.annotations || '',
+    });
+  }, [focusPaymentId, sponsor.payments]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();

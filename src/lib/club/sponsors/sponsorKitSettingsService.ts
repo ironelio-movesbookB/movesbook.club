@@ -21,6 +21,12 @@ type SettingsRow = {
   report_interval_days: number;
   user_homepage_slots?: number | null;
   members_app_position?: string | null;
+  contract_html_1?: string | null;
+  contract_html_2?: string | null;
+  contract_duration_days?: number | null;
+  contract_max_deadlines?: number | null;
+  contract_every_days?: number | null;
+  contract_total_cost?: unknown;
 };
 
 async function ensureKitSettingsTables(): Promise<void> {
@@ -49,7 +55,18 @@ async function ensureKitSettingsTables(): Promise<void> {
   `);
   await ensureDbColumn('org_sponsor_settings', 'user_homepage_slots TINYINT NOT NULL DEFAULT 1');
   await ensureDbColumn('org_sponsor_settings', "members_app_position VARCHAR(10) NOT NULL DEFAULT 'bottom'");
+  await ensureDbColumn('org_sponsor_settings', 'contract_html_1 MEDIUMTEXT NULL');
+  await ensureDbColumn('org_sponsor_settings', 'contract_html_2 MEDIUMTEXT NULL');
+  await ensureDbColumn('org_sponsor_settings', 'contract_duration_days INT NOT NULL DEFAULT 365');
+  await ensureDbColumn('org_sponsor_settings', 'contract_max_deadlines INT NOT NULL DEFAULT 4');
+  await ensureDbColumn('org_sponsor_settings', 'contract_every_days INT NOT NULL DEFAULT 90');
+  await ensureDbColumn('org_sponsor_settings', 'contract_total_cost DECIMAL(12,2) NOT NULL DEFAULT 0');
   tablesReady = true;
+}
+
+function money(value: unknown): number {
+  const n = Math.round(Number(value) * 100) / 100;
+  return Number.isFinite(n) ? Math.max(0, n) : 0;
 }
 
 function rowToSettings(row: SettingsRow | undefined): SponsorKitSettings {
@@ -62,13 +79,21 @@ function rowToSettings(row: SettingsRow | undefined): SponsorKitSettings {
     reportIntervalDays: Math.max(0, Number(row.report_interval_days) || 0),
     userHomepageSlots: slots === 2 ? 2 : 1,
     membersAppPosition: row.members_app_position === 'top' ? 'top' : 'bottom',
+    contractHtml1: String(row.contract_html_1 ?? ''),
+    contractHtml2: String(row.contract_html_2 ?? ''),
+    contractDurationDays: Math.max(1, Number(row.contract_duration_days) || 365),
+    contractMaxDeadlines: Math.min(12, Math.max(1, Number(row.contract_max_deadlines) || 4)),
+    contractEveryDays: Math.max(1, Number(row.contract_every_days) || 90),
+    contractTotalCost: money(row.contract_total_cost),
   };
 }
 
 export async function getSponsorKitSettings(ws: SponsorWorkspace): Promise<SponsorKitSettings> {
   await ensureKitSettingsTables();
   const rows = await prisma.$queryRawUnsafe<SettingsRow[]>(
-    `SELECT use_banner, gradient_from, gradient_to, report_interval_days, user_homepage_slots, members_app_position
+    `SELECT use_banner, gradient_from, gradient_to, report_interval_days, user_homepage_slots, members_app_position,
+            contract_html_1, contract_html_2, contract_duration_days, contract_max_deadlines,
+            contract_every_days, contract_total_cost
      FROM org_sponsor_settings WHERE workspace_kind = ? AND workspace_id = ? LIMIT 1`,
     ws.kind,
     ws.id,
@@ -81,23 +106,43 @@ export async function saveSponsorKitSettings(
   input: Partial<SponsorKitSettings>,
 ): Promise<SponsorKitSettings> {
   await ensureKitSettingsTables();
-  const days = Math.round(Number(input.reportIntervalDays));
+  const current = await getSponsorKitSettings(ws);
+  const days = Math.round(Number(input.reportIntervalDays ?? current.reportIntervalDays));
+  const duration = Math.round(Number(input.contractDurationDays ?? current.contractDurationDays));
+  const maxDeadlines = Math.round(Number(input.contractMaxDeadlines ?? current.contractMaxDeadlines));
+  const everyDays = Math.round(Number(input.contractEveryDays ?? current.contractEveryDays));
   const next: SponsorKitSettings = {
     useBanner: input.useBanner !== false,
-    gradientFrom: cleanHexColor(input.gradientFrom, DEFAULT_GRADIENT_FROM),
-    gradientTo: cleanHexColor(input.gradientTo, DEFAULT_GRADIENT_TO),
+    gradientFrom: cleanHexColor(input.gradientFrom ?? current.gradientFrom, DEFAULT_GRADIENT_FROM),
+    gradientTo: cleanHexColor(input.gradientTo ?? current.gradientTo, DEFAULT_GRADIENT_TO),
     reportIntervalDays: Number.isFinite(days) ? Math.min(SPONSOR_REPORT_MAX_INTERVAL_DAYS, Math.max(0, days)) : 0,
-    userHomepageSlots: Number(input.userHomepageSlots) === 2 ? 2 : 1,
-    membersAppPosition: input.membersAppPosition === 'top' ? 'top' : 'bottom',
+    userHomepageSlots: Number(input.userHomepageSlots ?? current.userHomepageSlots) === 2 ? 2 : 1,
+    membersAppPosition:
+      (input.membersAppPosition ?? current.membersAppPosition) === 'top' ? 'top' : 'bottom',
+    contractHtml1: String(input.contractHtml1 ?? current.contractHtml1),
+    contractHtml2: String(input.contractHtml2 ?? current.contractHtml2),
+    contractDurationDays: Number.isFinite(duration) ? Math.max(1, duration) : 365,
+    contractMaxDeadlines: Number.isFinite(maxDeadlines)
+      ? Math.min(12, Math.max(1, maxDeadlines))
+      : 4,
+    contractEveryDays: Number.isFinite(everyDays) ? Math.max(1, everyDays) : 90,
+    contractTotalCost: money(input.contractTotalCost ?? current.contractTotalCost),
   };
   await prisma.$executeRawUnsafe(
     `INSERT INTO org_sponsor_settings
        (workspace_kind, workspace_id, use_banner, gradient_from, gradient_to, report_interval_days,
-        user_homepage_slots, members_app_position, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        user_homepage_slots, members_app_position,
+        contract_html_1, contract_html_2, contract_duration_days, contract_max_deadlines,
+        contract_every_days, contract_total_cost, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON DUPLICATE KEY UPDATE use_banner = VALUES(use_banner), gradient_from = VALUES(gradient_from),
        gradient_to = VALUES(gradient_to), report_interval_days = VALUES(report_interval_days),
        user_homepage_slots = VALUES(user_homepage_slots), members_app_position = VALUES(members_app_position),
+       contract_html_1 = VALUES(contract_html_1), contract_html_2 = VALUES(contract_html_2),
+       contract_duration_days = VALUES(contract_duration_days),
+       contract_max_deadlines = VALUES(contract_max_deadlines),
+       contract_every_days = VALUES(contract_every_days),
+       contract_total_cost = VALUES(contract_total_cost),
        updated_at = VALUES(updated_at)`,
     ws.kind,
     ws.id,
@@ -107,6 +152,12 @@ export async function saveSponsorKitSettings(
     next.reportIntervalDays,
     next.userHomepageSlots,
     next.membersAppPosition,
+    next.contractHtml1,
+    next.contractHtml2,
+    next.contractDurationDays,
+    next.contractMaxDeadlines,
+    next.contractEveryDays,
+    next.contractTotalCost,
     new Date(),
   );
   return next;

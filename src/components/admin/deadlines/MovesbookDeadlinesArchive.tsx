@@ -61,6 +61,8 @@ async function authFetch<T>(url: string, init: RequestInit = {}): Promise<T> {
 export default function MovesbookDeadlinesArchive() {
   const [direction, setDirection] = useState<MovesbookDeadlineDirection | ''>('');
   const [typology, setTypology] = useState<MovesbookTypology | ''>('');
+  /** Separate from A–K letters — ADV purchases live in adv_space_* (risk: do not remap G/H). */
+  const [advertisingOnly, setAdvertisingOnly] = useState(false);
   const [includePaid, setIncludePaid] = useState(false);
   const [draft, setDraft] = useState<Filters>(EMPTY_FILTERS);
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
@@ -72,8 +74,16 @@ export default function MovesbookDeadlinesArchive() {
   const [paying, setPaying] = useState<MovesbookDeadlineRow | null>(null);
 
   const selectTypology = (code: MovesbookTypology | '', dir: MovesbookDeadlineDirection | '') => {
+    setAdvertisingOnly(false);
     setTypology(code);
     setDirection(code ? '' : dir);
+    setPage(1);
+  };
+
+  const selectAdvertising = () => {
+    setAdvertisingOnly(true);
+    setTypology('');
+    setDirection('OUT');
     setPage(1);
   };
 
@@ -81,6 +91,65 @@ export default function MovesbookDeadlinesArchive() {
     setLoading(true);
     setError('');
     try {
+      if (advertisingOnly) {
+        const qs = new URLSearchParams();
+        if (includePaid) qs.set('includePaid', '1');
+        const adv = await authFetch<{
+          total: number;
+          page: number;
+          pageSize: number;
+          totals: ListResponse['totals'];
+          items: Array<{
+            id: string;
+            fullName: string;
+            username: string;
+            typologyLabel: string;
+            detail: string;
+            amountEur: number;
+            paidEur: number;
+            restEur: number;
+            dueDate: string;
+            createdAt: string;
+            paidAt: string | null;
+            payMode: string | null;
+            operator: string | null;
+            notes: string;
+            overdue: boolean;
+          }>;
+        }>(`/api/admin/adv-space-deadlines?${qs}`);
+        setData({
+          total: adv.total,
+          page: adv.page,
+          pageSize: adv.pageSize,
+          totals: adv.totals,
+          items: adv.items.map((row) => ({
+            id: row.id,
+            userId: '',
+            fullName: row.fullName,
+            username: row.username,
+            userType: '',
+            typology: 'J' as MovesbookTypology,
+            typologyLabel: row.typologyLabel,
+            direction: 'OUT' as const,
+            detail: row.detail,
+            versionName: '',
+            paymentModality: null,
+            deadlineNo: 1,
+            deadlinesTotal: 1,
+            amountEur: row.amountEur,
+            paidEur: row.paidEur,
+            restEur: row.restEur,
+            dueDate: row.dueDate,
+            createdAt: row.createdAt,
+            paidAt: row.paidAt,
+            payMode: row.payMode,
+            operator: row.operator,
+            notes: row.notes,
+            overdue: row.overdue,
+          })),
+        });
+        return;
+      }
       const qs = new URLSearchParams({ page: String(page), pageSize: String(pageSize), order: filters.order });
       if (typology) qs.set('typology', typology);
       else if (direction) qs.set('direction', direction);
@@ -94,7 +163,7 @@ export default function MovesbookDeadlinesArchive() {
     } finally {
       setLoading(false);
     }
-  }, [page, pageSize, typology, direction, includePaid, filters]);
+  }, [page, pageSize, typology, direction, includePaid, filters, advertisingOnly]);
 
   useEffect(() => {
     void load();
@@ -118,7 +187,11 @@ export default function MovesbookDeadlinesArchive() {
     casual: [d.payMode, d.notes].filter(Boolean).join(' — '),
     operator: d.operator ?? '',
     edit:
-      d.restEur > 0 ? (
+      advertisingOnly ? (
+        <span className="text-[11px] text-gray-500" title="Clubs pay ADV installments in Expense Planned">
+          Club pays
+        </span>
+      ) : d.restEur > 0 ? (
         <button
           type="button"
           onClick={(e) => {
@@ -175,19 +248,19 @@ export default function MovesbookDeadlinesArchive() {
           <span className="mr-2 text-xs font-bold text-red-600">Deadlines incoming - Payment will be IN</span>
           <TypologyPill
             label="All"
-            active={typology === '' && direction === ''}
+            active={!advertisingOnly && typology === '' && direction === ''}
             onClick={() => selectTypology('', '')}
           />
           <TypologyPill
             label="All IN"
-            active={typology === '' && direction === 'IN'}
+            active={!advertisingOnly && typology === '' && direction === 'IN'}
             onClick={() => selectTypology('', 'IN')}
           />
           {MOVESBOOK_IN_TYPOLOGIES.map((code) => (
             <TypologyPill
               key={code}
               label={MOVESBOOK_TYPOLOGIES[code]}
-              active={typology === code}
+              active={!advertisingOnly && typology === code}
               onClick={() => selectTypology(code, 'IN')}
             />
           ))}
@@ -196,14 +269,19 @@ export default function MovesbookDeadlinesArchive() {
           <span className="mr-2 text-xs font-bold text-blue-700">Deadlines outcoming - Payment will be OUT</span>
           <TypologyPill
             label="All OUT"
-            active={typology === '' && direction === 'OUT'}
+            active={!advertisingOnly && typology === '' && direction === 'OUT'}
             onClick={() => selectTypology('', 'OUT')}
+          />
+          <TypologyPill
+            label="Advertising"
+            active={advertisingOnly}
+            onClick={selectAdvertising}
           />
           {MOVESBOOK_OUT_TYPOLOGIES.map((code) => (
             <TypologyPill
               key={code}
               label={MOVESBOOK_TYPOLOGIES[code]}
-              active={typology === code}
+              active={!advertisingOnly && typology === code}
               onClick={() => selectTypology(code, 'OUT')}
             />
           ))}

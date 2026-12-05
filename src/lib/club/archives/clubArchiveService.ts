@@ -1571,6 +1571,21 @@ export async function listCashMovements(
     }
   }
 
+  if (direction === 'all' || direction === 'OUT') {
+    try {
+      const { listAdvSpaceArchiveCash } = await import(
+        '@/lib/club/advSpaces/advSpaceService'
+      );
+      const advCash = await listAdvSpaceArchiveCash({
+        kind: ctx.workspaceKind === 'team' ? 'team' : 'club',
+        id: ctx.club.id,
+      });
+      items.push(...advCash);
+    } catch {
+      /* adv tables may be unavailable */
+    }
+  }
+
   if (direction === 'all' || direction === 'IN') {
     try {
       const online = await prisma.$queryRawUnsafe<
@@ -1927,6 +1942,27 @@ export async function listUnifiedDeadlines(
       items.push(...sponsorDeadlines);
     } catch {
       /* sponsor tables may be unavailable */
+    }
+  }
+
+  /** ADV capacity bought from Movesbook = club expense OUT (never mixed with sponsor IN). */
+  const advViewSelected = params.procedureType === 'adv_space_purchase';
+  const advIncludedInView = !params.procedureType || advViewSelected;
+  if (params.direction !== 'IN' && (advIncludedInView || advViewSelected)) {
+    try {
+      const { listAdvSpaceArchiveDeadlines } = await import(
+        '@/lib/club/advSpaces/advSpaceService'
+      );
+      let advDeadlines = await listAdvSpaceArchiveDeadlines({
+        kind: ctx.workspaceKind === 'team' ? 'team' : 'club',
+        id: ctx.club.id,
+      });
+      if (!params.includePaid) {
+        advDeadlines = advDeadlines.filter((row) => Number(row.rest) > 0.005);
+      }
+      items.push(...advDeadlines);
+    } catch {
+      /* adv tables may be unavailable */
     }
   }
 

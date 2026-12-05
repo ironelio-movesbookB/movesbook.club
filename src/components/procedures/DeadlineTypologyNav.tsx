@@ -9,13 +9,19 @@ const INCOMING = [
   { id: 'services', label: 'Services', href: '/clubs/dead_line', procedureType: 'service_sale' },
   { id: 'sellings', label: 'Sellings', href: '/ArchiveSeles/product_deadline', procedureType: 'product_sale' },
   { id: 'member_debts', label: 'Member debts', href: '/clubs/member_debt_dead_line', procedureType: 'member_debt' },
-  { id: 'sponsors', label: 'Sponsors', href: '/clubs/archive_deadlines?procedureType=sponsor_advertising', procedureType: 'sponsor_advertising' },
+  { id: 'sponsors', label: 'Sponsoring', href: '/clubs/archive_deadlines?procedureType=sponsor_advertising', procedureType: 'sponsor_advertising' },
   { id: 'events', label: 'Sellings of events', href: '/clubs/events/deadlines', procedureType: 'event_subscription' },
 ] as const;
 
 const OUTGOING = [
   { id: 'member_credits', label: 'Member credits', href: '/clubs/member_credit_dead_line', procedureType: 'member_credit' },
   { id: 'employ_to_pay', label: 'Employ to pay', href: '/clubs/member_credit_dead_line', procedureType: 'member_credit' },
+  {
+    id: 'adv_spaces',
+    label: 'Purchase ADV spaces',
+    href: '/clubs/archive_deadlines?procedureType=adv_space_purchase&direction=OUT',
+    procedureType: 'adv_space_purchase',
+  },
 ] as const;
 
 type Props = {

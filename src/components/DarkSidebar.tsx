@@ -5349,11 +5349,19 @@ export default function DarkSidebar({
                               <div className="border-t border-gray-600/80 bg-[#414040]">
                                 <button
                                   type="button"
-                                  onClick={() => router.push('/clubs/marketing/sponsors')}
-                                  className="flex w-full items-center gap-2 border-b border-gray-600/50 py-2 pl-3 pr-2 text-left text-[13px] font-medium text-white transition-colors hover:bg-[#333]"
+                                  onClick={() => router.push('/clubs/marketing/adv-spaces/purchased')}
+                                  className="flex w-full items-center gap-2 border-b border-gray-600/50 py-2 pl-6 pr-2 text-left text-[13px] font-medium text-white transition-colors hover:bg-[#333]"
                                 >
                                   <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-sky-400" />
-                                  <span className="leading-snug">Sponsor</span>
+                                  <span className="leading-snug">ADV spaces purchased</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => router.push('/clubs/marketing/sponsors')}
+                                  className="flex w-full items-center gap-2 border-b border-gray-600/50 py-2 pl-6 pr-2 text-left text-[13px] font-medium text-white transition-colors hover:bg-[#333]"
+                                >
+                                  <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-cyan-400" />
+                                  <span className="leading-snug">Sponsors of the Club</span>
                                 </button>
                                 <button
                                   type="button"
@@ -5834,14 +5842,22 @@ export default function DarkSidebar({
                             </button>
                             {clubMarketingOpen && (
                               <div className="text-white" style={{ background: CLUB_SUBMENU_BG }}>
-                                        <button
-                                          type="button"
-                                  onClick={() => router.push('/clubs/marketing/sponsors')}
-                                  className="flex w-full items-center gap-2 border-b border-gray-600/50 py-2 pl-3 pr-2 text-left text-[12px] font-medium text-white transition-colors hover:bg-[#333]"
+                                <button
+                                  type="button"
+                                  onClick={() => router.push('/clubs/marketing/adv-spaces/purchased')}
+                                  className="flex w-full items-center gap-2 border-b border-gray-600/50 py-2 pl-6 pr-2 text-left text-[12px] font-medium text-white transition-colors hover:bg-[#333]"
                                 >
                                   <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-sky-400" />
-                                  <span className="leading-snug">Sponsor</span>
-                                        </button>
+                                  <span className="leading-snug">ADV spaces purchased</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => router.push('/clubs/marketing/sponsors')}
+                                  className="flex w-full items-center gap-2 border-b border-gray-600/50 py-2 pl-6 pr-2 text-left text-[12px] font-medium text-white transition-colors hover:bg-[#333]"
+                                >
+                                  <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-cyan-400" />
+                                  <span className="leading-snug">Sponsors of the Club</span>
+                                </button>
                                 <button
                                   type="button"
                                   onClick={() => router.push('/clubs/events')}
