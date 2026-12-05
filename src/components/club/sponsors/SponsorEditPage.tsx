@@ -62,11 +62,17 @@ type SponsorResponse = { sponsor: Sponsor };
 export default function SponsorEditPage({ id }: { id: string }) {
   const isNew = id === 'new';
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const payFocusId = searchParams.get('pay') || '';
   const [sponsor, setSponsor] = useState<Sponsor | null>(null);
-  const [tab, setTab] = useState<Tab>('profile');
+  const [tab, setTab] = useState<Tab>(payFocusId ? 'payments' : 'profile');
   const [loading, setLoading] = useState(!isNew);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+
+  useEffect(() => {
+    if (payFocusId) setTab('payments');
+  }, [payFocusId]);
 
   useEffect(() => {
     if (isNew) return;
@@ -199,13 +205,13 @@ export default function SponsorEditPage({ id }: { id: string }) {
       ) : tab === 'contract' ? (
         <ContractTab sponsor={sponsor} run={run} />
       ) : tab === 'payments' ? (
-        <PaymentsTab sponsor={sponsor} run={run} />
+        <PaymentsTab sponsor={sponsor} run={run} focusPaymentId={payFocusId} />
       ) : tab === 'media' ? (
         <MediaTab sponsor={sponsor} run={run} />
       ) : tab === 'visibility' ? (
         <VisibilityTab sponsor={sponsor} run={run} />
       ) : (
-        <PaymentsTab sponsor={sponsor} run={run} focusPaymentId={payFocusId} />
+        <StatsTab sponsorId={sponsor.id} />
       )}
     </div>
   );
@@ -818,12 +824,6 @@ function Info({ label, value }: { label: string; value: string }) {
 
 // ---------- payments ----------
 
-function PaymentsTab({ sponsor, run }: { sponsor: Sponsor; run: RunFn }) {
-  const [form, setForm] = useState({ amount: '', dueDate: todayYmd(), reminderDays: '7', note: 'Sponsoring' });
-  const [gen, setGen] = useState({
-    open: false,
-    count: '3',
-    firstAmount: '',
 function PaymentsTab({
   sponsor,
   run,
@@ -870,6 +870,12 @@ function PaymentsTab({
       annotations: payment.annotations || '',
     });
   }, [focusPaymentId, sponsor.payments]);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    const ok = await run(
+      '/payments',
       {
         method: 'POST',
         body: JSON.stringify({

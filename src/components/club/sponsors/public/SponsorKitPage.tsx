@@ -112,8 +112,16 @@ export default function SponsorKitPage({ orgId }: { orgId: string }) {
     { Icon: TrendingUp, n: 2 },
     { Icon: SlidersHorizontal, n: 3 },
   ];
-  const contactHref = org.email ? mailtoHref(org.email, t('spk_title')) : `tel:${org.phone}`;
   const comparison = ['spk_cmp_1', 'spk_cmp_2', 'spk_cmp_3', 'spk_cmp_4', 'spk_cmp_5'];
+  const openContact = () => {
+    setMailSubject(t('spk_title'));
+    setMailBody('');
+    setContactOpen(true);
+  };
+  const sendMail = () => {
+    if (!org.email) return;
+    window.location.href = mailtoHref(org.email, mailSubject || t('spk_title'), mailBody);
+  };
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
@@ -140,16 +148,25 @@ export default function SponsorKitPage({ orgId }: { orgId: string }) {
             {t('spk_hero_title', { club })}
           </h1>
           <p className="mt-4 max-w-2xl text-base text-blue-100 md:text-lg">{t('spk_hero_text')}</p>
-          {org.email || org.phone ? (
+          <div className="relative z-10 mt-8 flex flex-wrap gap-3">
+            {org.email || org.phone ? (
+              <button
+                type="button"
+                onClick={openContact}
+                className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-amber-400 px-6 py-3 font-bold text-slate-900 shadow-lg hover:bg-amber-300"
+              >
+                <HeartHandshake className="h-5 w-5" />
+                {t('spk_contact_us')}
+              </button>
+            ) : null}
             <a
-              href={contactHref}
-              onClick={openMailOnClick(contactHref)}
-              className="relative z-10 mt-8 inline-flex cursor-pointer items-center gap-2 rounded-lg bg-amber-400 px-6 py-3 font-bold text-slate-900 shadow-lg hover:bg-amber-300"
+              href={`/sponsor-kit/${encodeURIComponent(orgId)}/purchase`}
+              className="inline-flex items-center gap-2 rounded-lg bg-white px-6 py-3 font-bold text-indigo-900 shadow-lg hover:bg-blue-50"
             >
-              <HeartHandshake className="h-5 w-5" />
-              {t('spk_contact_us')}
+              <Megaphone className="h-5 w-5" />
+              Purchase a sponsorship
             </a>
-          ) : null}
+          </div>
         </div>
       </header>
 
@@ -380,24 +397,6 @@ export default function SponsorKitPage({ orgId }: { orgId: string }) {
           <h2 className="text-3xl font-extrabold">{t('spk_cta_title')}</h2>
           <p className="mx-auto mt-3 max-w-xl text-blue-100">{t('spk_cta_text')}</p>
           <div className="mt-6 flex flex-wrap justify-center gap-3">
-            {org.email ? (
-              <a
-                href={mailtoHref(org.email, t('spk_title'))}
-                onClick={openMailOnClick(mailtoHref(org.email, t('spk_title')))}
-                className="relative z-10 inline-flex cursor-pointer items-center gap-2 rounded-lg bg-white px-5 py-3 font-bold text-indigo-800 hover:bg-blue-50"
-              >
-                <Mail className="h-5 w-5" />
-                {t('spk_contact_us')}
-              </a>
-            ) : null}
-            {org.phone ? (
-              <a href={`tel:${org.phone}`} className="inline-flex items-center gap-2 rounded-lg border border-white/60 px-5 py-3 font-bold hover:bg-white/10">
-                <Phone className="h-5 w-5" />
-                {t('spk_call')} {org.phone}
-              </a>
-            ) : null}
-            {org.website ? (
-              <a href={org.website} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 rounded-lg border border-white/60 px-5 py-3 font-bold hover:bg-white/10">
             {org.email || org.phone ? (
               <button
                 type="button"
@@ -475,6 +474,24 @@ export default function SponsorKitPage({ orgId }: { orgId: string }) {
           </div>
         </div>
       ) : null}
+    </div>
+  );
+}
+
+function Section({
+  title,
+  text,
+  tinted,
+  children,
+}: {
+  title: string;
+  text?: string;
+  tinted?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className={tinted ? 'bg-indigo-50/60' : 'bg-slate-50'}>
+      <div className="mx-auto max-w-6xl px-5 py-14">
         <h2 className="text-2xl font-extrabold md:text-3xl">{title}</h2>
         {text ? <p className="mt-2 max-w-2xl text-slate-600">{text}</p> : null}
         <div className="mt-8">{children}</div>
