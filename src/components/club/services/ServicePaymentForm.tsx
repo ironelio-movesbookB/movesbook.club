@@ -1574,7 +1574,6 @@ export default function ServicePaymentForm({
                 autoComplete="off"
                 className={`h-10 min-w-0 ${procedureHighlightInputClass}`}
                 style={{ backgroundColor: "#fff984" }}
-                readOnly={isExpensePayment}
                 value={amountPaid}
                 onChange={(e) => handleAmountPaidChange(e.target.value)}
                 onBlur={(e) => handleAmountPaidBlur(e.target.value)}
