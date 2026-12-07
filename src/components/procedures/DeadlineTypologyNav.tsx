@@ -8,6 +8,7 @@ export const DEADLINE_INCOMING = [
   { id: 'subscriptions', label: 'Subscriptions', href: '/clubs/courses/deadlines', procedureType: 'course_subscription' },
   { id: 'services', label: 'Services', href: '/clubs/dead_line', procedureType: 'service_sale' },
   { id: 'sellings', label: 'Sellings', href: '/ArchiveSeles/product_deadline', procedureType: 'product_sale' },
+  { id: 'sponsors', label: 'Sponsors', href: '/clubs/archive_deadlines?procedureType=sponsor_advertising', procedureType: 'sponsor_advertising' },
   { id: 'member_debts', label: 'Member debts', href: '/clubs/member_debt_dead_line', procedureType: 'member_debt' },
   { id: 'sponsors', label: 'Sponsoring', href: '/clubs/archive_deadlines?procedureType=sponsor_advertising', procedureType: 'sponsor_advertising' },
   { id: 'events', label: 'Sellings of events', href: '/clubs/events/deadlines', procedureType: 'event_subscription' },

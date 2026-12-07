@@ -1143,6 +1143,7 @@ function PaymentsTab({
                   <th className="py-2 pr-3">Amount</th>
                   <th className="py-2 pr-3">Note</th>
                   <th className="py-2 pr-3">Status</th>
+                  <th className="py-2 pr-3">Receipt</th>
                   <th className="py-2" />
                 </tr>
               </thead>
@@ -1187,6 +1188,32 @@ function PaymentsTab({
                         <span className="font-semibold text-red-700">Overdue</span>
                       ) : (
                         <span className="font-semibold text-blue-700">Pending</span>
+                      )}
+                    </td>
+                    <td className="py-2 pr-3">
+                      {p.receiptNumber ? (
+                        <div>
+                          <span className="block text-xs font-semibold">Invoice {p.receiptNumber}</span>
+                          {p.receiptSentAt ? (
+                            <span className="text-xs text-green-700">Emailed</span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="text-xs font-semibold text-amber-700 hover:underline"
+                              onClick={() =>
+                                run(
+                                  `/payments/${p.id}/receipt`,
+                                  { method: 'POST' },
+                                  'Receipt emailed',
+                                )
+                              }
+                            >
+                              Resend receipt
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-xs text-gray-400">—</span>
                       )}
                     </td>
                     <td className="space-x-2 whitespace-nowrap py-2 text-right">

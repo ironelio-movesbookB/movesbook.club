@@ -268,6 +268,8 @@ export default function ProcedurePaymentDetail({ procedureCode }: Props) {
           {record && record.rest > 0 && (
             <PaymentForm
               maxAmount={record.rest}
+              memberName={record.memberName}
+              totalAmount={record.value}
               saving={saving || Boolean(linkValues)}
               error={error}
               success={success}

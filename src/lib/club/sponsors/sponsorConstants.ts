@@ -98,6 +98,8 @@ export type SponsorPayment = {
   payMode: string;
   operatorUsername: string;
   annotations: string;
+  receiptNumber: string | null;
+  receiptSentAt: string | null;
   createdAt: string;
 };
 

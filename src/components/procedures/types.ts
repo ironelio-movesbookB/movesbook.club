@@ -1,5 +1,6 @@
 import React from 'react';
 import type { Member, Column } from '@/types/clubTable';
+import type { TaxDocumentFormValues } from './TaxDocumentModal';
 
 export type { Member, Column };
 
@@ -41,11 +42,13 @@ export type PaymentFormValues = {
   payMode?: string;
   operatorId?: string;
   operatorPassword?: string;
-  taxDocument?: Record<string, unknown>;
+  taxDocument?: TaxDocumentFormValues;
 };
 
 export type PaymentFormProps = {
   maxAmount: number;
+  memberName: string;
+  totalAmount: number;
   disabled?: boolean;
   saving?: boolean;
   error?: string;
