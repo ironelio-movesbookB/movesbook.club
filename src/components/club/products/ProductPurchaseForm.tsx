@@ -150,8 +150,11 @@ function ProductPurchaseFormInner() {
     [lines],
   );
 
+  // Speed: Value from tagged products also defaults Pay (and thus Paid / Rest).
   useEffect(() => {
-    setValue(taggedTotal ? String(Math.round(taggedTotal * 100) / 100) : '');
+    const next = taggedTotal ? String(Math.round(taggedTotal * 100) / 100) : '';
+    setValue(next);
+    setPay(next);
   }, [taggedTotal]);
 
   const total = Number(value) || 0;
@@ -321,22 +324,32 @@ function ProductPurchaseFormInner() {
           <ProcedureFormGrid>
             <ProcedureFormCell label="Selling No.">
               <input
-                className={`${procedureReadonlyInputClass} font-semibold`}
+                className={`${procedureReadonlyInputClass} h-[2.375rem] font-semibold`}
                 value={displaySellingNumber(options?.nextSellingNumber) || '-'}
                 readOnly
               />
             </ProcedureFormCell>
             <ProcedureFormCell label="User Selected">
-              <div className="flex items-center gap-2">
+              <div className="flex h-[2.375rem] items-center gap-2">
                 <Picture
                   src={selectedMember?.image}
-                  fallback={<span className="text-sm font-semibold">{selectedMember?.name.charAt(0).toUpperCase() || '?'}</span>}
-                  className="h-20 w-20 rounded-full"
+                  fallback={
+                    <span className="text-xs font-semibold">
+                      {selectedMember?.name.charAt(0).toUpperCase() || '?'}
+                    </span>
+                  }
+                  className="h-9 w-9 shrink-0 rounded-full"
                 />
-                <select className={procedureInputClass} value={memberId} onChange={(e) => setMemberId(e.target.value)}>
+                <select
+                  className={`${procedureInputClass} h-full min-w-0 flex-1`}
+                  value={memberId}
+                  onChange={(e) => setMemberId(e.target.value)}
+                >
                   <option value="">Select user</option>
                   {options?.members.map((m) => (
-                    <option key={m.id} value={m.id}>{m.name}</option>
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
                   ))}
                 </select>
               </div>
@@ -402,7 +415,11 @@ function ProductPurchaseFormInner() {
                 step="0.01"
                 className={procedureInputClass}
                 value={value}
-                onChange={(e) => setValue(e.target.value)}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setValue(next);
+                  setPay(next);
+                }}
               />
             </ProcedureFormCell>
             <ProcedureFormCell label="Pay">

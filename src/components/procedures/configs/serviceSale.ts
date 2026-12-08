@@ -82,7 +82,13 @@ export const serviceSalePaymentColumns: Column[] = [
   { key: 'service', header: 'Service slot' },
   { key: 'insertDate', header: 'Date', render: (v) => formatDate(v) },
   { key: 'paid', header: 'Payment IN', render: (v) => formatEuro(v) },
-  { key: 'originalDebt', header: 'OF..', render: (_, row) => `${row.paid?.toFixed(2) ?? '0.00'} / ${row.originalDebt?.toFixed(2) ?? '0.00'}` },
+  {
+    key: 'originalDebt',
+    header: 'OF..',
+    sortable: false,
+    render: (_, row) =>
+      `${Number(row.paid ?? 0).toFixed(2)} / ${Number(row.originalDebt ?? 0).toFixed(2)}`,
+  },
   { key: 'rest', header: 'Rest', render: (v) => formatEuro(v) },
   { key: 'payMod', header: 'Pay mode', render: (v) => (v ? payModeLabel(String(v)) : '-') },
   { key: 'casual', header: 'Notes' },

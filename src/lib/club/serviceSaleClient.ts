@@ -24,7 +24,7 @@ export type ServiceSalePurchase = {
   serviceName: string;
   sellingNumber?: string;
   productCount?: number;
-  purchaseLines?: { name: string; quantity: number }[];
+  purchaseLines?: { name: string; quantity: number; price?: number }[];
   recordDate: string | null;
   paydate: string | null;
   expireDate: string | null;
@@ -137,7 +137,16 @@ export function mapRecord(record: ProcedureRecordDto): ServiceSalePurchase {
           const item = line as Record<string, unknown>;
           const name = String(item.name ?? '').trim();
           const quantity = Number(item.quantity) || 0;
-          return name && quantity > 0 ? [{ name, quantity }] : [];
+          const price = Number(item.price);
+          return name && quantity > 0
+            ? [
+                {
+                  name,
+                  quantity,
+                  ...(Number.isFinite(price) ? { price } : {}),
+                },
+              ]
+            : [];
         })
       : [],
     recordDate: record.recordDate,

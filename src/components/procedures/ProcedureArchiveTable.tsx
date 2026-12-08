@@ -36,6 +36,8 @@ type Props = {
    * reorder rows itself (parent / API should). Otherwise sorts the current page client-side.
    */
   sort?: ArchiveSortState | null;
+  /** Initial client sort when uncontrolled (e.g. Date desc = record creation / Most recent). */
+  defaultSort?: ArchiveSortState | null;
   onSortChange?: (next: ArchiveSortState) => void;
   /** Extra classes on each data row (e.g. status text color). */
   getRowClassName?: (row: Member) => string;
@@ -62,13 +64,14 @@ export default function ProcedureArchiveTable({
   onToggleSelectAll,
   selectOnlyOpenRest = true,
   sort: controlledSort,
+  defaultSort = null,
   onSortChange,
   getRowClassName,
   bordered = false,
 }: Props) {
   const cellBorder = bordered ? 'border border-gray-300' : '';
   const [internalSort, setInternalSort] = useState<ArchiveSortState | null>(
-    null,
+    defaultSort ?? null,
   );
   const sort = controlledSort !== undefined ? controlledSort : internalSort;
   const clientSort = !onSortChange;

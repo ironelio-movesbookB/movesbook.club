@@ -81,7 +81,8 @@ export async function fetchClubArchive(
   if (params?.fromDate) qs.set('fromDate', params.fromDate);
   if (params?.toDate) qs.set('toDate', params.toDate);
   if (params?.orderBy) qs.set('orderBy', params.orderBy);
-  if (params?.includePaid) qs.set('includePaid', '1');
+  if (params?.includePaid === true) qs.set('includePaid', '1');
+  if (params?.includePaid === false) qs.set('includePaid', '0');
   if (params?.expandDeadlines) qs.set('expandDeadlines', '1');
   if (params?.memberId) qs.set('memberId', params.memberId);
   if (params?.productId) qs.set('productId', params.productId);

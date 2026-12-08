@@ -19,10 +19,12 @@ import ProcedurePagination from '@/components/procedures/ProcedurePagination';
 import { ShopFrame, ShopHeader } from '@/components/our-shop/pageChrome';
 import { shopFetch } from '@/lib/shop/browser';
 import {
+  HARDWARE_SECTORS,
   SHOP_SECTOR_TITLE,
   isHardwareProductSector,
   productInSector,
   productSectorLabel,
+  purchaseHardwarePath,
   shopProductListPath,
   shopSectorFromPath,
 } from '@/lib/shop/sectors';
@@ -113,11 +115,18 @@ function ProductImage({ product }: { product: Product }) {
   );
 }
 
-const SHARE_SECTORS = [
+const SELLING_SHARE_SECTORS = [
   { id: 'all', label: 'All products', query: '' },
   { id: 'Shop', label: 'Shop', query: 'Shop' },
   { id: 'Bar', label: 'Bar', query: 'Bar' },
   { id: 'Restaurant', label: 'Restaurant', query: 'Restaurant' },
+] as const;
+
+const HARDWARE_SHARE_SECTORS = [
+  { id: 'all', label: 'All products', query: '' },
+  { id: 'ID cards', label: 'ID cards', query: 'ID cards' },
+  { id: 'ID readers', label: 'ID readers', query: 'ID readers' },
+  { id: 'Other Devices', label: 'Other Devices', query: 'Other Devices' },
 ] as const;
 
 function sectorShopUrl(baseUrl: string, sectorQuery: string) {
@@ -130,41 +139,57 @@ function sectorShopUrl(baseUrl: string, sectorQuery: string) {
 function ShopShareCard({
   shopUrl,
   linkFailed,
+  mode = 'selling',
 }: {
   shopUrl: string;
   linkFailed: boolean;
+  /** Member shop (IN) vs club staff Purchase hardware from Movesbook (OUT). */
+  mode?: 'selling' | 'hardware';
 }) {
-  const [shareSector, setShareSector] = useState<(typeof SHARE_SECTORS)[number]['id']>('all');
+  const shareSectors = mode === 'hardware' ? HARDWARE_SHARE_SECTORS : SELLING_SHARE_SECTORS;
+  const [shareSector, setShareSector] = useState<(typeof shareSectors)[number]['id']>('all');
   const [shareOpen, setShareOpen] = useState(false);
   const [shareMode, setShareMode] = useState<'link' | 'qr'>('link');
   const [copied, setCopied] = useState(false);
-  const active = SHARE_SECTORS.find((item) => item.id === shareSector) ?? SHARE_SECTORS[0];
-  const activeUrl = sectorShopUrl(shopUrl, active.query);
-  const activeQrUrl = activeUrl
-    ? `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(activeUrl)}`
+  const [origin, setOrigin] = useState('');
+  useEffect(() => {
+    setOrigin(window.location.origin);
+  }, []);
+  const active = shareSectors.find((item) => item.id === shareSector) ?? shareSectors[0];
+  const activeUrl =
+    mode === 'hardware'
+      ? purchaseHardwarePath(active.query || null)
+      : sectorShopUrl(shopUrl, active.query);
+  const absoluteActiveUrl =
+    mode === 'hardware' ? (origin ? `${origin}${activeUrl}` : '') : activeUrl;
+  const activeQrUrl = absoluteActiveUrl
+    ? `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(absoluteActiveUrl)}`
     : '';
 
   const copyLink = async () => {
-    if (!activeUrl) return;
+    if (!absoluteActiveUrl) return;
     try {
-      await navigator.clipboard.writeText(activeUrl);
+      await navigator.clipboard.writeText(absoluteActiveUrl);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1600);
     } catch {
-      window.prompt('Copy your shop link:', activeUrl);
+      window.prompt('Copy your shop link:', absoluteActiveUrl);
     }
   };
 
   const handleShare = async () => {
-    if (!activeUrl) return;
-    const title = `Visit our online ${active.label.toLowerCase()}`;
-    const message = `${title}: ${activeUrl}`;
+    if (!absoluteActiveUrl) return;
+    const title =
+      mode === 'hardware'
+        ? `Purchase hardware · ${active.label}`
+        : `Visit our online ${active.label.toLowerCase()}`;
+    const message = `${title}: ${absoluteActiveUrl}`;
     try {
       if (navigator.share) {
         await navigator.share(
           shareMode === 'qr' && activeQrUrl
-            ? { title, text: message, url: activeUrl }
-            : { title, url: activeUrl },
+            ? { title, text: message, url: absoluteActiveUrl }
+            : { title, url: absoluteActiveUrl },
         );
         return;
       }
@@ -174,25 +199,41 @@ function ShopShareCard({
     openExternalShareUrl(buildWhatsAppShareUrl(undefined, message));
   };
 
-  const qrTargets = SHARE_SECTORS.map((item) => ({
-    label: item.label,
-    url: sectorShopUrl(shopUrl, item.query),
-    blurb:
-      item.id === 'all'
-        ? 'Opens all shop products online.'
-        : `Opens only ${item.label.toLowerCase()} products online.`,
-  }));
+  const qrTargets = shareSectors.map((item) => {
+    const pathOrUrl =
+      mode === 'hardware'
+        ? purchaseHardwarePath(item.query || null)
+        : sectorShopUrl(shopUrl, item.query);
+    const url =
+      mode === 'hardware' && origin ? `${origin}${pathOrUrl}` : pathOrUrl;
+    return {
+      label: item.label,
+      url,
+      blurb:
+        item.id === 'all'
+          ? mode === 'hardware'
+            ? 'Opens all hardware products for the club to purchase.'
+            : 'Opens all shop products online.'
+          : mode === 'hardware'
+            ? `Opens only ${item.label} hardware for the club to purchase.`
+            : `Opens only ${item.label.toLowerCase()} products online.`,
+    };
+  });
 
   return (
     <section className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm sm:p-7">
       <div className="min-w-0">
-        <h2 className="text-lg font-semibold text-gray-900">Your online shop</h2>
+        <h2 className="text-lg font-semibold text-gray-900">
+          {mode === 'hardware' ? 'Purchase hardware' : 'Your online shop'}
+        </h2>
         <p className="mt-1 text-sm text-gray-500">
-          Share a link or QR code for All products, Shop, Bar or Restaurant.
+          {mode === 'hardware'
+            ? 'Share a link or QR code for All products, ID cards, ID readers or Other Devices. Club staff buy from Movesbook (expense OUT).'
+            : 'Share a link or QR code for All products, Shop, Bar or Restaurant.'}
         </p>
 
         <div className="mt-4 flex flex-wrap gap-2">
-          {SHARE_SECTORS.map((item) => {
+          {shareSectors.map((item) => {
             const selected = shareSector === item.id;
             return (
               <button
@@ -215,23 +256,25 @@ function ShopShareCard({
           <button
             type="button"
             onClick={() => setShareOpen(true)}
-            disabled={!activeUrl}
+            disabled={!absoluteActiveUrl}
             className="inline-flex items-center justify-center gap-2 rounded-lg bg-purple-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-purple-800 focus:outline-none focus:ring-2 focus:ring-purple-300 focus:ring-offset-2 disabled:opacity-50"
           >
             Share {active.label}
           </button>
 
           <a
-            href={activeUrl || undefined}
-            target="_blank"
-            rel="noreferrer"
+            href={absoluteActiveUrl || undefined}
+            target={mode === 'hardware' ? undefined : '_blank'}
+            rel={mode === 'hardware' ? undefined : 'noreferrer'}
             className="inline-flex items-center justify-center gap-2 rounded-lg border border-purple-300 bg-white px-4 py-2.5 text-sm font-semibold text-purple-700 transition hover:bg-purple-50 focus:outline-none focus:ring-2 focus:ring-purple-200"
           >
-            Open e-commerce
+            {mode === 'hardware' ? 'Open Purchase hardware' : 'Open e-commerce'}
           </a>
         </div>
 
-        <p className="mt-4 break-all text-xs text-gray-400">{activeUrl || 'Shop link unavailable'}</p>
+        <p className="mt-4 break-all text-xs text-gray-400">
+          {absoluteActiveUrl || (mode === 'hardware' ? 'Purchase link unavailable' : 'Shop link unavailable')}
+        </p>
       </div>
 
       <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -263,8 +306,8 @@ function ShopShareCard({
               {target.url ? (
                 <a
                   href={target.url}
-                  target="_blank"
-                  rel="noreferrer"
+                  target={mode === 'hardware' ? undefined : '_blank'}
+                  rel={mode === 'hardware' ? undefined : 'noreferrer'}
                   className="mt-2 text-xs font-semibold text-purple-700 hover:underline"
                 >
                   Open link
@@ -287,7 +330,9 @@ function ShopShareCard({
               <div>
                 <h3 className="text-lg font-semibold text-gray-900">Share link</h3>
                 <p className="mt-1 text-sm text-gray-600">
-                  Choose All products, Shop, Bar or Restaurant — then send the QR code or the link.
+                  {mode === 'hardware'
+                    ? 'Choose All products, ID cards, ID readers or Other Devices — then send the QR code or the link.'
+                    : 'Choose All products, Shop, Bar or Restaurant — then send the QR code or the link.'}
                 </p>
               </div>
               <button
@@ -301,7 +346,7 @@ function ShopShareCard({
             </div>
 
             <div className="mt-4 flex flex-wrap gap-2">
-              {SHARE_SECTORS.map((item) => {
+              {shareSectors.map((item) => {
                 const selected = shareSector === item.id;
                 return (
                   <button
@@ -364,8 +409,12 @@ function ShopShareCard({
                 </div>
               ) : (
                 <div>
-                  <p className="text-sm font-semibold text-gray-800">Visit our online {active.label.toLowerCase()}</p>
-                  <p className="mt-1 break-all text-xs text-gray-500">{activeUrl}</p>
+                  <p className="text-sm font-semibold text-gray-800">
+                    {mode === 'hardware'
+                      ? `Purchase hardware · ${active.label}`
+                      : `Visit our online ${active.label.toLowerCase()}`}
+                  </p>
+                  <p className="mt-1 break-all text-xs text-gray-500">{absoluteActiveUrl}</p>
                 </div>
               )}
             </div>
@@ -374,7 +423,7 @@ function ShopShareCard({
               <button
                 type="button"
                 onClick={() => void copyLink()}
-                disabled={!activeUrl}
+                disabled={!absoluteActiveUrl}
                 className="inline-flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-semibold text-gray-800 hover:bg-gray-50 disabled:opacity-50"
               >
                 <Copy className="h-4 w-4" />
@@ -383,7 +432,7 @@ function ShopShareCard({
               <button
                 type="button"
                 onClick={() => void handleShare()}
-                disabled={!activeUrl}
+                disabled={!absoluteActiveUrl}
                 className="inline-flex items-center gap-2 rounded-lg bg-purple-700 px-4 py-2 text-sm font-semibold text-white hover:bg-purple-800 disabled:opacity-50"
               >
                 Send {shareMode === 'qr' ? 'QR / link' : 'link'}
@@ -563,11 +612,14 @@ export default function ProductsPage() {
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
+  const isHardwareList =
+    sector === 'Hardware' || HARDWARE_SECTORS.includes(sector as (typeof HARDWARE_SECTORS)[number]);
   const listed = products.filter((product) => {
     if (sector === 'All') return !isHardwareProductSector(product.sector);
     return productInSector(product.sector, sector);
   });
-  const addSector = sector === 'All' ? 'Shop' : sector;
+  const addSector =
+    sector === 'All' ? 'Shop' : sector === 'Hardware' ? 'ID cards' : sector;
   const pageCount = Math.max(1, Math.ceil(listed.length / pageSize));
   const safePage = Math.min(page, pageCount);
   const visibleProducts = listed.slice((safePage - 1) * pageSize, safePage * pageSize);
@@ -638,41 +690,52 @@ export default function ProductsPage() {
           subtitle={
             loading
               ? 'Loading your products...'
-              : sector === 'Hardware'
+              : isHardwareList
                 ? `${listed.length} ${listed.length === 1 ? 'product' : 'products'} · Super Admin password required to insert, edit, or delete`
                 : sector === 'All'
                   ? `${listed.length} ${listed.length === 1 ? 'product' : 'products'} · Bar, Restaurant, Shop (no hardware)`
                 : `${listed.length} ${listed.length === 1 ? 'product' : 'products'} · Insert and edit products`
           }
         >
-          <button
-            type="button"
-            onClick={() => router.push('/ArchiveSeles/product_sale_list')}
-            className="inline-flex h-11 items-center justify-center rounded-xl border border-teal-700 bg-white px-4 text-sm font-semibold text-teal-800 transition hover:bg-teal-50"
-          >
-            All sellings
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              if (!selectedProduct) {
-                window.alert('Select a product in the list first.');
-                return;
-              }
-              const params = new URLSearchParams({
-                productId: selectedProduct.id,
-                productName: selectedProduct.name,
-              });
-              router.push(`/ArchiveSeles/product_sale_list?${params.toString()}`);
-            }}
-            className={`inline-flex h-11 items-center justify-center rounded-xl px-4 text-sm font-semibold transition ${
-              selectedProduct
-                ? 'bg-teal-700 text-white hover:bg-teal-800'
-                : 'border border-teal-700 bg-white text-teal-800 hover:bg-teal-50'
-            }`}
-          >
-            Details of the product
-          </button>
+          {isHardwareList ? (
+            <Link
+              href={purchaseHardwarePath(sector === 'Hardware' ? null : sector)}
+              className="inline-flex h-11 items-center justify-center rounded-xl border border-teal-700 bg-white px-4 text-sm font-semibold text-teal-800 transition hover:bg-teal-50"
+            >
+              Purchase hardware
+            </Link>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => router.push('/ArchiveSeles/product_sale_list')}
+                className="inline-flex h-11 items-center justify-center rounded-xl border border-teal-700 bg-white px-4 text-sm font-semibold text-teal-800 transition hover:bg-teal-50"
+              >
+                All sellings
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!selectedProduct) {
+                    window.alert('Select a product in the list first.');
+                    return;
+                  }
+                  const params = new URLSearchParams({
+                    productId: selectedProduct.id,
+                    productName: selectedProduct.name,
+                  });
+                  router.push(`/ArchiveSeles/product_sale_list?${params.toString()}`);
+                }}
+                className={`inline-flex h-11 items-center justify-center rounded-xl px-4 text-sm font-semibold transition ${
+                  selectedProduct
+                    ? 'bg-teal-700 text-white hover:bg-teal-800'
+                    : 'border border-teal-700 bg-white text-teal-800 hover:bg-teal-50'
+                }`}
+              >
+                Details of the product
+              </button>
+            </>
+          )}
           <button
             type="button"
             onClick={() => void loadProducts(true)}
@@ -692,7 +755,11 @@ export default function ProductsPage() {
           </Link>
         </ShopHeader>
 
-        <ShopShareCard shopUrl={shopUrl} linkFailed={shopLinkFailed} />
+        <ShopShareCard
+          shopUrl={shopUrl}
+          linkFailed={shopLinkFailed}
+          mode={isHardwareList ? 'hardware' : 'selling'}
+        />
 
           {error && (
             <div className="mb-4 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
@@ -724,28 +791,30 @@ export default function ProductsPage() {
           ) : null}
 
           <div className="mb-3 flex flex-col gap-3">
-            {sector === 'Hardware' ? null : (
-              <div className="flex flex-wrap items-center justify-center gap-2">
-                {(['All', 'Shop', 'Bar', 'Restaurant'] as const).map((name) => {
-                  const active = sector === name;
-                  return (
-                    <button
-                      key={name}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => router.push(shopProductListPath(name))}
-                      className={`h-10 min-w-[7.5rem] rounded-lg px-5 text-sm font-bold uppercase tracking-wide ${
-                        active
-                          ? 'bg-teal-700 text-white'
-                          : 'border border-teal-700 bg-white text-teal-800 hover:bg-teal-50'
-                      }`}
-                    >
-                      {name}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {(isHardwareList
+                ? (['Hardware', ...HARDWARE_SECTORS] as const)
+                : (['All', 'Shop', 'Bar', 'Restaurant'] as const)
+              ).map((name) => {
+                const active = sector === name;
+                const label = name === 'Hardware' ? 'All' : name;
+                return (
+                  <button
+                    key={name}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => router.push(shopProductListPath(name))}
+                    className={`h-10 min-w-[7.5rem] rounded-lg px-5 text-sm font-bold uppercase tracking-wide ${
+                      active
+                        ? 'bg-teal-700 text-white'
+                        : 'border border-teal-700 bg-white text-teal-800 hover:bg-teal-50'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
             {listed.length > 0 ? (
               <div className="flex justify-end">
                 <ProcedurePagination
@@ -771,7 +840,9 @@ export default function ProductsPage() {
                 No products yet
               </h3>
               <p className="mt-2 max-w-sm text-sm leading-6 text-gray-500">
-                Add your first product to start building your online shop.
+                {isHardwareList
+                  ? 'Add your first hardware product (ID cards, ID readers or Other Devices).'
+                  : 'Add your first product to start building your online shop.'}
               </p>
               <Link
                 href={`/clubs/shop/products/new?sector=${encodeURIComponent(addSector)}`}
@@ -788,7 +859,7 @@ export default function ProductsPage() {
                   key={product.id}
                   product={product}
                   selected={selectedProductId === product.id}
-                  showSector={sector === 'All'}
+                  showSector={sector === 'All' || sector === 'Hardware'}
                   onSelect={() =>
                     setSelectedProductId((current) => (current === product.id ? null : product.id))
                   }

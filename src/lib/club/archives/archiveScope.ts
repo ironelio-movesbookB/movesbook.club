@@ -1,15 +1,15 @@
 /**
  * Scope convention shared by every club archive.
  *
- * Selecting a row in one archive and opening a sibling tab must show the detail of THAT record
- * only. The target archive then offers three widths, in this order:
+ * Selecting a row in one archive and opening a sibling tab carries `recordId` + `memberId`
+ * in the URL. The target archive then offers:
  *
- *   Record selected  → rows of the selected record (default whenever a record was selected)
- *   Member selected  → every row of that record's member
+ *   Member selected  → every row of that record's member (default when a member is known)
  *   All members      → the whole club
  *
- * The selection travels in the URL as `recordId` + `memberId`, so any archive — including ones
- * not written yet — only has to read `useArchiveScope()` and render `<ArchiveScopeRadios />`.
+ * "Record selected" was removed from the UI: it confused operators and duplicated the member
+ * filter for most archives. `recordId` is still passed in the URL for payment links / sibling
+ * tabs, but it is no longer a list-scope radio.
  */
 export type ArchiveScope = 'record' | 'member' | 'all';
 
@@ -34,8 +34,8 @@ export function defaultArchiveScope(
   recordId?: string | null,
   memberId?: string | null
 ): ArchiveScope {
-  if (recordId) return 'record';
   if (memberId) return 'member';
+  if (recordId) return 'member';
   return 'all';
 }
 
@@ -45,7 +45,11 @@ export function archiveScopeFilters(
   recordId?: string | null,
   memberId?: string | null
 ): ArchiveScopeFilters {
-  if (scope === 'record' && recordId) return { recordId };
+  // Legacy 'record' scope still maps to member (or nothing) so old URL state keeps working.
+  if (scope === 'record') {
+    if (memberId) return { memberId };
+    return {};
+  }
   if (scope === 'member' && memberId) return { memberId };
   return {};
 }

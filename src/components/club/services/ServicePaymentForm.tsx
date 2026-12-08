@@ -34,6 +34,7 @@ import PaymentLinkChannelModal, {
 } from "@/components/club/PaymentLinkChannelModal";
 import {
   blockedPayModesFor,
+  deskPaymentFormOptions,
   EXTERNAL_VERIFY_METHODS,
   PAY_BY_LINK_METHOD,
   PAY_LINK_METHODS,
@@ -297,6 +298,7 @@ export default function ServicePaymentForm({
   );
   const amountPaidTouchedRef = useRef(false);
   const [payMode, setPayMode] = useState(defaultPayMode || "cash");
+  const appliedDefaultPayMode = useRef(Boolean(defaultPayMode));
   const blockedPayModes = useMemo(
     () => blockedPayModesFor([procedureType, ...allPurchases.map((p) => p.typology)]),
     [procedureType, allPurchases],
@@ -311,6 +313,10 @@ export default function ServicePaymentForm({
   const [stripeEnabled, setStripeEnabled] = useState(false);
   const defaultPaymentMethods = useClubDefaultPaymentMethods();
   const enabledMethods = useClubEnabledPaymentMethods();
+  const usesDeskCatalog =
+    procedureType === "product_sale" ||
+    procedureType === "member_debt" ||
+    procedureType === "service_sale";
   const [taxDoc, setTaxDoc] = useState(showTaxDocument);
   const [paymentDate, setPaymentDate] = useState(() =>
     new Date().toISOString().slice(0, 10),
@@ -335,15 +341,53 @@ export default function ServicePaymentForm({
       .catch(() => setStripeEnabled(false));
   }, []);
 
+  // Apply ?payMode= from Open payment form once (Orders payment method → Pay Mode).
   useEffect(() => {
+    if (!defaultPayMode || appliedDefaultPayMode.current) return;
+    setPayMode(defaultPayMode);
+    appliedDefaultPayMode.current = true;
+  }, [defaultPayMode]);
+
+  useEffect(() => {
+    if (usesDeskCatalog) {
+      // Before settings load, deskPaymentFormOptions only has POS / voucher / pay-by-link.
+      // Do not fall back to POS and wipe Bank transfer (or other settings-based modes).
+      if (!Array.isArray(enabledMethods)) {
+        if (defaultPayMode && payMode !== defaultPayMode) setPayMode(defaultPayMode);
+        return;
+      }
+      const choices = deskPaymentFormOptions({
+        enabledMethods,
+        stripeEnabled,
+        includeCollectOnSite: false,
+      }).map((option) => option.value);
+      if (choices.includes(payMode)) return;
+      if (defaultPayMode && choices.includes(defaultPayMode)) {
+        setPayMode(defaultPayMode);
+        return;
+      }
+      setPayMode(choices[0] ?? "cash");
+      return;
+    }
     if (!enabledMethods) return;
     const choices: string[] = stripeEnabled
       ? [...enabledMethods, "stripe"]
       : [...enabledMethods];
     if (!isExpensePayment) choices.push(PAY_BY_LINK_METHOD);
     if (choices.includes(payMode)) return;
+    if (defaultPayMode && choices.includes(defaultPayMode)) {
+      setPayMode(defaultPayMode);
+      return;
+    }
     setPayMode(choices[0] ?? "");
-  }, [enabledMethods, stripeEnabled, payMode, isExpensePayment]);
+  }, [
+    usesDeskCatalog,
+    enabledMethods,
+    stripeEnabled,
+    payMode,
+    isExpensePayment,
+    defaultPayMode,
+  ]);
 
   useEffect(() => {
     if (prevPassStatus.current !== operatorPassStatus) {
@@ -464,8 +508,9 @@ export default function ServicePaymentForm({
         disabled: false,
         recordId: purchase.id,
       }));
-    } else if (purchase.rest > 0) {
-      // Without installment rows the record is one deadline; its payments are not extra deadlines.
+    } else {
+      // One deadline from the live record (including discounted total / rest 0).
+      // Never fall back to payment snapshots — those keep the pre-discount Cost/Rest.
       rows = [
         {
           id: "current",
@@ -474,21 +519,10 @@ export default function ServicePaymentForm({
           expireDate: purchase.paydate,
           createdAt: purchase.createdAt ?? null,
           paid: purchase.pay,
-          disabled: false,
+          disabled: purchase.rest <= 0,
           recordId: purchase.id,
         },
       ];
-    } else {
-      rows = payments.map((p) => ({
-        id: p.id,
-        balance: p.balance,
-        paymentDate: p.paymentDate,
-        expireDate: p.paymentDate,
-        createdAt: p.paymentDate,
-        paid: p.paid,
-        disabled: true,
-        recordId: purchase.id,
-      }));
     }
     // Client: list chronologically — oldest deadline at the top (date, then time).
     return [...rows].sort(compareDeadlinesOldestFirst);

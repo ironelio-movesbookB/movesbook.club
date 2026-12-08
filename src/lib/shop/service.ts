@@ -9,6 +9,7 @@ import type { ShopWorkspace } from './auth';
 import { personName } from './auth';
 import {
   formatProductSectors,
+  isHardwareProductSector,
   productInSector,
   productSectors,
   sellingArchiveSector,
@@ -136,6 +137,17 @@ export function ensureShopProductExtraColumns(): Promise<void> {
         await prisma.$executeRawUnsafe(`ALTER TABLE \`shop_products\` ${col.sql}`);
       }
     }
+    // Hardware can combine "ID cards,ID readers,Other Devices" (> 32 chars).
+    const sectorCol = await prisma.$queryRawUnsafe<{ CHARACTER_MAXIMUM_LENGTH: number | null }[]>(
+      `SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'shop_products' AND COLUMN_NAME = 'sector'`,
+    );
+    const sectorLen = Number(sectorCol[0]?.CHARACTER_MAXIMUM_LENGTH ?? 0);
+    if (sectorLen > 0 && sectorLen < 96) {
+      await prisma.$executeRawUnsafe(
+        `ALTER TABLE \`shop_products\` MODIFY COLUMN \`sector\` VARCHAR(96) NOT NULL DEFAULT 'Shop'`,
+      );
+    }
   })().catch((error) => {
     shopProductExtraColumnsReady = null;
     throw error;
@@ -261,6 +273,8 @@ export function orderDto(
       name: item.name,
       price: money(item.unitPrice),
       quantity: item.quantity,
+      // Filled in listOrders from shop_products (order metadata does not store imageUrl).
+      imageUrl: '',
     })),
     subtotal,
     discount,
@@ -1409,7 +1423,7 @@ export async function getPublicShop(
   const sector = String(sectorFilter ?? '').trim();
   const listed = sector
     ? products.filter((product) => productInSector(product.sector, sector))
-    : products.filter((product) => !productSectors(product.sector).includes('Hardware'));
+    : products.filter((product) => !isHardwareProductSector(product.sector));
   const publicOrg = await findPublicOrg(org.id);
   const card = publicOrg ? publicOrgCard(publicOrg) : null;
   let bannerUrl = card?.bannerUrl ?? null;
@@ -1581,9 +1595,45 @@ async function loadSales(workspace: ShopWorkspace): Promise<SaleRow[]> {
 export async function listOrders(workspace: ShopWorkspace) {
   const settings = await ensureShopSettings(workspace);
   const rows = await loadSales(workspace);
-  return rows.map((row) =>
-    orderDto(row, { slug: settings.slug, name: settings.displayName || workspace.name }),
+  const productIds = [
+    ...new Set(rows.flatMap((row) => row.items.map((item) => item.productId).filter(Boolean) as string[])),
+  ];
+  const productNames = [...new Set(rows.flatMap((row) => row.items.map((item) => item.name).filter(Boolean)))];
+  const catalog =
+    productIds.length || productNames.length
+      ? await prisma.shopProduct.findMany({
+          where: {
+            workspaceId: workspace.id,
+            OR: [
+              ...(productIds.length ? [{ id: { in: productIds } }] : []),
+              ...(productNames.length ? [{ name: { in: productNames } }] : []),
+            ],
+          },
+          select: { id: true, name: true, imageUrl: true },
+        })
+      : [];
+  const imageById = new Map(
+    catalog.map((product) => [product.id, (product.imageUrl || '').trim()] as const),
   );
+  const imageByName = new Map(
+    catalog.map(
+      (product) => [product.name.trim().toLowerCase(), (product.imageUrl || '').trim()] as const,
+    ),
+  );
+  const shop = { slug: settings.slug, name: settings.displayName || workspace.name };
+  return rows.map((row) => {
+    const dto = orderDto(row, shop);
+    return {
+      ...dto,
+      items: dto.items.map((item) => ({
+        ...item,
+        imageUrl:
+          (item.productId && imageById.get(item.productId)) ||
+          imageByName.get(String(item.name || '').trim().toLowerCase()) ||
+          '',
+      })),
+    };
+  });
 }
 
 export async function updateOrder(
@@ -1623,6 +1673,23 @@ export async function updateOrder(
 
   if (!locked && input.items && input.items.length > 0) {
     items = await replaceOrderLines(workspace, existing, input.items);
+  }
+
+  // Rule 1: total after discount cannot be less than amount already paid.
+  if (!locked && input.discount != null) {
+    const nextSubtotal = money(
+      (locked ? existing.items : items).reduce(
+        (sum, item) => sum + item.unitPrice * item.quantity,
+        0,
+      ),
+    );
+    const nextTotal = money(nextSubtotal - discount);
+    const alreadyPaid = money(existing.paidAmount);
+    if (nextTotal + 0.005 < alreadyPaid) {
+      throw new Error(
+        `Discount too high: total cannot be less than the amount already paid (${alreadyPaid.toFixed(2)} €).`,
+      );
+    }
   }
 
   if (status === 'CANCELLED' && existing.status !== 'CANCELLED') {
@@ -1713,11 +1780,12 @@ async function saveSaleDetails(
     party && [party.surname, party.firstName].filter(Boolean).join(' ').trim()
       ? [party.surname, party.firstName].filter(Boolean).join(' ').trim()
       : patch.customerName;
+  const balanceAmount = Math.max(0, money(total - alreadyPaid));
   await prisma.procedureRecord.update({
     where: { id: record.id },
     data: {
       totalAmount: total,
-      balanceAmount: Math.max(0, money(total - alreadyPaid)),
+      balanceAmount,
       metadata: {
         ...meta,
         productName: patch.items.map((item) => item.name).join(', ').slice(0, 180) || 'Shop',
@@ -1738,6 +1806,80 @@ async function saveSaleDetails(
       } as Prisma.InputJsonValue,
     },
   });
+
+  // Rule 2: keep deadline installment(s) on the new discounted total (do not treat a
+  // discount as a payment — that would inflate "paid" and leave Cost stuck on the old total).
+  await syncShopInstallmentsToTotal(record.id, total, alreadyPaid, balanceAmount);
+}
+
+/** Resize shop deadline rows to match record total/paid/rest after a discount or line edit. */
+async function syncShopInstallmentsToTotal(
+  recordId: string,
+  total: number,
+  alreadyPaid: number,
+  balanceAmount: number,
+) {
+  const rows = await prisma.procedureInstallment.findMany({
+    where: { procedureRecordId: recordId },
+    orderBy: [
+      { expireDate: 'asc' },
+      { paymentDate: 'asc' },
+      { createdAt: 'asc' },
+    ],
+  });
+  if (rows.length === 0) {
+    const record = await prisma.procedureRecord.findUnique({
+      where: { id: recordId },
+      select: { recordDate: true, dueDate: true },
+    });
+    if (!record) return;
+    const paymentDate = record.recordDate.toISOString().slice(0, 10);
+    await ensureDefaultInstallment(
+      recordId,
+      total,
+      alreadyPaid,
+      paymentDate,
+      record.dueDate ? record.dueDate.toISOString().slice(0, 10) : paymentDate,
+    );
+    return;
+  }
+
+  if (rows.length === 1) {
+    await prisma.procedureInstallment.update({
+      where: { id: rows[0].id },
+      data: {
+        paid: alreadyPaid,
+        balance: balanceAmount,
+      },
+    });
+    return;
+  }
+
+  // Several deadlines: keep paid as-is on each row; shrink open balances oldest-first to the new rest.
+  let remainingRest = balanceAmount;
+  let remainingPaid = alreadyPaid;
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    const isLast = i === rows.length - 1;
+    const rowPaid = money(row.paid as number);
+    const nextPaid = isLast
+      ? remainingPaid
+      : Math.min(rowPaid, remainingPaid);
+    const nextBalance = isLast
+      ? remainingRest
+      : Math.min(money(row.balance as number), remainingRest);
+    remainingPaid = money(remainingPaid - nextPaid);
+    remainingRest = money(remainingRest - nextBalance);
+    if (
+      Math.abs(rowPaid - nextPaid) > 0.005 ||
+      Math.abs(money(row.balance as number) - nextBalance) > 0.005
+    ) {
+      await prisma.procedureInstallment.update({
+        where: { id: row.id },
+        data: { paid: nextPaid, balance: nextBalance },
+      });
+    }
+  }
 }
 
 async function replaceOrderLines(
@@ -1829,8 +1971,11 @@ export async function issueOrderDocument(
   return { documentNumber: number, documentType: kind };
 }
 
-/** Black desk methods: payment archives now and the invoice can go out at once. */
-const INSTANT_INVOICE_PAY_MODES = ['cash', 'cheque'];
+/**
+ * Pay ALL now: invoice + email immediately for desk methods paid on the spot
+ * (Cash / Card=POS / Cheque). Red/blue methods never reach payOrderInFull.
+ */
+const INSTANT_INVOICE_PAY_MODES = ['cash', 'cheque', 'pos', 'credit_voucher'];
 
 function escapeHtml(value: string) {
   return value
@@ -1903,9 +2048,11 @@ ${money(order.discount) > 0 ? `<p>${escapeHtml(t.discount)}: -${euro(order.disco
 export async function payOrderInFull(workspace: ShopWorkspace, orderId: string, paymentMethod: string) {
   const raw = paymentMethod.replace(/-/g, '_').trim();
   const payMode =
-    raw === 'pos' || raw === 'credit_voucher' || raw === 'pay_with_link' || raw === 'stripe'
-      ? raw
-      : normalizePaymentTypeValue(raw);
+    raw === 'pay_with_link'
+      ? 'pay_by_link'
+      : raw === 'pos' || raw === 'credit_voucher' || raw === 'stripe'
+        ? raw
+        : normalizePaymentTypeValue(raw);
   if (!payMode) throw new Error('Select the payment method used before paying.');
   if (RECURRING_ONLY_PAY_MODES.includes(payMode as (typeof RECURRING_ONLY_PAY_MODES)[number])) {
     throw new Error(`${payModeLabel(payMode)} cannot be used to pay a purchase of products.`);
@@ -1923,11 +2070,8 @@ export async function payOrderInFull(workspace: ShopWorkspace, orderId: string, 
   const rest = money(order.restAmount);
   if (rest <= 0) throw new Error('Nothing is left to pay on this order.');
 
-  // POS / voucher / pay-with-link are black desk actions archived as cash for the ledger.
-  const archiveMode =
-    payMode === 'pos' || payMode === 'credit_voucher' || payMode === 'pay_with_link'
-      ? 'cash'
-      : payMode;
+  // Keep the selected method on the payment row (Cheque stays Cheque; POS stays POS — not Cash).
+  const archiveMode = payMode;
   await procedureService.addPayment(
     { userId: workspace.userId, club: { id: workspace.id, name: workspace.name } },
     PROCEDURE_TYPE_CODES.PRODUCT_SALE,
@@ -1956,11 +2100,19 @@ export async function payOrderInFull(workspace: ShopWorkspace, orderId: string, 
     });
   }
 
-  const sent = await sendOrderInvoice(workspace, orderId, archiveMode).catch((error) => {
-    console.error('Shop order paid, but the invoice email failed:', error);
-    return { invoiceNumber: null, emailedTo: '' };
-  });
-  return { paid: rest, payMode: archiveMode, invoice: 'sent' as const, ...sent };
+  const invoiceNow = INSTANT_INVOICE_PAY_MODES.includes(archiveMode);
+  const sent = invoiceNow
+    ? await sendOrderInvoice(workspace, orderId, archiveMode).catch((error) => {
+        console.error('Shop order paid, but the invoice email failed:', error);
+        return { invoiceNumber: null, emailedTo: '' };
+      })
+    : { invoiceNumber: null, emailedTo: '' };
+  return {
+    paid: rest,
+    payMode: archiveMode,
+    invoice: invoiceNow ? ('sent' as const) : ('deferred' as const),
+    ...sent,
+  };
 }
 
 /** After a "To be verified" payment is confirmed: invoice and mail the shop order it paid, once. */

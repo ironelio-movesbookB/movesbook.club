@@ -16,6 +16,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { shopFetch } from '@/lib/shop/browser';
 import ProductCountPopup from '@/components/club/products/ProductCountPopup';
 import ProcedurePagination from '@/components/procedures/ProcedurePagination';
+import { displaySellingNumber } from '@/lib/shop/sellingNumber';
 
 type OrderStatus = 'pending' | 'completed' | 'cancelled';
 type PaymentStatus = 'paid' | 'unpaid';
@@ -351,12 +352,13 @@ function OrdersPage() {
             <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
               <tr>
                 <th className="px-3 py-3 font-semibold">Date</th>
+                <th className="px-3 py-3 font-semibold">No. of order</th>
                 <th className="px-3 py-3 font-semibold">Performed by</th>
                 <th className="px-3 py-3 font-semibold">Sector</th>
                 <th className="px-3 py-3 font-semibold">Member</th>
                 <th className="px-3 py-3 font-semibold">No. of products</th>
+                <th className="px-3 py-3 font-semibold">1st product purchased</th>
                 <th className="px-3 py-3 font-semibold">Status</th>
-                <th className="px-3 py-3 font-semibold">No. of selling</th>
                 <th className="px-3 py-3 font-semibold">Total cost</th>
                 <th className="px-3 py-3 font-semibold">Paid</th>
                 <th className="px-3 py-3 font-semibold">Rest</th>
@@ -382,6 +384,9 @@ function OrdersPage() {
                     }
                   >
                     <td className="whitespace-nowrap px-3 py-3 text-slate-700">{formatDate(order.createdAt)}</td>
+                    <td className="whitespace-nowrap px-3 py-3 font-semibold tabular-nums text-slate-900">
+                      {displaySellingNumber(order.orderNumber) || order.orderNumber || '-'}
+                    </td>
                     <td className="whitespace-nowrap px-3 py-3 font-medium text-slate-800">
                       {order.performedBy || 'Operator'}
                     </td>
@@ -402,6 +407,9 @@ function OrdersPage() {
                         }))}
                       />
                     </td>
+                    <td className="max-w-[180px] truncate px-3 py-3 text-slate-700">
+                      {order.firstProduct || order.items[0]?.name || '-'}
+                    </td>
                     <td className="whitespace-nowrap px-3 py-3">
                       <span
                         className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
@@ -414,16 +422,6 @@ function OrdersPage() {
                       >
                         {getStatusLabel(order.status)}
                       </span>
-                    </td>
-                    <td className="max-w-[180px] px-3 py-3 text-slate-700">
-                      <ProductCountPopup
-                        label={order.orderNumber || '-'}
-                        lines={order.items.map((item) => ({
-                          name: item.name,
-                          quantity: item.quantity,
-                          price: item.price,
-                        }))}
-                      />
                     </td>
                     <td className="whitespace-nowrap px-3 py-3 font-semibold text-slate-900">
                       {currency.format(Number(total) || 0)}

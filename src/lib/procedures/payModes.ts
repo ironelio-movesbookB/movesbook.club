@@ -27,7 +27,7 @@ export type PaymentTypeValue = (typeof PAYMENT_TYPE_OPTIONS)[number]['value'];
 export const PAY_BY_LINK_METHOD = 'pay_by_link';
 export const PAY_BY_LINK_OPTION = { value: PAY_BY_LINK_METHOD, label: 'Pay by link' } as const;
 
-/** Desk "Pay with link" — same as pay_by_link: member picks Stripe/PayPal/Satispay on the pay page. */
+/** Legacy alias of pay_by_link (removed from desk UI; kept for older rows). */
 export const PAY_WITH_LINK_METHOD = 'pay_with_link';
 
 export function isPayLinkChoiceMode(mode: string): boolean {
@@ -46,7 +46,12 @@ export const SHARE_ONLINE_PAY_MODES: readonly PaymentTypeValue[] = [
 ];
 
 export function isShareOnlinePayMode(mode: string): boolean {
-  return mode === 'stripe' || mode === PAY_BY_LINK_METHOD || SHARE_ONLINE_PAY_MODES.includes(mode as PaymentTypeValue);
+  return (
+    mode === 'stripe' ||
+    mode === PAY_BY_LINK_METHOD ||
+    mode === PAY_WITH_LINK_METHOD ||
+    SHARE_ONLINE_PAY_MODES.includes(mode as PaymentTypeValue)
+  );
 }
 
 /** Methods that can receive the "Send payment module" message. */
@@ -96,13 +101,14 @@ export const EXTERNAL_VERIFY_METHODS: readonly string[] = [
 
 /**
  * Desk payment forms (Orders / product payment / member debt): fixed display order.
- * Blue = Bank transfer only. POS / Credit voucher / Pay with link are form-only
+ * Blue = Bank transfer only. POS / Credit voucher / Pay by link are form-only
  * (always shown on those forms, never listed in member_payment_methods settings).
+ * "Pay with link" was removed: same process as Pay by link (red — member pays via link).
  */
 export const DESK_FORM_ONLY_METHODS = [
   { value: 'pos', label: 'Pay with POS' },
   { value: 'credit_voucher', label: 'Credit voucher' },
-  { value: 'pay_with_link', label: 'Pay with link' },
+  { value: 'pay_by_link', label: 'Pay by link' },
 ] as const;
 
 /** Hidden on desk forms even when enabled in settings. */
@@ -116,7 +122,7 @@ export const DESK_FORM_HIDDEN_METHODS: readonly string[] = [
 /**
  * Sorted catalog for Edit Order + payment forms.
  * 1 pickup (Orders only) → 2 black Cash/Cheque → 3 POS → 4 Credit voucher →
- * 5 Pay with link → 6 red (Stripe, then PayPal, then others) → 7 blue Bank transfer only.
+ * 5 red (Stripe, then PayPal, then others) → 6 bold red Pay by link → 7 blue Bank transfer.
  */
 export const DESK_PAYMENT_FORM_ORDER: readonly string[] = [
   'pickup',
@@ -124,7 +130,6 @@ export const DESK_PAYMENT_FORM_ORDER: readonly string[] = [
   'cheque',
   'pos',
   'credit_voucher',
-  'pay_with_link',
   'stripe',
   'credit_card',
   'paypal',
@@ -134,6 +139,7 @@ export const DESK_PAYMENT_FORM_ORDER: readonly string[] = [
   'multisafepay',
   'google_pay',
   'apple_pay',
+  'pay_by_link',
   'bank_transfer',
 ];
 
@@ -142,11 +148,12 @@ export type PayModeTone = 'link' | 'external' | 'plain';
 export function payModeTone(value: string | null | undefined): PayModeTone {
   const raw = String(value ?? '').trim();
   if (!raw) return 'plain';
+  // Legacy "Pay with link" is the same send-link process — keep it red.
+  if (raw === PAY_WITH_LINK_METHOD || raw === PAY_BY_LINK_METHOD) return 'link';
   if (
     raw === 'pickup' ||
     raw === 'pos' ||
     raw === 'credit_voucher' ||
-    raw === 'pay_with_link' ||
     raw === 'cash' ||
     raw === 'cheque'
   ) {
@@ -188,7 +195,7 @@ export function deskPaymentFormOptions(input: {
   return DESK_PAYMENT_FORM_ORDER.filter((value) => {
     if (value === 'pickup') return Boolean(input.includeCollectOnSite);
     if (DESK_FORM_HIDDEN_METHODS.includes(value)) return false;
-    // POS / Credit voucher / Pay with link: always on desk forms, never from settings.
+    // POS / Credit voucher / Pay by link: always on desk forms, never from settings.
     if (always.has(value)) return true;
     // Settings still loading: do not dump the full catalog.
     if (!methodsLoaded || !enabled) return false;
@@ -305,7 +312,8 @@ export function payModeLabel(value: string | null | undefined): string {
   if (value === 'pickup') return 'Collect and pay on site';
   if (value === 'pos') return 'Pay with POS';
   if (value === 'credit_voucher') return 'Credit voucher';
-  if (value === 'pay_with_link') return 'Pay with link';
+  // Legacy value: same process as Pay by link.
+  if (value === 'pay_with_link') return PAY_BY_LINK_OPTION.label;
   if (value === PAY_BY_LINK_METHOD) return PAY_BY_LINK_OPTION.label;
   const found =
     PAYMENT_TYPE_OPTIONS.find((o) => o.value === value) ??
@@ -329,6 +337,27 @@ export function normalizePaymentTypeValue(
   const lower = value.trim().toLowerCase();
   const byLabel = PAYMENT_TYPE_OPTIONS.find((o) => o.label.toLowerCase() === lower);
   return byLabel?.value ?? '';
+}
+
+/**
+ * Order / desk payment form modes, including POS, credit voucher, Stripe and Pay by link
+ * (those are not in PAYMENT_TYPE_OPTIONS, so normalizePaymentTypeValue would drop them).
+ * "Collect and pay on site" (pickup) has no pay-mode default — returns ''.
+ */
+export function normalizeDeskPayMode(value: string | null | undefined): string {
+  if (!value) return '';
+  const raw = String(value).trim().replace(/-/g, '_');
+  if (!raw || raw === 'pickup') return '';
+  if (raw === PAY_WITH_LINK_METHOD) return PAY_BY_LINK_METHOD;
+  if (
+    raw === 'pos' ||
+    raw === 'credit_voucher' ||
+    raw === 'stripe' ||
+    raw === PAY_BY_LINK_METHOD
+  ) {
+    return raw;
+  }
+  return normalizePaymentTypeValue(raw);
 }
 
 export function legacyPayModeToValue(

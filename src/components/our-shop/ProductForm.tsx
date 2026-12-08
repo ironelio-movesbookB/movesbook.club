@@ -14,12 +14,15 @@ import { shopFetch } from '@/lib/shop/browser';
 import { ShopFrame, ShopHeader } from '@/components/our-shop/pageChrome';
 import { useSuperAdminPassword } from '@/components/admin/SuperAdminPasswordModal';
 import {
-  SHOP_SECTORS,
+  HARDWARE_SECTORS,
+  SELLING_SECTORS,
   formatProductSectors,
   isHardwareProductSector,
   productSectorLabel,
   productSectors,
   shopProductListPath,
+  type HardwareSector,
+  type SellingSector,
 } from '@/lib/shop/sectors';
 import {
   ArrowLeft,
@@ -147,18 +150,26 @@ function ConfigCheckbox({
 function SectorSelect({
   value,
   onChange,
+  hardwareMode,
 }: {
   value: string;
   onChange: (next: string) => void;
+  /** When true, only ID cards / ID readers / Other Devices can be assigned. */
+  hardwareMode: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const selected = productSectors(value);
-  const hardware = selected.includes('Hardware');
-  const sellingSectors = SHOP_SECTORS.filter((option) => option !== 'Hardware');
+  const options = hardwareMode ? HARDWARE_SECTORS : SELLING_SECTORS;
 
-  function toggle(option: (typeof sellingSectors)[number]) {
-    const current = hardware ? [] : selected.filter((item) => item !== 'Hardware');
-    const next = current.includes(option)
+  function toggle(option: SellingSector | HardwareSector) {
+    const current = hardwareMode
+      ? selected.filter((item): item is HardwareSector =>
+          HARDWARE_SECTORS.includes(item as HardwareSector),
+        )
+      : selected.filter((item): item is SellingSector =>
+          SELLING_SECTORS.includes(item as SellingSector),
+        );
+    const next = current.includes(option as never)
       ? current.filter((item) => item !== option)
       : [...current, option];
     if (next.length === 0) return;
@@ -178,7 +189,7 @@ function SectorSelect({
         onClick={() => setOpen((current) => !current)}
         className={`${inputClass} flex items-center justify-between gap-3 text-left`}
       >
-        <span>{hardware ? 'Hardware' : productSectorLabel(value)}</span>
+        <span>{productSectorLabel(value)}</span>
         <ChevronDown size={16} className="shrink-0 text-gray-400" />
       </button>
       {open ? (
@@ -190,8 +201,8 @@ function SectorSelect({
             onClick={() => setOpen(false)}
           />
           <div className="absolute z-20 mt-1 w-full overflow-hidden rounded-lg border border-gray-200 bg-white py-1 shadow-lg">
-            {sellingSectors.map((option) => {
-              const checked = !hardware && selected.includes(option);
+            {options.map((option) => {
+              const checked = selected.includes(option);
               return (
                 <label
                   key={option}
@@ -207,23 +218,13 @@ function SectorSelect({
                 </label>
               );
             })}
-            <button
-              type="button"
-              onClick={() => {
-                onChange('Hardware');
-                setOpen(false);
-              }}
-              className={`flex w-full items-center px-3.5 py-2.5 text-left text-sm hover:bg-purple-50 ${
-                hardware ? 'bg-purple-50 font-semibold text-purple-800' : 'text-gray-800'
-              }`}
-            >
-              Hardware
-            </button>
           </div>
         </>
       ) : null}
       <p className="mt-2 text-xs text-gray-500">
-        Shop, Restaurant and Bar can be combined. Hardware is chosen on its own.
+        {hardwareMode
+          ? 'ID cards, ID readers and Other Devices can be combined (hardware only).'
+          : 'Shop, Restaurant and Bar can be combined. Hardware products use the Hardware list.'}
       </p>
     </div>
   );
@@ -253,7 +254,13 @@ export default function ProductForm({ productId }: Props) {
   useEffect(() => {
     if (productId) return;
     const requested = new URLSearchParams(window.location.search).get('sector');
-    if (requested) setSector(formatProductSectors(requested));
+    if (!requested) return;
+    // Legacy "Hardware" → default first hardware section (operators pick more if needed).
+    if (requested.trim().toLowerCase() === 'hardware') {
+      setSector('ID cards');
+      return;
+    }
+    setSector(formatProductSectors(requested));
   }, [productId]);
   const [description, setDescription] = useState('');
   const [price, setPrice] = useState('0.00');
@@ -690,7 +697,11 @@ export default function ProductForm({ productId }: Props) {
           <div className="space-y-6 rounded-xl border border-gray-100 bg-white p-5 shadow-sm sm:p-7">
             <div className="grid grid-cols-1 gap-5 sm:grid-cols-4">
               <div className="sm:col-span-3">
-                <SectorSelect value={sector} onChange={setSector} />
+                <SectorSelect
+                  value={sector}
+                  onChange={setSector}
+                  hardwareMode={isHardwareForm}
+                />
                 <Field label="Name" required>
                   <input
                     value={name}

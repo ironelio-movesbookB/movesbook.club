@@ -84,6 +84,8 @@ export type Member = {
   deadlineNo?: string;
   /** Creation timestamp of a deadline — shows the time next to the expire date. */
   expireAt?: string;
+  /** Procedure record creation time — Archive of Deadlines default sort. */
+  createdAt?: string;
 
   // credit
   cost?: number;

@@ -15,9 +15,17 @@ function genCode(len = 9): string {
 }
 
 export async function getOrCreateClubCreditSettings(clubId: string) {
-  const existing = await prisma.clubCreditSettings.findUnique({ where: { clubId } });
+  // Dev HMR can keep a PrismaClient generated before ClubCreditSettings existed.
+  const credits = (prisma as { clubCreditSettings?: typeof prisma.clubCreditSettings })
+    .clubCreditSettings;
+  if (!credits?.findUnique || !credits?.create) {
+    throw new Error(
+      'Prisma client is missing clubCreditSettings. Run `npx prisma generate` and restart `npm run dev`.',
+    );
+  }
+  const existing = await credits.findUnique({ where: { clubId } });
   if (existing) return existing;
-  return prisma.clubCreditSettings.create({
+  return credits.create({
     data: { clubId, subscriptionTiersJson: '[]' },
   });
 }
