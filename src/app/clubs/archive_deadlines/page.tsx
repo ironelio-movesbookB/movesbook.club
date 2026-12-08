@@ -8,7 +8,10 @@ import ProcedureArchiveTable from '@/components/procedures/ProcedureArchiveTable
 import ProcedurePagination from '@/components/procedures/ProcedurePagination';
 import ArchiveListToolbar from '@/components/procedures/ArchiveListToolbar';
 import { useArchiveListFilters } from '@/components/procedures/useArchiveListFilters';
-import DeadlineTypologyNav from '@/components/procedures/DeadlineTypologyNav';
+import DeadlineTypologyNav, {
+  DEADLINE_INCOMING_TYPES,
+  DEADLINE_OUTGOING_TYPES,
+} from '@/components/procedures/DeadlineTypologyNav';
 import ArchiveScopeRadios, {
   useArchiveScope,
 } from '@/components/procedures/ArchiveScopeRadios';
@@ -166,6 +169,8 @@ function ArchiveDeadlinesPageInner() {
       return direction === 'IN' || direction === 'OUT' ? direction : null;
     },
   );
+  const [hideIncoming, setHideIncoming] = useState(false);
+  const [hideOutgoing, setHideOutgoing] = useState(false);
   const scope = useArchiveScope();
   const filters = useArchiveListFilters();
   const [data, setData] = useState<Member[]>([]);
@@ -220,6 +225,18 @@ function ArchiveDeadlinesPageInner() {
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
+    // Hide both sides → no typology pills and no rows.
+    if (hideIncoming && hideOutgoing) {
+      setTotal(0);
+      setData([]);
+      setSelectedId(null);
+      setSelectedRows(new Map());
+      setLoading(false);
+      return;
+    }
+    const listDirection =
+      selectedDirection ??
+      (hideIncoming ? 'OUT' : hideOutgoing ? 'IN' : undefined);
     try {
       const res = await fetchClubArchive('deadlines', {
         page,
@@ -229,7 +246,7 @@ function ArchiveDeadlinesPageInner() {
         ...scope.filters,
         ...filters.applied,
         procedureType,
-        direction: selectedDirection ?? undefined,
+        direction: listDirection,
       });
       setTotal(res.total);
       setData(
@@ -265,6 +282,8 @@ function ArchiveDeadlinesPageInner() {
     filters.applied,
     procedureType,
     selectedDirection,
+    hideIncoming,
+    hideOutgoing,
     requestPassword,
     openEdit,
     performDelete,
@@ -279,7 +298,25 @@ function ArchiveDeadlinesPageInner() {
     setSelectedId(null);
     setSelectedRows(new Map());
     setSelectionError('');
-  }, [filters.applied, scope.filters, procedureType, selectedDirection]);
+  }, [filters.applied, scope.filters, procedureType, selectedDirection, hideIncoming, hideOutgoing]);
+
+  function applyHideIncoming(hidden: boolean) {
+    setHideIncoming(hidden);
+    if (!hidden) return;
+    if (selectedDirection === 'IN') setSelectedDirection(null);
+    if (procedureType && DEADLINE_INCOMING_TYPES.has(procedureType)) {
+      setProcedureType(undefined);
+    }
+  }
+
+  function applyHideOutgoing(hidden: boolean) {
+    setHideOutgoing(hidden);
+    if (!hidden) return;
+    if (selectedDirection === 'OUT') setSelectedDirection(null);
+    if (procedureType && DEADLINE_OUTGOING_TYPES.has(procedureType)) {
+      setProcedureType(undefined);
+    }
+  }
 
   const checkedIds = useMemo(
     () => new Set(selectedRows.keys()),
@@ -351,6 +388,13 @@ function ArchiveDeadlinesPageInner() {
       return;
     }
     try {
+      if (hideIncoming && hideOutgoing) {
+        setSelectedRows(new Map());
+        return;
+      }
+      const listDirection =
+        selectedDirection ??
+        (hideIncoming ? 'OUT' : hideOutgoing ? 'IN' : undefined);
       const res = await fetchClubArchive('deadlines', {
         page: 1,
         pageSize: Math.max(total, pageSize),
@@ -359,7 +403,7 @@ function ArchiveDeadlinesPageInner() {
         ...scope.filters,
         ...filters.applied,
         procedureType,
-        direction: selectedDirection ?? undefined,
+        direction: listDirection,
       });
       setSelectedRows(
         new Map(
@@ -476,6 +520,10 @@ function ArchiveDeadlinesPageInner() {
             onSelectProcedureType={selectProcedureType}
             selectedDirection={selectedDirection}
             onSelectDirection={selectDirection}
+            hideIncoming={hideIncoming}
+            hideOutgoing={hideOutgoing}
+            onHideIncomingChange={applyHideIncoming}
+            onHideOutgoingChange={applyHideOutgoing}
           />
           <div className="flex flex-wrap items-end justify-between gap-2 border-b border-gray-200">
             <ProcedureArchiveTabs tabs={tabs} activeTab="deadlines" />
@@ -557,6 +605,8 @@ function ArchiveDeadlinesPageInner() {
         selectedId={selectedId}
         loading={loading}
         selectable
+        // Mandatory default: newest record creation first (Date column / Most recent).
+        defaultSort={{ key: 'insertDate', dir: 'desc' }}
         selectedIds={checkedIds}
         onToggleSelect={toggleSelect}
         onToggleSelectAll={toggleSelectAll}

@@ -4770,7 +4770,7 @@ model ShopProduct {
   hideFromShop          Boolean  @default(false)
   allowMultipleUnits    Boolean  @default(true)
   allowNonMembers       Boolean  @default(false)
-  sector                String   @default("Shop") @db.VarChar(32)
+  sector                String   @default("Shop") @db.VarChar(96)
   createdAt             DateTime @default(now())
   updatedAt             DateTime @updatedAt
 

@@ -69,7 +69,12 @@ function parseArchiveParams(
       return undefined;
     })(),
     toBeVerified: sp.get('toBeVerified') === '1',
-    includePaid: sp.get('includePaid') === '1' || sp.get('includePaid') === 'true',
+    includePaid: (() => {
+      const raw = sp.get('includePaid');
+      if (raw === '1' || raw === 'true') return true;
+      if (raw === '0' || raw === 'false') return false;
+      return undefined;
+    })(),
     expandDeadlines: sp.get('expandDeadlines') === '1' || sp.get('expandDeadlines') === 'true',
   };
 }

@@ -33,6 +33,11 @@ export type ArchiveQueryParams = {
   membershipStatus?: 'member' | 'pending' | 'not_member' | 'archived' | 'all';
   /** Archive of Payments: only payments still to be verified. */
   toBeVerified?: boolean;
+  /**
+   * When false, drop settled rows (rest ≈ 0). Used by Archive of Sellings
+   * "Hide paid". Undefined keeps current list behaviour (show all).
+   */
+  includePaid?: boolean;
 };
 
 export type PaginatedArchive<T> = {
@@ -73,13 +78,36 @@ function applyFilters(
   let result = [...items];
   const search = params.search?.trim().toLowerCase();
   if (search) {
-    result = result.filter((row) =>
-      Object.values(row).some((v) =>
-        String(v ?? '')
-          .toLowerCase()
-          .includes(search),
-      ),
-    );
+    // Prefer visible text columns (incl. Sector=`casual`, Receipt=`service`) so
+    // Filter matches what operators see in the grid, then fall back to other scalars.
+    const textKeys = [
+      'name',
+      'typology',
+      'casual',
+      'service',
+      'course',
+      'category',
+      'operator',
+      'status',
+      'notes',
+      'description',
+    ] as const;
+    result = result.filter((row) => {
+      if (
+        textKeys.some((key) =>
+          String(row[key] ?? '')
+            .toLowerCase()
+            .includes(search),
+        )
+      ) {
+        return true;
+      }
+      return Object.entries(row).some(([key, value]) => {
+        if ((textKeys as readonly string[]).includes(key)) return false;
+        if (value == null || typeof value === 'object') return false;
+        return String(value).toLowerCase().includes(search);
+      });
+    });
   }
   if (params.fromDate) {
     result = result.filter((row) => {

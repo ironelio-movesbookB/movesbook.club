@@ -57,26 +57,33 @@ export async function registrationLongText(
 
 type OriginRequest = Parameters<typeof resolvePublicOrigin>[0];
 
-/** Base URL for payment returns and activation links (keeps localhost while developing). */
+/**
+ * Base URL for payment / activation / share links.
+ * Production: never emit localhost — use the request public host (multi-domain)
+ * or env fallback via resolvePublicOrigin.
+ * Development only: keep localhost so local pay links stay on this machine.
+ */
 export function registrationOrigin(request: OriginRequest): string {
   const own = request.nextUrl.origin.replace(/\/$/, '');
-  // Always keep the local app origin in development — even if a proxy sets
-  // x-forwarded-host (that used to rewrite pay links to movesbook.com).
-  if (isLocalOrigin(own)) return own;
+  const isDev = process.env.NODE_ENV !== 'production';
 
-  const forwardedHost = request.headers.get('x-forwarded-host')?.split(',')[0]?.trim();
-  if (
-    forwardedHost &&
-    (/^localhost(:\d+)?$/i.test(forwardedHost) || /^127\.0\.0\.1(:\d+)?$/i.test(forwardedHost))
-  ) {
-    const proto = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim() || 'http';
-    return `${proto}://${forwardedHost}`.replace(/\/$/, '');
-  }
+  if (isDev && isLocalOrigin(own)) return own;
 
-  const host = request.headers.get('host')?.trim();
-  if (host && (/^localhost(:\d+)?$/i.test(host) || /^127\.0\.0\.1(:\d+)?$/i.test(host))) {
-    const proto = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim() || 'http';
-    return `${proto}://${host}`.replace(/\/$/, '');
+  if (isDev) {
+    const forwardedHost = request.headers.get('x-forwarded-host')?.split(',')[0]?.trim();
+    if (
+      forwardedHost &&
+      (/^localhost(:\d+)?$/i.test(forwardedHost) || /^127\.0\.0\.1(:\d+)?$/i.test(forwardedHost))
+    ) {
+      const proto = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim() || 'http';
+      return `${proto}://${forwardedHost}`.replace(/\/$/, '');
+    }
+
+    const host = request.headers.get('host')?.trim();
+    if (host && (/^localhost(:\d+)?$/i.test(host) || /^127\.0\.0\.1(:\d+)?$/i.test(host))) {
+      const proto = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim() || 'http';
+      return `${proto}://${host}`.replace(/\/$/, '');
+    }
   }
 
   return resolvePublicOrigin(request);

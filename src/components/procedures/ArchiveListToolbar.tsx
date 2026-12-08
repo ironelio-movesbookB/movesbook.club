@@ -32,6 +32,8 @@ type Props = {
   paginationTrailing?: ReactNode;
   /** Optional archive-specific filter shown after Search. */
   additionalFilter?: ReactNode;
+  /** Override the Search input placeholder. */
+  searchPlaceholder?: string;
   /** Place Order before Search for archives that need ordering first. */
   orderFirst?: boolean;
   selectedCount?: number;
@@ -65,6 +67,7 @@ export default function ArchiveListToolbar({
   pagination,
   paginationTrailing,
   additionalFilter,
+  searchPlaceholder = 'Name, typology, notes...',
   orderFirst = false,
   selectedCount,
   onDeleteSelected,
@@ -123,7 +126,7 @@ export default function ArchiveListToolbar({
                   className={inputClass}
                   value={values.search}
                   onChange={(e) => onChange({ search: e.target.value })}
-                  placeholder="Name, typology, notes..."
+                  placeholder={searchPlaceholder}
                 />
               </label>
               {additionalFilter}

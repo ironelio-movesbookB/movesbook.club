@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { clubApiFetch } from '@/lib/club/servicePurchasesClient';
 import {
   buildMemberDisplayName,
@@ -251,8 +252,9 @@ export default function TaxDocumentModal({
     updateForm(applyVatToForm(form, total, form.vatPercentage));
   }
 
-  async function handleSave(e: React.FormEvent) {
-    e.preventDefault();
+  async function handleSave(e?: React.FormEvent | React.MouseEvent) {
+    e?.preventDefault();
+    e?.stopPropagation();
     if (!form) return;
 
     setSaving(true);
@@ -279,8 +281,14 @@ export default function TaxDocumentModal({
     }
   }
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+  // Portal + no nested <form>: parent payment forms often wrap this modal; a nested
+  // form's submit is treated as the outer Save payment and clears Payment IN.
+  const modal = (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+      onMouseDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+    >
       <div className="w-full max-w-2xl rounded-lg bg-white shadow-xl border border-gray-200">
         <div className="flex items-center justify-between border-b px-4 py-3">
           <h3 className="text-lg font-semibold text-gray-800">{title}</h3>
@@ -297,7 +305,7 @@ export default function TaxDocumentModal({
         {loading || !form ? (
           <div className="p-6 text-sm text-gray-600">Loading document settings...</div>
         ) : (
-          <form onSubmit={handleSave} className="p-4 space-y-3 max-h-[80vh] overflow-y-auto">
+          <div className="p-4 space-y-3 max-h-[80vh] overflow-y-auto">
             {!hideMemberName && (
               <div className="grid grid-cols-1 md:grid-cols-4 gap-3 items-center">
                 <span className="text-sm text-gray-600 md:text-right">Member</span>
@@ -504,8 +512,9 @@ export default function TaxDocumentModal({
 
             <div className="flex justify-center gap-3 pt-2">
               <button
-                type="submit"
+                type="button"
                 disabled={saving}
+                onClick={(e) => void handleSave(e)}
                 className="px-5 py-2 bg-red-700 text-white rounded hover:bg-red-800 text-sm disabled:opacity-50"
               >
                 {saving ? 'Saving...' : saveLabel}
@@ -518,9 +527,12 @@ export default function TaxDocumentModal({
                 Cancel
               </button>
             </div>
-          </form>
+          </div>
         )}
       </div>
     </div>
   );
+
+  if (typeof document === 'undefined') return null;
+  return createPortal(modal, document.body);
 }

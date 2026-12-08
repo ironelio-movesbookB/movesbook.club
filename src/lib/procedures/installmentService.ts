@@ -1,6 +1,6 @@
 import { prisma } from '@/lib/prisma';
 import type { Prisma } from '@prisma/client';
-import { decimalToNumber, PROCEDURE_TYPE_CODES } from './types';
+import { decimalToNumber } from './types';
 
 export type InstallmentDto = {
   id: string;
@@ -359,10 +359,9 @@ export async function reconcileInstallmentsWithRecord(
   });
   if (rows.length === 0) return;
 
-  if (
-    record.procedureType.code === PROCEDURE_TYPE_CODES.EXPENSE &&
-    rows.length === 1
-  ) {
+  // One deadline: always mirror the parent record. Discount / line edits change total
+  // without a payment — treating the missing rest as "paid" would leave Cost stuck high.
+  if (rows.length === 1) {
     const paid = roundMoney(decimalToNumber(record.paidAmount as never));
     const rowPaid = decimalToNumber(rows[0].paid as never);
     const rowBalance = decimalToNumber(rows[0].balance as never);
