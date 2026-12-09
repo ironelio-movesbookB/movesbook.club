@@ -106,3 +106,7 @@ data/long-text-keys.json
 
 /private_uploads/tactical-actions/
 config.bat
+
+# Local environment files (secrets): never commit them
+.env
+.env.local
