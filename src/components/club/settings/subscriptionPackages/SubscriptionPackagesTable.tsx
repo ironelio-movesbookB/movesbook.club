@@ -30,6 +30,8 @@ import {
 import { authFetch, formatMoney, type PackageService, type PackageTableRow, type SubscriptionReference } from './types';
 import StatusToast, { type Toast } from './StatusToast';
 import ShareChannelModal from './ShareChannelModal';
+import ShareScopeChoice, { shareScopeTitle, type ShareScope } from './ShareScopeChoice';
+import { openServiceLinkPopup, serviceLink } from '@/lib/serviceLink';
 
 /** Club banner of the shared view (same as the hero of the club website). */
 type ClubBanner = {
@@ -82,7 +84,7 @@ export default function SubscriptionPackagesTable({ mode, fromPricelistId, share
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [activePackageId, setActivePackageId] = useState<string | null>(null);
-  const [shareLink, setShareLink] = useState<string | null>(null);
+  const [getLinkOpen, setGetLinkOpen] = useState(false);
   const [reordering, setReordering] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
   const [banner, setBanner] = useState<ClubBanner | null>(null);
@@ -122,7 +124,7 @@ export default function SubscriptionPackagesTable({ mode, fromPricelistId, share
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
-      setShareLink(null);
+      setGetLinkOpen(false);
       setShareOpen(false);
     };
     document.addEventListener('keydown', onKey);
@@ -262,33 +264,28 @@ export default function SubscriptionPackagesTable({ mode, fromPricelistId, share
     }
   };
 
-  const generateLink = async () => {
-    setToast({ type: 'info', message: 'Generating shareable link...' });
-    try {
-      const response = await authFetch<{ link: string }>('/api/club/settings/subscription-packages', {
-        method: 'POST',
-        body: JSON.stringify({ action: 'share-link' })
-      });
-      setShareLink(linkWithTypology(response.link, currentTypology?.id ?? ''));
-      setToast({ type: 'success', message: 'Shareable link generated' });
-    } catch (e) {
-      setToast({ type: 'error', message: e instanceof Error ? `Error generating link: ${e.message}` : 'Error generating link' });
-    }
-  };
-
-  /** Share: same link as "Get link", on the course shown. */
-  const createShareLink = async () => {
+  /**
+   * "Share" / "Get link": signed link of only the course shown (the server keeps the course in the signature,
+   * so the link cannot be changed to show the others) or of all the courses (opening on the course shown).
+   */
+  const createShareLink = async (scope: ShareScope) => {
+    const typologyId = currentTypology?.id ?? '';
     const response = await authFetch<{ link: string; clubName?: string }>('/api/club/settings/subscription-packages', {
       method: 'POST',
-      body: JSON.stringify({ action: 'share-link' })
+      body: JSON.stringify({ action: 'share-link', scope, typologyId: scope === 'current' ? typologyId : '' })
     });
-    return { link: linkWithTypology(response.link, currentTypology?.id ?? ''), clubName: response.clubName };
+    return { link: linkWithTypology(response.link, typologyId), clubName: response.clubName };
   };
 
-  const mailShareLink = async (email: string, link: string) => {
+  const mailShareLink = async (email: string, link: string, scope: ShareScope) => {
     await authFetch('/api/club/settings/subscription-packages', {
       method: 'POST',
-      body: JSON.stringify({ action: 'share-mail', email, link, typologyName: currentTypology?.name ?? '' })
+      body: JSON.stringify({
+        action: 'share-mail',
+        email,
+        link,
+        typologyName: scope === 'all' ? 'all the courses' : currentTypology?.name ?? ''
+      })
     });
   };
 
@@ -338,7 +335,7 @@ export default function SubscriptionPackagesTable({ mode, fromPricelistId, share
               <button type="button" onClick={() => setShareOpen(true)} className="text-yellow-300 hover:underline">
                 Share
               </button>
-              <button type="button" onClick={generateLink} className="hover:underline">
+              <button type="button" onClick={() => setGetLinkOpen(true)} className="hover:underline">
                 Get link
               </button>
               {fromPricelistId && (
@@ -379,6 +376,7 @@ export default function SubscriptionPackagesTable({ mode, fromPricelistId, share
                             Subscription
                             <br />
                             of reference
+                            <span className="block text-xs font-normal">included in the package</span>
                           </th>
                           <th className="sticky top-0 z-20 min-w-[110px] bg-gray-100 px-3 py-3 text-center font-bold text-red-600">
                             Total cost
@@ -493,11 +491,19 @@ export default function SubscriptionPackagesTable({ mode, fromPricelistId, share
         .package-feature-html .media-embed iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
       `}</style>
 
-      {shareLink && <ShareLinkModal link={shareLink} onClose={() => setShareLink(null)} />}
+      {getLinkOpen && (
+        <ShareLinkModal
+          courseName={currentTypology?.name ?? ''}
+          coursesCount={typologies.length}
+          createLink={async (scope) => (await createShareLink(scope)).link}
+          onClose={() => setGetLinkOpen(false)}
+        />
+      )}
 
       {shareOpen && (
         <ShareChannelModal
           typologyName={currentTypology?.name ?? ''}
+          coursesCount={typologies.length}
           onClose={() => setShareOpen(false)}
           createLink={createShareLink}
           mailLink={mailShareLink}
@@ -608,6 +614,12 @@ function PackageRow({
     disabled: !draggable
   });
   const selected = new Set(pkg.serviceIds);
+  /** What the subscription + the included Special Services would cost one by one (same total as the Subscription package tab). */
+  const theoreticalCost =
+    (pkg.reference.cost || 0) +
+    services
+      .filter((s) => selected.has(s.id))
+      .reduce((sum, s) => sum + (Number(String(s.cost || s.actualCost || '').replace(',', '.')) || 0), 0);
 
   return (
     <tr
@@ -643,7 +655,14 @@ function PackageRow({
       </td>
       <td className="px-3 py-5 text-center text-lg font-bold text-[#52a962]">
         {pkg.totalCost != null ? (
-          `${pkg.totalCost.toFixed(2)} ${currency}`
+          <>
+            {`${pkg.totalCost.toFixed(2)} ${currency}`}
+            {theoreticalCost > pkg.totalCost && (
+              <span className="mt-1 block text-xs font-normal text-red-600">
+                instead of <span className="line-through">{formatMoney(theoreticalCost, currency)}</span>
+              </span>
+            )}
+          </>
         ) : (
           <span className="text-sm font-normal text-gray-400" title="Type the package cost in the Subscription package tab">
             —
@@ -697,29 +716,6 @@ function ReferenceCell({ reference, currency }: { reference: SubscriptionReferen
       {accesses && <div className="text-xs font-semibold text-red-600">{accesses}</div>}
     </div>
   );
-}
-
-/** Absolute http(s) URL of the service link ("www.x.com" gets https), or null. */
-function serviceLink(value: string): string | null {
-  const raw = (value || '').trim();
-  if (!raw) return null;
-  const candidate = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
-  try {
-    const url = new URL(candidate);
-    return url.protocol === 'http:' || url.protocol === 'https:' ? url.toString() : null;
-  } catch {
-    return null;
-  }
-}
-
-/** Opens the service link in a separate popup window (not a tab of the current one). */
-function openServiceLinkPopup(url: string) {
-  const width = Math.min(1100, Math.round(window.screen.availWidth * 0.8));
-  const height = Math.min(800, Math.round(window.screen.availHeight * 0.8));
-  const left = Math.max(0, Math.round((window.screen.availWidth - width) / 2));
-  const top = Math.max(0, Math.round((window.screen.availHeight - height) / 2));
-  const popup = window.open(url, 'service-link', `popup=yes,width=${width},height=${height},left=${left},top=${top}`);
-  if (popup) popup.opener = null;
 }
 
 function ServiceHeader({ service, editable }: { service: PackageService; editable: boolean }) {
@@ -832,8 +828,41 @@ function toYouTubeEmbed(url: string): string | null {
   }
 }
 
-function ShareLinkModal({ link, onClose }: { link: string; onClose: () => void }) {
+/** "Get link": choose what the link includes, create it, then copy it. */
+function ShareLinkModal({
+  courseName,
+  coursesCount,
+  createLink,
+  onClose
+}: {
+  courseName: string;
+  coursesCount: number;
+  createLink: (scope: ShareScope) => Promise<string>;
+  onClose: () => void;
+}) {
+  const [scope, setScope] = useState<ShareScope>('current');
+  const [link, setLink] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+
+  const create = async () => {
+    setCreating(true);
+    setError('');
+    try {
+      setLink(await createLink(scope));
+    } catch (e) {
+      setError(e instanceof Error ? `Error generating link: ${e.message}` : 'Error generating link');
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const changeScope = (next: ShareScope) => {
+    setScope(next);
+    setLink('');
+    setMessage('');
+  };
 
   const copy = async () => {
     try {
@@ -855,7 +884,28 @@ function ShareLinkModal({ link, onClose }: { link: string; onClose: () => void }
           </button>
         </div>
         <div className="space-y-3 p-5 text-sm">
-          <p>Share this link with anyone to let them view this subscription packages table:</p>
+          <ShareScopeChoice
+            value={scope}
+            onChange={changeScope}
+            courseName={courseName}
+            coursesCount={coursesCount}
+            disabled={creating}
+          />
+          {!link ? (
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={create}
+                disabled={creating}
+                className="inline-flex items-center gap-2 rounded-md bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
+              >
+                {creating && <Loader2 className="h-4 w-4 animate-spin" />}
+                Create the link
+              </button>
+            </div>
+          ) : (
+          <>
+          <p>Share this link with anyone to let them view the {shareScopeTitle(scope, courseName)}:</p>
           <div className="flex">
             <input
               readOnly
@@ -874,6 +924,9 @@ function ShareLinkModal({ link, onClose }: { link: string; onClose: () => void }
             </button>
           </div>
           <p className="h-5 text-right text-green-600">{message}</p>
+          </>
+          )}
+          {error && <p className="text-red-600">{error}</p>}
           <p className="text-gray-500">This link will expire in 30 days.</p>
         </div>
       </div>

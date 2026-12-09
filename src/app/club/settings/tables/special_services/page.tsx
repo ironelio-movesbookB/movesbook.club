@@ -25,6 +25,7 @@ import {
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
+  ExternalLink,
   GripVertical,
   ImagePlus,
   Loader2,
@@ -35,6 +36,7 @@ import {
   X
 } from 'lucide-react';
 import TablesTabs from '@/components/club-settings/TablesTabs';
+import { openServiceLinkPopup, serviceLink } from '@/lib/serviceLink';
 
 type SectorOption = {
   id: string;
@@ -170,10 +172,11 @@ function ServiceTableHead({
 }) {
   return (
     <tr className="border-b border-gray-200 bg-gray-100 text-left text-xs uppercase tracking-wide text-gray-600">
-      <th className="w-52 px-4 py-3">
+      <th className="w-32 px-4 py-3">
         <SortHeader label="Sector" active={sortKey === 'sector'} direction={sortDirection} onClick={() => onSort('sector')} />
       </th>
-      <th className="w-28 px-4 py-3">Image</th>
+      <th className="w-28 px-2 py-3">Image</th>
+      <th className="w-16 px-2 py-3 text-center">Link</th>
       <th className="w-24 px-4 py-3 text-center">How many</th>
       <th className="px-4 py-3">
         <SortHeader label="Service" active={sortKey === 'service'} direction={sortDirection} onClick={() => onSort('service')} />
@@ -698,7 +701,7 @@ export default function ClubTablesSpecialServicesPage() {
                   <tbody>
                     {pageItems.length === 0 ? (
                       <tr>
-      <td colSpan={8} className="px-4 py-16 text-center text-gray-500">
+      <td colSpan={9} className="px-4 py-16 text-center text-gray-500">
         No special services found.
       </td>
     </tr>
@@ -724,7 +727,7 @@ export default function ClubTablesSpecialServicesPage() {
 <tbody>
   {pageItems.length === 0 ? (
     <tr>
-      <td colSpan={8} className="px-4 py-16 text-center text-gray-500">
+      <td colSpan={9} className="px-4 py-16 text-center text-gray-500">
         No special services found.
       </td>
     </tr>
@@ -750,7 +753,7 @@ export default function ClubTablesSpecialServicesPage() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-gray-950/45 px-4 py-6" role="dialog" aria-modal="true">
           <form onSubmit={saveDraft} className="w-full max-w-2xl rounded-md bg-white shadow-xl">
             <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4">
-              <h2 className="text-lg font-semibold text-gray-950">{draft.id ? 'Edit service' : 'Add service'}</h2>
+              <h2 className="text-lg font-semibold text-gray-950">{draft.id ? 'Edit Special Service' : 'Add Special Service'}</h2>
               <button type="button" onClick={closeModal} className="rounded p-1 text-gray-500 hover:bg-gray-100" aria-label="Close">
                 <X className="h-5 w-5" />
               </button>
@@ -857,9 +860,24 @@ export default function ClubTablesSpecialServicesPage() {
                     setFieldErrors((current) => ({ ...current, videoUrl: undefined }));
                   }}
                 />
-                <span className="mt-1 block text-xs text-gray-500">
-                  Opened in a new popup window when the image is clicked in the Subscription Packages table.
-                </span>
+                <div className="mt-1 flex items-start justify-between gap-3">
+                  <span className="text-xs text-gray-500">
+                    Opened in a new popup window when the image is clicked in the Subscription Packages table.
+                  </span>
+                  <button
+                    type="button"
+                    disabled={!serviceLink(draft.videoUrl)}
+                    onClick={() => {
+                      const link = serviceLink(draft.videoUrl);
+                      if (link) openServiceLinkPopup(link);
+                    }}
+                    title={serviceLink(draft.videoUrl) ? 'Open the URL in a popup window' : 'Type a valid URL first'}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-gray-300 px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    Preview
+                  </button>
+                </div>
               </div>
 
               <div className="rounded-md border border-gray-200 bg-gray-50 p-3 md:row-span-2">
@@ -986,6 +1004,7 @@ function ServiceTableCells({
   onEdit: () => void;
   onDelete: () => void;
 }) {
+  const link = serviceLink(item.videoUrl);
   return (
     <>
       <td className="px-4 py-4">
@@ -993,7 +1012,7 @@ function ServiceTableCells({
           {item.sectorName}
         </span>
       </td>
-      <td className="px-4 py-4">
+      <td className="px-2 py-4">
         {item.imageUrl ? (
           <Image
             src={item.imageUrl}
@@ -1007,6 +1026,25 @@ function ServiceTableCells({
           <div className="flex h-14 w-20 items-center justify-center rounded-md border border-dashed border-gray-300 bg-gray-50 text-[11px] font-medium text-gray-400">
             No image
           </div>
+        )}
+      </td>
+      <td className="px-2 py-4 text-center">
+        {link ? (
+          <a
+            href={link}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(event) => {
+              event.preventDefault();
+              openServiceLinkPopup(link);
+            }}
+            title={link}
+            className="font-medium text-blue-600 underline hover:text-blue-800"
+          >
+            Link
+          </a>
+        ) : (
+          <span className="text-gray-300">—</span>
         )}
       </td>
       <td className="px-4 py-4 text-center font-semibold text-gray-900">

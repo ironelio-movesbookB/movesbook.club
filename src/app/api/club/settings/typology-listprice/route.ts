@@ -242,6 +242,8 @@ async function fetchListpriceById(id: string, userIds: string[], clubId: string 
   return rows[0] ?? null;
 }
 
+// Subscription names are NOT unique: different courses can have list prices with the same name,
+// so saving does not check them. This is only used to give a copy a free name ("X copy", "X copy 2", ...).
 async function hasDuplicateName(name: string, userIds: string[], excludeId?: string) {
   const table = await getListpriceTable();
   const userPlaceholders = userIds.map(() => '?').join(',');
@@ -399,12 +401,6 @@ export async function POST(request: NextRequest) {
     if (Object.keys(fieldErrors).length > 0) {
       return NextResponse.json({ error: 'Validation failed', fieldErrors }, { status: 400 });
     }
-    if (await hasDuplicateName(form.subscriptionName, context.userIds)) {
-      return NextResponse.json({
-        error: 'Validation failed',
-        fieldErrors: { subscriptionName: 'This subscription name already exists.' }
-      }, { status: 400 });
-    }
     const id = await insertListprice(form, context.userIds, context.club?.id ?? null);
     if (!id) return NextResponse.json({ error: 'Create failed' }, { status: 500 });
     return NextResponse.json({ success: true, id });
@@ -428,12 +424,6 @@ export async function PUT(request: NextRequest) {
     const fieldErrors = validateForm(form);
     if (Object.keys(fieldErrors).length > 0) {
       return NextResponse.json({ error: 'Validation failed', fieldErrors }, { status: 400 });
-    }
-    if (await hasDuplicateName(form.subscriptionName, context.userIds, id)) {
-      return NextResponse.json({
-        error: 'Validation failed',
-        fieldErrors: { subscriptionName: 'This subscription name already exists.' }
-      }, { status: 400 });
     }
     await updateListprice(id, form, context.userIds, context.club?.id ?? null);
     return NextResponse.json({ success: true, id });

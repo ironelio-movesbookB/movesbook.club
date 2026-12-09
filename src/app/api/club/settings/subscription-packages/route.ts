@@ -115,7 +115,9 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: true, emailed: true });
     }
 
-    const { data, token } = createShareToken(context);
+    // "Only the current Special Packages": the course is kept in the signed data.
+    const onlyTypologyId = body?.scope === 'current' ? text(body.typologyId).slice(0, 64) : '';
+    const { data, token } = createShareToken(context, onlyTypologyId || null);
     const link = `${origin}/shared/subscription_packages?data=${encodeURIComponent(data)}&token=${encodeURIComponent(token)}`;
     return NextResponse.json({ success: true, link, clubName });
   } catch (error) {
