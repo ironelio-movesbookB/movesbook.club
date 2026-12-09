@@ -16,6 +16,7 @@ import { prisma } from '@/lib/prisma';
 import { sanitizeRichHtml } from '@/lib/sanitizeRichHtml';
 import { isHttpUrl } from '@/lib/news/ogpSponsors';
 import { MAX_ATTACHMENT_BYTES } from '@/lib/periodizationAttachments';
+import { ensureTacticalActionSchema } from './tacticalActionSchema';
 
 const MiB = 1024 * 1024;
 const MAX_PAYLOAD_BYTES = 200 * MiB;
@@ -94,8 +95,9 @@ export async function withTacticalWorkspace(
   request: NextRequest,
   run: (workspace: Workspace) => Promise<Response>,
 ) {
-  return withTacticalAccess(request, (access) => {
+  return withTacticalAccess(request, async (access) => {
     if ('coachIds' in access) throw new TacticalActionError('Forbidden', 403);
+    await ensureTacticalActionSchema();
     return run(access);
   });
 }
@@ -142,6 +144,7 @@ export function withTacticalActionAccess(
   run: (action: TacticalAction, assignedCoach: boolean, workspace: Workspace) => Promise<Response>,
 ) {
   return withTacticalAccess(request, async (access) => {
+    await ensureTacticalActionSchema();
     if (!('coachIds' in access)) return run(await findTacticalAction(access, id), false, access);
     const workspaceId = request.nextUrl.searchParams.get('teamId') ?? request.nextUrl.searchParams.get('clubId');
     const action = await prisma.tacticalAction.findFirst({
@@ -158,6 +161,7 @@ export function listAccessibleTacticalActions(request: NextRequest) {
   return withTacticalAccess(request, async (access) => {
     const coachId = request.nextUrl.searchParams.get('coachId');
     const assignedCoach = 'coachIds' in access;
+    await ensureTacticalActionSchema();
     const items = assignedCoach
       ? await prisma.tacticalAction.findMany({
           where: { coachId: { in: coachId === null ? access.coachIds : access.coachIds.filter((id) => id === coachId) } },

@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { ClubCoachError, getClubCoach } from '@/lib/club/clubCoachService';
 import { getBannerUrlFromEntityDescription, getLogoUrlFromEntityDescription } from '@/lib/entity/entityLogo';
 import { resolvePublicImageUrl } from '@/lib/profileImageUrl';
+import { ensureTacticalActionSchema } from './tacticalActionSchema';
 
 function signTacticalAction(id: string) {
   const secret = process.env.JWT_SECRET?.trim();
@@ -44,5 +45,6 @@ export async function findSharedTacticalAction(id: string, token: string) {
   if (!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id) || !/^[\w-]{43}$/.test(token)) return null;
   const signature = signTacticalAction(id);
   if (!signature || !timingSafeEqual(Buffer.from(signature), Buffer.from(token))) return null;
+  await ensureTacticalActionSchema();
   return prisma.tacticalAction.findUnique({ where: { id } });
 }
