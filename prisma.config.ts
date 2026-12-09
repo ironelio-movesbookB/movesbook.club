@@ -54,6 +54,13 @@ export default defineConfig({
       'faq_entry_pages',
       'faq_list_items',
       'faq_view_settings',
+      // Back Office "Subjects" — created at runtime by src/lib/subjects/subjectService.ts.
+      'subject_entries',
+      'subject_entry_sections',
+      'subject_entry_translations',
+      'subject_entry_pages',
+      'subject_list_items',
+      'subject_view_settings',
     ]
   }
 });
