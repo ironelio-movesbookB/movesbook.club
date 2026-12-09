@@ -112,6 +112,10 @@ function parsePackages(raw: unknown): AdvSpacePackageSetting[] {
       enabled: r.enabled !== false,
       days: Math.min(9999, Math.max(1, Math.round(Number(r.days)) || 365)),
       cost: money(r.cost),
+      maxDeadlines: Math.min(
+        9,
+        Math.max(1, Math.round(Number(r.maxDeadlines ?? r.max_deadlines)) || 3),
+      ),
     });
   }
   return ADV_SPACE_PACKAGE_SIZES.map(
@@ -121,6 +125,7 @@ function parsePackages(raw: unknown): AdvSpacePackageSetting[] {
         enabled: true,
         days: 365,
         cost: 0,
+        maxDeadlines: 3,
       },
   );
 }
@@ -243,17 +248,22 @@ export async function listAllAdvSpacePurchases(): Promise<AdvSpacePurchase[]> {
   return mapPurchases(rows);
 }
 
-/** Active capacity (max spaces among active non-expired purchases). */
+/**
+ * Display capacity = SUM of spaces from purchases that are:
+ * active + not expired + fully paid (Paid >= Cost).
+ * Unpaid packages never unlock carousel slots even if Activation is ON.
+ */
 export async function getActiveAdvSpaceCapacity(ws: Workspace): Promise<number> {
   const items = await listAdvSpacePurchases(ws);
   const today = todayYmd();
-  let max = 0;
+  let total = 0;
   for (const p of items) {
     if (!p.active) continue;
     if (p.dateEnd < today) continue;
-    if (p.spaces > max) max = p.spaces;
+    if (p.rest > 0.005) continue;
+    total += Math.max(0, p.spaces);
   }
-  return max;
+  return total;
 }
 
 export type PurchaseAdvSpaceInput = {
@@ -277,7 +287,11 @@ export async function purchaseAdvSpace(
   const pkg = settings.packages.find((p) => p.spaces === spaces && p.enabled);
   if (!pkg) throw new AdvSpaceError('This ADV package is not available', 400);
 
-  const deadlinesCount = Math.min(12, Math.max(1, Math.round(Number(input.deadlinesCount)) || 1));
+  const maxDeadlines = Math.min(9, Math.max(1, Math.round(Number(pkg.maxDeadlines)) || 3));
+  const deadlinesCount = Math.min(
+    maxDeadlines,
+    Math.max(1, Math.round(Number(input.deadlinesCount)) || 1),
+  );
   const dateStart = todayYmd();
   const dateEnd = addDaysYmd(dateStart, pkg.days);
   const id = randomUUID();
@@ -319,6 +333,92 @@ export async function purchaseAdvSpace(
   const created = list.find((p) => p.id === id);
   if (!created) throw new AdvSpaceError('Could not create the ADV purchase', 500);
   return created;
+}
+
+/** First unpaid installment of a purchase (for PayPal/Stripe / pay-later mail). */
+export async function getFirstUnpaidAdvPayment(
+  ws: Workspace,
+  purchaseId: string,
+): Promise<{ paymentId: string; amount: number; dueDate: string; spaces: number } | null> {
+  await ensureAdvSpaceTables();
+  const rows = await prisma.$queryRawUnsafe<
+    Array<{
+      id: string;
+      amount: unknown;
+      amount_paid: unknown;
+      due_date: Date | string;
+      spaces: number;
+      workspace_kind: string;
+      workspace_id: string;
+    }>
+  >(
+    `SELECT p.id, p.amount, p.amount_paid, p.due_date, a.spaces, a.workspace_kind, a.workspace_id
+     FROM adv_space_purchase_payments p
+     INNER JOIN adv_space_purchases a ON a.id = p.purchase_id
+     WHERE p.purchase_id = ?
+     ORDER BY p.due_date ASC, p.created_at ASC`,
+    purchaseId,
+  );
+  const row = rows.find(
+    (r) =>
+      r.workspace_kind === ws.kind &&
+      r.workspace_id === ws.id &&
+      money(r.amount) - money(r.amount_paid) > 0.005,
+  );
+  if (!row) return null;
+  return {
+    paymentId: row.id,
+    amount: Math.round((money(row.amount) - money(row.amount_paid)) * 100) / 100,
+    dueDate: dbYmd(row.due_date),
+    spaces: Number(row.spaces) || 0,
+  };
+}
+
+/**
+ * Create a club_member_online_payments row that settles an ADV installment when paid.
+ * Returns the public /pay/club/{id} path segment id.
+ */
+export async function createAdvSpaceOnlinePayLink(input: {
+  ws: Workspace;
+  purchaseId: string;
+  userId: string;
+  entityName: string;
+  memberName: string;
+  provider?: 'paypal' | 'stripe';
+  allowChoice?: boolean;
+}): Promise<{ onlinePaymentId: string; amountEur: number; description: string }> {
+  const unpaid = await getFirstUnpaidAdvPayment(input.ws, input.purchaseId);
+  if (!unpaid) throw new AdvSpaceError('No unpaid ADV installment', 400);
+  const { createMemberOnlinePayment } = await import('@/lib/club/memberOnlinePayments');
+  const description = `Purchase ADV spaces — ${packageLabel(unpaid.spaces)}`;
+  const payment = await createMemberOnlinePayment({
+    entityId: input.ws.id,
+    entityName: input.entityName,
+    memberUserId: input.userId,
+    memberName: input.memberName,
+    createdByUserId: input.userId,
+    provider: input.provider || 'paypal',
+    allowChoice: input.allowChoice !== false,
+    amountEur: unpaid.amount,
+    description,
+    settlement: [
+      {
+        procedureType: 'adv_space_purchase',
+        recordId: unpaid.paymentId,
+        amount: unpaid.amount,
+        payMode: 'pay_by_link',
+        operatorId: input.userId,
+        paymentDate: todayYmd(),
+        description,
+      },
+    ],
+    receipt: {
+      documentType: 'Tax receipt',
+      serviceName: description,
+      annotations: `ADV purchase ${input.purchaseId}`,
+    },
+  });
+  return { onlinePaymentId: payment.id, amountEur: unpaid.amount, description };
 }
 
 export async function setAdvSpacePurchaseActive(

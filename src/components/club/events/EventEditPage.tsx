@@ -389,12 +389,39 @@ export default function EventEditPage({ eventId }: Props) {
               value={profile.endDate}
               onChange={(e) => {
                 const endDate = e.target.value;
+                const prevEnd = profile.endDate;
                 setProfile((p) => ({
                   ...p,
                   endDate,
                   subscriptionCloseDate:
                     !p.subscriptionCloseDate || p.subscriptionCloseDate === p.endDate ? endDate : p.subscriptionCloseDate,
                 }));
+                setSubevents((subs) => {
+                  const next = subs.map((sub) => {
+                    const empty = !sub.endDate?.trim();
+                    const matchedMain = Boolean(prevEnd && sub.endDate === prevEnd);
+                    const behindMain = Boolean(endDate && sub.endDate < endDate);
+                    if (empty || matchedMain || behindMain) return { ...sub, endDate };
+                    return sub;
+                  });
+                  if (id) {
+                    void (async () => {
+                      for (const sub of next) {
+                        const old = subs.find((s) => s.id === sub.id);
+                        if (!old || old.endDate === sub.endDate) continue;
+                        try {
+                          await eventApi<{ event: ClubEvent }>(`/${id}/children`, {
+                            method: 'POST',
+                            body: JSON.stringify({ kind: 'subevent', subevent: sub }),
+                          });
+                        } catch {
+                          /* keep local cascade; user can fix on save */
+                        }
+                      }
+                    })();
+                  }
+                  return next;
+                });
               }}
             />
           </Field>

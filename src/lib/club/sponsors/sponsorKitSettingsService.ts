@@ -27,6 +27,14 @@ type SettingsRow = {
   contract_max_deadlines?: number | null;
   contract_every_days?: number | null;
   contract_total_cost?: unknown;
+  contract1_duration_days?: number | null;
+  contract1_max_deadlines?: number | null;
+  contract1_every_days?: number | null;
+  contract1_total_cost?: unknown;
+  contract2_duration_days?: number | null;
+  contract2_max_deadlines?: number | null;
+  contract2_every_days?: number | null;
+  contract2_total_cost?: unknown;
 };
 
 async function ensureKitSettingsTables(): Promise<void> {
@@ -61,6 +69,14 @@ async function ensureKitSettingsTables(): Promise<void> {
   await ensureDbColumn('org_sponsor_settings', 'contract_max_deadlines INT NOT NULL DEFAULT 4');
   await ensureDbColumn('org_sponsor_settings', 'contract_every_days INT NOT NULL DEFAULT 90');
   await ensureDbColumn('org_sponsor_settings', 'contract_total_cost DECIMAL(12,2) NOT NULL DEFAULT 0');
+  await ensureDbColumn('org_sponsor_settings', 'contract1_duration_days INT NOT NULL DEFAULT 365');
+  await ensureDbColumn('org_sponsor_settings', 'contract1_max_deadlines INT NOT NULL DEFAULT 4');
+  await ensureDbColumn('org_sponsor_settings', 'contract1_every_days INT NOT NULL DEFAULT 90');
+  await ensureDbColumn('org_sponsor_settings', 'contract1_total_cost DECIMAL(12,2) NOT NULL DEFAULT 0');
+  await ensureDbColumn('org_sponsor_settings', 'contract2_duration_days INT NOT NULL DEFAULT 365');
+  await ensureDbColumn('org_sponsor_settings', 'contract2_max_deadlines INT NOT NULL DEFAULT 4');
+  await ensureDbColumn('org_sponsor_settings', 'contract2_every_days INT NOT NULL DEFAULT 90');
+  await ensureDbColumn('org_sponsor_settings', 'contract2_total_cost DECIMAL(12,2) NOT NULL DEFAULT 0');
   tablesReady = true;
 }
 
@@ -72,6 +88,10 @@ function money(value: unknown): number {
 function rowToSettings(row: SettingsRow | undefined): SponsorKitSettings {
   if (!row) return { ...DEFAULT_SPONSOR_KIT_SETTINGS };
   const slots = Number(row.user_homepage_slots);
+  const legacyDuration = Math.max(1, Number(row.contract_duration_days) || 365);
+  const legacyMax = Math.min(12, Math.max(1, Number(row.contract_max_deadlines) || 4));
+  const legacyEvery = Math.max(1, Number(row.contract_every_days) || 90);
+  const legacyCost = money(row.contract_total_cost);
   return {
     useBanner: Boolean(Number(row.use_banner)),
     gradientFrom: cleanHexColor(row.gradient_from, DEFAULT_GRADIENT_FROM),
@@ -81,10 +101,18 @@ function rowToSettings(row: SettingsRow | undefined): SponsorKitSettings {
     membersAppPosition: row.members_app_position === 'top' ? 'top' : 'bottom',
     contractHtml1: String(row.contract_html_1 ?? ''),
     contractHtml2: String(row.contract_html_2 ?? ''),
-    contractDurationDays: Math.max(1, Number(row.contract_duration_days) || 365),
-    contractMaxDeadlines: Math.min(12, Math.max(1, Number(row.contract_max_deadlines) || 4)),
-    contractEveryDays: Math.max(1, Number(row.contract_every_days) || 90),
-    contractTotalCost: money(row.contract_total_cost),
+    contract1DurationDays: Math.max(1, Number(row.contract1_duration_days) || legacyDuration),
+    contract1MaxDeadlines: Math.min(12, Math.max(1, Number(row.contract1_max_deadlines) || legacyMax)),
+    contract1EveryDays: Math.max(1, Number(row.contract1_every_days) || legacyEvery),
+    contract1TotalCost: money(row.contract1_total_cost ?? legacyCost),
+    contract2DurationDays: Math.max(1, Number(row.contract2_duration_days) || legacyDuration),
+    contract2MaxDeadlines: Math.min(12, Math.max(1, Number(row.contract2_max_deadlines) || legacyMax)),
+    contract2EveryDays: Math.max(1, Number(row.contract2_every_days) || legacyEvery),
+    contract2TotalCost: money(row.contract2_total_cost ?? legacyCost),
+    contractDurationDays: legacyDuration,
+    contractMaxDeadlines: legacyMax,
+    contractEveryDays: legacyEvery,
+    contractTotalCost: legacyCost,
   };
 }
 
@@ -93,7 +121,9 @@ export async function getSponsorKitSettings(ws: SponsorWorkspace): Promise<Spons
   const rows = await prisma.$queryRawUnsafe<SettingsRow[]>(
     `SELECT use_banner, gradient_from, gradient_to, report_interval_days, user_homepage_slots, members_app_position,
             contract_html_1, contract_html_2, contract_duration_days, contract_max_deadlines,
-            contract_every_days, contract_total_cost
+            contract_every_days, contract_total_cost,
+            contract1_duration_days, contract1_max_deadlines, contract1_every_days, contract1_total_cost,
+            contract2_duration_days, contract2_max_deadlines, contract2_every_days, contract2_total_cost
      FROM org_sponsor_settings WHERE workspace_kind = ? AND workspace_id = ? LIMIT 1`,
     ws.kind,
     ws.id,
@@ -108,9 +138,12 @@ export async function saveSponsorKitSettings(
   await ensureKitSettingsTables();
   const current = await getSponsorKitSettings(ws);
   const days = Math.round(Number(input.reportIntervalDays ?? current.reportIntervalDays));
-  const duration = Math.round(Number(input.contractDurationDays ?? current.contractDurationDays));
-  const maxDeadlines = Math.round(Number(input.contractMaxDeadlines ?? current.contractMaxDeadlines));
-  const everyDays = Math.round(Number(input.contractEveryDays ?? current.contractEveryDays));
+  const c1Duration = Math.round(Number(input.contract1DurationDays ?? current.contract1DurationDays));
+  const c1Max = Math.round(Number(input.contract1MaxDeadlines ?? current.contract1MaxDeadlines));
+  const c1Every = Math.round(Number(input.contract1EveryDays ?? current.contract1EveryDays));
+  const c2Duration = Math.round(Number(input.contract2DurationDays ?? current.contract2DurationDays));
+  const c2Max = Math.round(Number(input.contract2MaxDeadlines ?? current.contract2MaxDeadlines));
+  const c2Every = Math.round(Number(input.contract2EveryDays ?? current.contract2EveryDays));
   const next: SponsorKitSettings = {
     useBanner: input.useBanner !== false,
     gradientFrom: cleanHexColor(input.gradientFrom ?? current.gradientFrom, DEFAULT_GRADIENT_FROM),
@@ -121,20 +154,29 @@ export async function saveSponsorKitSettings(
       (input.membersAppPosition ?? current.membersAppPosition) === 'top' ? 'top' : 'bottom',
     contractHtml1: String(input.contractHtml1 ?? current.contractHtml1),
     contractHtml2: String(input.contractHtml2 ?? current.contractHtml2),
-    contractDurationDays: Number.isFinite(duration) ? Math.max(1, duration) : 365,
-    contractMaxDeadlines: Number.isFinite(maxDeadlines)
-      ? Math.min(12, Math.max(1, maxDeadlines))
-      : 4,
-    contractEveryDays: Number.isFinite(everyDays) ? Math.max(1, everyDays) : 90,
-    contractTotalCost: money(input.contractTotalCost ?? current.contractTotalCost),
+    contract1DurationDays: Number.isFinite(c1Duration) ? Math.max(1, c1Duration) : 365,
+    contract1MaxDeadlines: Number.isFinite(c1Max) ? Math.min(12, Math.max(1, c1Max)) : 4,
+    contract1EveryDays: Number.isFinite(c1Every) ? Math.max(1, c1Every) : 90,
+    contract1TotalCost: money(input.contract1TotalCost ?? current.contract1TotalCost),
+    contract2DurationDays: Number.isFinite(c2Duration) ? Math.max(1, c2Duration) : 365,
+    contract2MaxDeadlines: Number.isFinite(c2Max) ? Math.min(12, Math.max(1, c2Max)) : 4,
+    contract2EveryDays: Number.isFinite(c2Every) ? Math.max(1, c2Every) : 90,
+    contract2TotalCost: money(input.contract2TotalCost ?? current.contract2TotalCost),
+    contractDurationDays: Number.isFinite(c1Duration) ? Math.max(1, c1Duration) : 365,
+    contractMaxDeadlines: Number.isFinite(c1Max) ? Math.min(12, Math.max(1, c1Max)) : 4,
+    contractEveryDays: Number.isFinite(c1Every) ? Math.max(1, c1Every) : 90,
+    contractTotalCost: money(input.contract1TotalCost ?? current.contract1TotalCost),
   };
   await prisma.$executeRawUnsafe(
     `INSERT INTO org_sponsor_settings
        (workspace_kind, workspace_id, use_banner, gradient_from, gradient_to, report_interval_days,
         user_homepage_slots, members_app_position,
         contract_html_1, contract_html_2, contract_duration_days, contract_max_deadlines,
-        contract_every_days, contract_total_cost, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        contract_every_days, contract_total_cost,
+        contract1_duration_days, contract1_max_deadlines, contract1_every_days, contract1_total_cost,
+        contract2_duration_days, contract2_max_deadlines, contract2_every_days, contract2_total_cost,
+        updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON DUPLICATE KEY UPDATE use_banner = VALUES(use_banner), gradient_from = VALUES(gradient_from),
        gradient_to = VALUES(gradient_to), report_interval_days = VALUES(report_interval_days),
        user_homepage_slots = VALUES(user_homepage_slots), members_app_position = VALUES(members_app_position),
@@ -143,6 +185,14 @@ export async function saveSponsorKitSettings(
        contract_max_deadlines = VALUES(contract_max_deadlines),
        contract_every_days = VALUES(contract_every_days),
        contract_total_cost = VALUES(contract_total_cost),
+       contract1_duration_days = VALUES(contract1_duration_days),
+       contract1_max_deadlines = VALUES(contract1_max_deadlines),
+       contract1_every_days = VALUES(contract1_every_days),
+       contract1_total_cost = VALUES(contract1_total_cost),
+       contract2_duration_days = VALUES(contract2_duration_days),
+       contract2_max_deadlines = VALUES(contract2_max_deadlines),
+       contract2_every_days = VALUES(contract2_every_days),
+       contract2_total_cost = VALUES(contract2_total_cost),
        updated_at = VALUES(updated_at)`,
     ws.kind,
     ws.id,
@@ -158,6 +208,14 @@ export async function saveSponsorKitSettings(
     next.contractMaxDeadlines,
     next.contractEveryDays,
     next.contractTotalCost,
+    next.contract1DurationDays,
+    next.contract1MaxDeadlines,
+    next.contract1EveryDays,
+    next.contract1TotalCost,
+    next.contract2DurationDays,
+    next.contract2MaxDeadlines,
+    next.contract2EveryDays,
+    next.contract2TotalCost,
     new Date(),
   );
   return next;

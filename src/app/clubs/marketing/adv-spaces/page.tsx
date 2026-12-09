@@ -1,9 +1,13 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { formatSponsorEuro } from '@/lib/club/sponsors/sponsorConstants';
-import { packageLabel, type AdvSpacePackageSetting, type AdvSpacePurchase } from '@/lib/club/advSpaces/advSpaceConstants';
+import {
+  packageLabel,
+  type AdvSpacePackageSetting,
+  type AdvSpacePurchase,
+} from '@/lib/club/advSpaces/advSpaceConstants';
 import { getAuthHeaders } from '@/lib/club/servicePurchasesClient';
 
 export default function ClubAdvSpacesPurchasePage() {
@@ -30,7 +34,10 @@ export default function ClubAdvSpacesPurchasePage() {
       setPurchases(data.purchases ?? []);
       setCapacity(Number(data.capacity) || 0);
       const first = (data.settings?.packages ?? [])[0] as AdvSpacePackageSetting | undefined;
-      if (first) setSpaces(first.spaces);
+      if (first) {
+        setSpaces(first.spaces);
+        setDeadlinesCount(Math.min(first.maxDeadlines || 3, 1));
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not load');
     } finally {
@@ -43,8 +50,35 @@ export default function ClubAdvSpacesPurchasePage() {
   }, [load]);
 
   const selected = packages.find((p) => p.spaces === spaces) ?? null;
+  const maxDeadlines = useMemo(
+    () => Math.min(9, Math.max(1, selected?.maxDeadlines || 3)),
+    [selected],
+  );
 
-  const buy = async () => {
+  useEffect(() => {
+    setDeadlinesCount((n) => Math.min(maxDeadlines, Math.max(1, n)));
+  }, [maxDeadlines]);
+
+  const startPayLink = async (purchaseId: string, mode: 'now' | 'email') => {
+    const res = await fetch(`/api/club/adv-spaces/${encodeURIComponent(purchaseId)}/pay-link`, {
+      method: 'POST',
+      headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sendEmail: mode === 'email', provider: 'paypal' }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Could not create payment link');
+    if (mode === 'now' && data.payUrl) {
+      window.location.href = data.payUrl;
+      return;
+    }
+    setNotice(
+      data.emailed
+        ? 'Purchase saved. Pay-later link sent by email (PayPal / Stripe). Deadlines are in Archive of Deadlines (OUT).'
+        : `Purchase saved. Open this link to pay: ${data.payUrl}`,
+    );
+  };
+
+  const buy = async (payMode: 'now' | 'later') => {
     if (!selected) return;
     setSaving(true);
     setError('');
@@ -53,12 +87,21 @@ export default function ClubAdvSpacesPurchasePage() {
       const res = await fetch('/api/club/adv-spaces', {
         method: 'POST',
         headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ spaces: selected.spaces, deadlinesCount }),
+        body: JSON.stringify({
+          spaces: selected.spaces,
+          deadlinesCount: Math.min(maxDeadlines, Math.max(1, deadlinesCount)),
+        }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Purchase failed');
-      setNotice(`Purchased ${packageLabel(selected.spaces)}. Deadlines were added as Advertising OUT.`);
+      const purchaseId = String(data.purchase?.id || '');
+      if (!purchaseId) throw new Error('Purchase created but id missing');
       await load();
+      if (payMode === 'now') {
+        await startPayLink(purchaseId, 'now');
+      } else {
+        await startPayLink(purchaseId, 'email');
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Purchase failed');
     } finally {
@@ -72,7 +115,7 @@ export default function ClubAdvSpacesPurchasePage() {
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Purchase ADV spaces</h1>
           <p className="text-sm text-gray-600">
-            Buy capacity from Movesbook to display sponsors in your ADV areas. Current capacity:{' '}
+            Buy capacity from Movesbook to display sponsors in your ADV areas. Paid + current capacity:{' '}
             <strong>{capacity || 'none'}</strong>
           </p>
         </div>
@@ -98,7 +141,6 @@ export default function ClubAdvSpacesPurchasePage() {
       {purchaseHtml.trim() ? (
         <section
           className="prose prose-sm max-w-none rounded-xl border border-gray-200 bg-white p-4"
-          // Admin HTML explainer for Club Admins (Movesbook Team only).
           dangerouslySetInnerHTML={{ __html: purchaseHtml }}
         />
       ) : (
@@ -129,7 +171,7 @@ export default function ClubAdvSpacesPurchasePage() {
                 >
                   {packageLabel(p.spaces)}
                   <span className="mt-0.5 block text-xs font-normal text-gray-600">
-                    {p.days} days · {formatSponsorEuro(p.cost)}
+                    {p.days} days · {formatSponsorEuro(p.cost)} · max {p.maxDeadlines || 3} deadlines
                   </span>
                 </button>
               ))}
@@ -137,28 +179,44 @@ export default function ClubAdvSpacesPurchasePage() {
             {selected ? (
               <div className="flex flex-wrap items-end gap-4">
                 <label className="text-sm">
-                  <span className="mb-1 block font-medium text-gray-700">Number of deadlines</span>
+                  <span className="mb-1 block font-medium text-gray-700">
+                    Number of deadlines (1–{maxDeadlines})
+                  </span>
                   <input
                     type="number"
                     min={1}
-                    max={12}
+                    max={maxDeadlines}
                     className="w-24 rounded border border-gray-300 px-2 py-1.5"
                     value={deadlinesCount}
                     onChange={(e) =>
-                      setDeadlinesCount(Math.min(12, Math.max(1, Math.round(Number(e.target.value)) || 1)))
+                      setDeadlinesCount(
+                        Math.min(maxDeadlines, Math.max(1, Math.round(Number(e.target.value)) || 1)),
+                      )
                     }
                   />
                 </label>
                 <button
                   type="button"
                   disabled={saving}
-                  onClick={() => void buy()}
+                  onClick={() => void buy('now')}
                   className="rounded-md bg-blue-700 px-4 py-2 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-50"
                 >
-                  {saving ? 'Purchasing…' : 'Purchase ADV spaces'}
+                  {saving ? 'Working…' : 'Purchase & pay now (PayPal / Stripe)'}
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void buy('later')}
+                  className="rounded-md border border-blue-700 px-4 py-2 text-sm font-bold text-blue-800 hover:bg-blue-50 disabled:opacity-50"
+                >
+                  Purchase & pay later (email link)
                 </button>
               </div>
             ) : null}
+            <p className="text-xs text-gray-500">
+              Deadlines are saved immediately in Archive of Deadlines (OUT). Capacity for the carousel unlocks
+              only after the package is fully paid.
+            </p>
           </div>
         )}
       </section>

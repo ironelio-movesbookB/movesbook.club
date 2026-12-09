@@ -26,8 +26,8 @@ export type SponsorHomepageSettings = {
   delaySec: number;
   /** When false, the picture does not open the landing URL. */
   clickOpens: boolean;
-  /** One-at-a-time mode: show the logo/banner or an embedded video. */
-  media: 'picture' | 'embed';
+  /** One-at-a-time mode: logo, wide banner, or embedded video/HTML. */
+  media: 'logo' | 'banner' | 'embed';
   /** HTML/iframe embed code when media is embed. */
   embedCode: string;
 };
@@ -35,7 +35,7 @@ export type SponsorHomepageSettings = {
 export const DEFAULT_SPONSOR_HOMEPAGE: SponsorHomepageSettings = {
   delaySec: 5,
   clickOpens: true,
-  media: 'picture',
+  media: 'logo',
   embedCode: '',
 };
 
@@ -56,7 +56,14 @@ export function parseSponsorHomepage(raw: unknown): SponsorHomepageSettings {
   return {
     delaySec: Number.isFinite(delay) ? Math.min(120, Math.max(1, delay)) : DEFAULT_SPONSOR_HOMEPAGE.delaySec,
     clickOpens: src.clickOpens !== false,
-    media: src.media === 'embed' ? 'embed' : 'picture',
+    media:
+      src.media === 'embed'
+        ? 'embed'
+        : src.media === 'banner'
+          ? 'banner'
+          : src.media === 'logo' || src.media === 'picture'
+            ? 'logo'
+            : DEFAULT_SPONSOR_HOMEPAGE.media,
     embedCode: typeof src.embedCode === 'string' ? src.embedCode.slice(0, 8000) : '',
   };
 }

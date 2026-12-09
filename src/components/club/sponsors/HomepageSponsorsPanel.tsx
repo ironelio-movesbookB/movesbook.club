@@ -59,7 +59,7 @@ function useHomepageSponsors(orgId?: string | null) {
   return { items, slots };
 }
 
-function SponsorCard({ item, compact }: { item: SponsorSlotItem; compact?: boolean }) {
+function SponsorCard({ item, compact, solo }: { item: SponsorSlotItem; compact?: boolean; solo?: boolean }) {
   const body = item.embedHtml ? (
     <div
       className={`sponsor-embed overflow-hidden ${compact ? 'min-h-[72px] text-[11px]' : 'min-h-[96px] text-xs'}`}
@@ -75,8 +75,8 @@ function SponsorCard({ item, compact }: { item: SponsorSlotItem; compact?: boole
         compact
           ? 'h-14 w-full object-contain bg-white'
           : item.kind === 'banner'
-            ? 'w-full rounded object-cover'
-            : 'mx-auto h-16 max-w-full object-contain'
+            ? `w-full rounded object-cover${solo ? ' max-h-40' : ''}`
+            : `mx-auto max-w-full object-contain${solo ? ' h-24' : ' h-16'}`
       }
     />
   ) : (
@@ -92,15 +92,18 @@ function SponsorCard({ item, compact }: { item: SponsorSlotItem; compact?: boole
         target="_blank"
         rel="noopener noreferrer sponsored"
         title={item.name}
-        className="block overflow-hidden rounded border border-gray-200 bg-white/90 p-2"
+        className={`block overflow-hidden rounded border border-gray-200 p-2 ${solo ? 'bg-black/80 text-white' : 'bg-white/90'}`}
       >
         {body}
-        <div className="mt-1 truncate text-[11px] font-medium text-blue-700">{item.name}</div>
+        <div className={`mt-1 truncate text-[11px] font-medium ${solo ? 'text-blue-200' : 'text-blue-700'}`}>{item.name}</div>
       </a>
     );
   }
   return (
-    <div title={item.name} className="overflow-hidden rounded border border-gray-200 bg-white/90 p-2">
+    <div
+      title={item.name}
+      className={`overflow-hidden rounded border border-gray-200 p-2 ${solo ? 'bg-black/80 text-white' : 'bg-white/90'}`}
+    >
       {body}
       <div className="mt-1 truncate text-[11px] font-medium text-gray-800">{item.name}</div>
     </div>
@@ -140,7 +143,15 @@ export default function HomepageSponsorsPanel({
     visible.push(items[(start + i) % items.length]!);
   }
 
+  const soloOnHomepage = items.length === 1 && visible.length === 1;
+
   if (items.length === 0 && variant !== 'banner') return null;
+
+  const bodyClass = soloOnHomepage
+    ? 'flex flex-1 flex-col items-center justify-center bg-black p-3'
+    : variant === 'banner'
+      ? 'flex-1 space-y-2 overflow-y-auto bg-[#e8e8e8] p-2'
+      : 'flex-1 space-y-2 overflow-y-auto border-b border-gray-300 bg-white p-3';
 
   return (
     <div className={className}>
@@ -151,16 +162,17 @@ export default function HomepageSponsorsPanel({
       ) : (
         <div className="bg-gray-900 px-3 py-2 text-xs font-bold tracking-wide text-white">SPONSORED</div>
       )}
-      <div
-        className={`flex-1 space-y-2 overflow-y-auto ${
-          variant === 'banner' ? 'bg-[#e8e8e8] p-2' : 'border-b border-gray-300 bg-white p-3'
-        }`}
-      >
+      <div className={bodyClass}>
         {visible.length === 0 ? (
           <div className="flex h-16 items-center justify-center text-[11px] text-gray-500">—</div>
         ) : (
           visible.map((item) => (
-            <SponsorCard key={`${item.id}-${item.section}-${item.imageUrl}`} item={item} compact={compact} />
+            <div
+              key={`${item.id}-${item.section}-${item.imageUrl ?? ''}`}
+              className={soloOnHomepage ? 'w-full max-w-md' : undefined}
+            >
+              <SponsorCard item={item} compact={compact} solo={soloOnHomepage} />
+            </div>
           ))
         )}
       </div>
