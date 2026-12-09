@@ -10,6 +10,7 @@ import {
   FACEBOOK_SHARE_NOTICE,
   openExternalShareUrl,
 } from '@/utils/socialShareUrls';
+import ShareScopeChoice, { shareScopeTitle, type ShareScope } from './ShareScopeChoice';
 
 export type ShareChannel = 'whatsapp' | 'telegram' | 'facebook' | 'mail' | 'sms';
 
@@ -24,11 +25,13 @@ const CHANNEL_LABEL: Record<ShareChannel, string> = {
 type Props = {
   /** Course shown in the table: written in the message. */
   typologyName: string;
+  /** Number of courses with Special Packages (for the "all the courses" choice). */
+  coursesCount: number;
   onClose: () => void;
-  /** Creates the shareable link of the course shown in the table. */
-  createLink: () => Promise<{ link: string; clubName?: string }>;
+  /** Creates the shareable link: only the course shown, or all the courses. */
+  createLink: (scope: ShareScope) => Promise<{ link: string; clubName?: string }>;
   /** Mails the link from the server (Mail tile). */
-  mailLink: (email: string, link: string) => Promise<void>;
+  mailLink: (email: string, link: string, scope: ShareScope) => Promise<void>;
   onSent: (notice: string) => void;
 };
 
@@ -36,13 +39,14 @@ type Props = {
  * "Share" of the Subscription Packages table: same tiles as "Send the payment link"
  * (member debt payment). The link opens the Special Packages of the course shown.
  */
-export default function ShareChannelModal({ typologyName, onClose, createLink, mailLink, onSent }: Props) {
+export default function ShareChannelModal({ typologyName, coursesCount, onClose, createLink, mailLink, onSent }: Props) {
+  const [scope, setScope] = useState<ShareScope>('current');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [busy, setBusy] = useState<ShareChannel | null>(null);
   const [error, setError] = useState('');
 
-  const title = typologyName ? `Special Packages of ${typologyName}` : 'Special Packages';
+  const title = shareScopeTitle(scope, typologyName);
 
   const choose = async (channel: ShareChannel) => {
     if (busy) return;
@@ -58,7 +62,7 @@ export default function ShareChannelModal({ typologyName, onClose, createLink, m
         : null;
     setBusy(channel);
     try {
-      const { link, clubName } = await createLink();
+      const { link, clubName } = await createLink(scope);
       const sender = clubName?.trim() || 'Our club';
       const message = `${sender}: ${title}. Open this link to see them: ${link}`;
       const goTo = (url: string) => {
@@ -66,7 +70,7 @@ export default function ShareChannelModal({ typologyName, onClose, createLink, m
         else openExternalShareUrl(url);
       };
 
-      if (channel === 'mail') await mailLink(email.trim(), link);
+      if (channel === 'mail') await mailLink(email.trim(), link, scope);
       if (channel === 'whatsapp') goTo(buildWhatsAppShareUrl(phone, message));
       if (channel === 'telegram') goTo(buildTelegramSharePickerUrl(link, message));
       if (channel === 'facebook') {
@@ -104,7 +108,16 @@ export default function ShareChannelModal({ typologyName, onClose, createLink, m
           <X className="h-5 w-5" />
         </button>
         <h3 className="pr-8 text-lg font-bold text-gray-900">Share the link</h3>
-        <p className="mt-1 text-sm text-gray-600">How do you want to send the link of the {title}?</p>
+        <div className="mt-3">
+          <ShareScopeChoice
+            value={scope}
+            onChange={setScope}
+            courseName={typologyName}
+            coursesCount={coursesCount}
+            disabled={Boolean(busy)}
+          />
+        </div>
+        <p className="mt-3 text-sm text-gray-600">How do you want to send the link of the {title}?</p>
 
         <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
           <label className="text-xs font-semibold text-gray-700">
@@ -180,8 +193,10 @@ export default function ShareChannelModal({ typologyName, onClose, createLink, m
         {busy ? <p className="mt-3 text-sm text-gray-600">Creating the link…</p> : null}
         {error ? <p className="mt-3 text-sm text-red-600">{error}</p> : null}
         <p className="mt-4 text-xs text-gray-500">
-          The link is read-only and valid for 30 days. It opens the {title}; the other courses with Special Packages
-          can be browsed with the arrows.
+          The link is read-only and valid for 30 days.{' '}
+          {scope === 'all'
+            ? 'It opens on the course shown; the other courses with Special Packages can be browsed with the arrows.'
+            : 'It shows only this course.'}
         </p>
       </div>
     </div>

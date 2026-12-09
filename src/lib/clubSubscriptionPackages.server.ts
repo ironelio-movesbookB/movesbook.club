@@ -615,11 +615,13 @@ function signShareData(data: string): string {
   return crypto.createHmac('sha256', getShareSecret()).update(data).digest('hex');
 }
 
-export function createShareToken(context: PackageContext): { data: string; token: string } {
+/** `typologyId`: the link shows only that course ("Only the current Special Packages"); null = all the courses. */
+export function createShareToken(context: PackageContext, typologyId: string | null = null): { data: string; token: string } {
   const now = Math.floor(Date.now() / 1000);
   const payload = {
     user_id: context.userId,
     club_id: context.club?.id ?? null,
+    ...(typologyId ? { typology_id: typologyId } : {}),
     timestamp: now,
     expires: now + SHARE_LINK_TTL_SECONDS
   };
@@ -627,7 +629,10 @@ export function createShareToken(context: PackageContext): { data: string; token
   return { data, token: signShareData(data) };
 }
 
-export function readShareToken(data: string, token: string): { userId: string; clubId: string | null } | null {
+export function readShareToken(
+  data: string,
+  token: string
+): { userId: string; clubId: string | null; typologyId: string | null } | null {
   if (!data || !token) return null;
   const expected = signShareData(data);
   const a = Buffer.from(expected);
@@ -636,7 +641,11 @@ export function readShareToken(data: string, token: string): { userId: string; c
   try {
     const payload = JSON.parse(Buffer.from(data, 'base64url').toString('utf8'));
     if (!payload?.user_id || !payload.expires || payload.expires < Math.floor(Date.now() / 1000)) return null;
-    return { userId: String(payload.user_id), clubId: payload.club_id ? String(payload.club_id) : null };
+    return {
+      userId: String(payload.user_id),
+      clubId: payload.club_id ? String(payload.club_id) : null,
+      typologyId: payload.typology_id ? String(payload.typology_id) : null
+    };
   } catch {
     return null;
   }

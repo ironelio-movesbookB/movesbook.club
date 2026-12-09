@@ -239,8 +239,8 @@ export default function TypologyListpriceForm({ mode, listpriceId, initialTypolo
           </div>
 
           <div className="space-y-6 p-4">
-            <Section title="Typology">
-              <Field label="Typology" error={fieldErrors.typologyId}>
+            <Section title="Typology of course">
+              <Field label="Typology of course" error={fieldErrors.typologyId}>
                 <select
                   value={form.typologyId}
                   onChange={(e) => set('typologyId', e.target.value)}

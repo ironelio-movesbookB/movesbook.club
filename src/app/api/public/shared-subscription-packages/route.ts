@@ -24,7 +24,9 @@ export async function GET(request: NextRequest) {
           })
         : Promise.resolve(null),
     ]);
-    return NextResponse.json({ club: context.club, services, packages, hideUnusedTypologyIds, banner });
+    // Link of one course only: the other courses are not sent at all.
+    const shownPackages = shared.typologyId ? packages.filter((p) => p.typologyId === shared.typologyId) : packages;
+    return NextResponse.json({ club: context.club, services, packages: shownPackages, hideUnusedTypologyIds, banner });
   } catch (error) {
     console.error('GET public shared-subscription-packages:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
