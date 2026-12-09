@@ -61,6 +61,7 @@ next-env.d.ts
 /config/tools-defaults/
 /config/favourites-defaults/
 # IDE
+.vscode/
 .idea/
 *.swp
 *.swo
@@ -110,3 +111,4 @@ config.bat
 # Local environment files (secrets): never commit them
 .env
 .env.local
+.env.*

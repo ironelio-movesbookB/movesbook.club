@@ -22,6 +22,7 @@ export default function TacticalActionsArchive({ coachId }: { coachId?: string }
   const [pendingDelete, setPendingDelete] = useState<TacticalActionSummary | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [signedOut, setSignedOut] = useState(false);
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -43,7 +44,7 @@ export default function TacticalActionsArchive({ coachId }: { coachId?: string }
         .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     }
     return () => controller.abort();
-  }, [selectedClubId, coachId]);
+  }, [selectedClubId, coachId, reload]);
 
   async function confirmDelete() {
     if (!pendingDelete || deleting) return;
@@ -84,7 +85,15 @@ export default function TacticalActionsArchive({ coachId }: { coachId?: string }
         <TacticalActionShareBanner key={sharing.id} id={sharing.id} name={sharing.name} workspaceId={sharing.workspaceId}
           onClose={() => setSharing(null)} />
       )}
-      {error && <p role="alert" className="mb-3 text-sm text-red-700">{error}</p>}
+      {error && !items.length && !loading ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <p role="alert" className="text-sm text-red-700">{error}</p>
+          <button type="button" className={secondaryAction} onClick={() => setReload((value) => value + 1)}>
+            Retry
+          </button>
+        </div>
+      ) : null}
+      {error && items.length > 0 && <p role="alert" className="mb-3 text-sm text-red-700">{error}</p>}
       {signedOut ? (
         <div className="flex flex-wrap items-center gap-3">
           <p>Sign in to manage saved Tactical Actions.</p>
@@ -92,7 +101,7 @@ export default function TacticalActionsArchive({ coachId }: { coachId?: string }
       ) : loading ? (
         <p role="status">Loading Tactical Actions…</p>
       ) : !items.length ? (
-        <p>No Tactical Actions saved.</p>
+        error ? null : <p>No Tactical Actions saved.</p>
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full min-w-[700px] text-left text-sm">
