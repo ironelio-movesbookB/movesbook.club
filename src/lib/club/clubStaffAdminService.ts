@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import type { ClubAuthContext } from '@/lib/procedures/types';
 import { listClubCoaches, type CoachWorkspace } from '@/lib/club/clubCoachService';
 import { listWorkGroups } from '@/lib/club/clubWorkGroupService';
+import { listClubMemberGroups } from '@/lib/club/memberLists';
 import {
   EMPTY_STAFF_DETAILS,
   REMUNERATION_KINDS,
@@ -297,8 +298,13 @@ export async function assertStaffInWorkspace(ws: CoachWorkspace, staffId: string
 // Groups & roles associated
 
 export async function listStaffGroupOptions(ws: CoachWorkspace): Promise<StaffGroupOption[]> {
-  const groups = await listWorkGroups(ws);
-  return groups.map((g) => ({ id: g.id, name: g.name })).sort((a, b) => a.name.localeCompare(b.name));
+  const groups = await listClubMemberGroups({ workspaceKind: ws.kind, club: ws, userId: '' });
+  return groups.map(({ id, name }) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+async function staffGroupNames(ws: CoachWorkspace) {
+  const [archiveGroups, workGroups] = await Promise.all([listStaffGroupOptions(ws), listWorkGroups(ws)]);
+  return new Map([...workGroups, ...archiveGroups].map(({ id, name }) => [id, name]));
 }
 
 type GroupRoleRow = {
@@ -310,22 +316,29 @@ type GroupRoleRow = {
   assigned_at: Date;
 };
 
+async function staffGroupRows(ws: CoachWorkspace, staffId?: string) {
+  await ensureTables();
+  return prisma.$queryRawUnsafe<GroupRoleRow[]>(
+    `SELECT id, staff_id, group_id, role, notes, assigned_at FROM \`${GROUP_ROLES}\`
+     WHERE workspace_kind = ? AND workspace_id = ?${staffId ? ' AND staff_id = ?' : ''}
+     ORDER BY assigned_at DESC, created_at DESC, id ASC`,
+    ws.kind,
+    ws.id,
+    ...(staffId ? [staffId] : []),
+  );
+}
+
+export async function listStaffGroupIds(ws: CoachWorkspace, staffId: string) {
+  return (await staffGroupRows(ws, staffId)).map(({ group_id }) => group_id);
+}
+
 /** Links of one staff member, or of the whole workspace for the Groups & roles grid. */
 export async function listStaffGroupLinks(ws: CoachWorkspace, staffId?: string): Promise<StaffGroupLink[]> {
-  await ensureTables();
-  const [rows, groups, people] = await Promise.all([
-    prisma.$queryRawUnsafe<GroupRoleRow[]>(
-      `SELECT id, staff_id, group_id, role, notes, assigned_at FROM \`${GROUP_ROLES}\`
-       WHERE workspace_kind = ? AND workspace_id = ?${staffId ? ' AND staff_id = ?' : ''}
-       ORDER BY assigned_at DESC, created_at DESC`,
-      ws.kind,
-      ws.id,
-      ...(staffId ? [staffId] : []),
-    ),
-    listStaffGroupOptions(ws),
+  const [rows, groupNames, people] = await Promise.all([
+    staffGroupRows(ws, staffId),
+    staffGroupNames(ws),
     listStaffPeople(ws),
   ]);
-  const groupNames = new Map(groups.map((g) => [g.id, g.name]));
   return rows
     .filter((r) => people.has(r.staff_id) && groupNames.has(r.group_id))
     .map((r) => ({
@@ -525,16 +538,15 @@ export async function deleteStaffRemuneration(ws: CoachWorkspace, staffId: strin
 /** Distinct staff ids that have at least one group assignment in this workspace. */
 export async function listStaffIdsWithGroups(ws: CoachWorkspace): Promise<Map<string, string[]>> {
   await ensureTables();
-  const [rows, groups] = await Promise.all([
+  const [rows, groupNames] = await Promise.all([
     prisma.$queryRawUnsafe<{ staff_id: string; group_id: string }[]>(
       `SELECT staff_id, group_id FROM \`${GROUP_ROLES}\`
        WHERE workspace_kind = ? AND workspace_id = ?`,
       ws.kind,
       ws.id,
     ),
-    listStaffGroupOptions(ws),
+    staffGroupNames(ws),
   ]);
-  const groupNames = new Map(groups.map((g) => [g.id, g.name]));
   const byStaff = new Map<string, string[]>();
   for (const r of rows) {
     const name = groupNames.get(r.group_id);

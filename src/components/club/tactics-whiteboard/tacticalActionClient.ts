@@ -52,7 +52,7 @@ export async function loadTacticalAction(id: string, workspaceId: string | null,
         const blob = await fetchMedia(url, signal);
         files.push(new File([blob], name, { type: blob.type }));
       }
-      frames.push({ timestampMs, point, comment, image, attachment: { kind: 'images', files } });
+      frames.push({ timestampMs, point, comment, image, attachment: { kind: 'images', files, linkUrl: attachment.kind === 'images' ? attachment.linkUrl : undefined } });
     } else {
       frames.push({ timestampMs, point, comment, image, attachment });
     }
@@ -87,7 +87,9 @@ export async function saveTacticalAction(
     }
     frames.push({
       timestampMs, point, comment,
-      attachment: attachment?.kind === 'images' ? { kind: 'images', count: attachment.files.length } : attachment,
+      attachment: attachment?.kind === 'images'
+        ? { kind: 'images', count: attachment.files.length, linkUrl: attachment.linkUrl }
+        : attachment,
     });
   }
   form.set('details', JSON.stringify({ ...fields, pitchSettings, pitchTrack: recording.pitchTrack, documentHtml, revision: existing?.revision, frames }));

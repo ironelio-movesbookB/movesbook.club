@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { Facebook, Mail, MessageCircle, Send, Smartphone, X } from 'lucide-react';
 import {
   buildFacebookShareUrl,
@@ -34,8 +34,10 @@ type Props = {
   initialPhone?: string;
   copy: LinkChannelCopy;
   onClose: () => void;
-  sendLink: (channel: LinkChannel, email: string) => Promise<{ url: string; message: string; emailed?: boolean }>;
+  sendLink: (channel: LinkChannel, email: string) => Promise<{ url: string; message: string; emailed?: boolean; notice?: string }>;
   onSent: (notice: string) => void;
+  recipientPicker?: ReactNode;
+  selectedRecipients?: { count: number; emails: string[] };
 };
 
 const CHANNEL_LABEL: Record<LinkChannel, string> = {
@@ -47,7 +49,7 @@ const CHANNEL_LABEL: Record<LinkChannel, string> = {
 };
 
 export default function LinkChannelModal({
-  open, initialEmail = '', initialPhone = '', copy: t, onClose, sendLink, onSent,
+  open, initialEmail = '', initialPhone = '', copy: t, onClose, sendLink, onSent, recipientPicker, selectedRecipients,
 }: Props) {
   const titleId = useId();
   const [email, setEmail] = useState('');
@@ -71,10 +73,13 @@ export default function LinkChannelModal({
 
   if (!open) return null;
 
+  const allowExternal = !selectedRecipients || selectedRecipients.count === 1;
+  const mailDisabled = selectedRecipients?.emails.length === 0;
+
   async function choose(channel: LinkChannel) {
-    if (busy) return;
+    if (busy || (channel === 'mail' ? mailDisabled : !allowExternal)) return;
     setError('');
-    if (channel === 'mail' && !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email.trim())) {
+    if (channel === 'mail' && !selectedRecipients && !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email.trim())) {
       setError(t.invalidEmail);
       return;
     }
@@ -87,7 +92,7 @@ export default function LinkChannelModal({
 
     setBusy(channel);
     try {
-      const { url, message, emailed } = await sendLink(channel, email.trim());
+      const { url, message, emailed, notice } = await sendLink(channel, email.trim());
       const goTo = (destination: string) => {
         if (popup && !popup.closed) popup.location.href = destination;
         else openExternalShareUrl(destination);
@@ -102,10 +107,10 @@ export default function LinkChannelModal({
       }
       if (channel === 'sms') window.location.href = buildSmsShareUrl(phone, message);
 
-      const notice = channel === 'mail'
+      const defaultNotice = channel === 'mail'
         ? t.mailed(email.trim())
         : `${t.sentBy(CHANNEL_LABEL[channel])}${channel === 'facebook' ? ` ${FACEBOOK_SHARE_NOTICE}` : ''}`;
-      onSent(notice);
+      onSent(notice ?? defaultNotice);
     } catch (err) {
       if (popup && !popup.closed) popup.close();
       setError(err instanceof Error ? err.message : t.failed);
@@ -119,7 +124,7 @@ export default function LinkChannelModal({
 
   return (
     <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-labelledby={titleId}>
-      <div className="relative w-full max-w-md rounded-xl border border-gray-200 bg-white p-6 shadow-2xl">
+      <div className="relative max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto rounded-xl border border-gray-200 bg-white p-6 shadow-2xl">
         <button
           type="button"
           onClick={onClose}
@@ -131,14 +136,16 @@ export default function LinkChannelModal({
         </button>
         <h3 id={titleId} className="pr-8 text-lg font-bold text-gray-900">{t.title}</h3>
         <p className="mt-1 text-sm text-gray-600">{t.question}</p>
+        {recipientPicker && <fieldset disabled={Boolean(busy)}>{recipientPicker}</fieldset>}
 
         <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
           <label className="text-xs font-semibold text-gray-700">
             {t.email}
             <input
-              type="email"
+              type={selectedRecipients ? 'text' : 'email'}
               disabled={Boolean(busy)}
-              value={email}
+              readOnly={Boolean(selectedRecipients)}
+              value={selectedRecipients ? selectedRecipients.emails.join(', ') : email}
               onChange={(e) => setEmail(e.target.value)}
               className="mt-1 w-full rounded border border-gray-400 px-2 py-1.5 text-sm font-normal text-gray-900"
               placeholder="name@example.com"
@@ -148,7 +155,7 @@ export default function LinkChannelModal({
             {t.phone}
             <input
               type="tel"
-              disabled={Boolean(busy)}
+              disabled={Boolean(busy) || !allowExternal}
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
               className="mt-1 w-full rounded border border-gray-400 px-2 py-1.5 text-sm font-normal text-gray-900"
@@ -160,7 +167,7 @@ export default function LinkChannelModal({
         <div className="mt-4 grid grid-cols-3 gap-3 sm:grid-cols-5">
           <button
             type="button"
-            disabled={Boolean(busy)}
+            disabled={Boolean(busy) || !allowExternal}
             onClick={() => void choose('whatsapp')}
             className={`${tile} hover:border-green-500 hover:bg-green-50`}
           >
@@ -169,7 +176,7 @@ export default function LinkChannelModal({
           </button>
           <button
             type="button"
-            disabled={Boolean(busy)}
+            disabled={Boolean(busy) || !allowExternal}
             onClick={() => void choose('telegram')}
             className={`${tile} hover:border-blue-500 hover:bg-blue-50`}
           >
@@ -178,7 +185,7 @@ export default function LinkChannelModal({
           </button>
           <button
             type="button"
-            disabled={Boolean(busy)}
+            disabled={Boolean(busy) || !allowExternal}
             onClick={() => void choose('facebook')}
             className={`${tile} hover:border-blue-700 hover:bg-blue-50`}
           >
@@ -187,7 +194,7 @@ export default function LinkChannelModal({
           </button>
           <button
             type="button"
-            disabled={Boolean(busy)}
+            disabled={Boolean(busy) || mailDisabled}
             onClick={() => void choose('mail')}
             className={`${tile} hover:border-amber-500 hover:bg-amber-50`}
           >
@@ -196,7 +203,7 @@ export default function LinkChannelModal({
           </button>
           <button
             type="button"
-            disabled={Boolean(busy)}
+            disabled={Boolean(busy) || !allowExternal}
             onClick={() => void choose('sms')}
             className={`${tile} hover:border-teal-600 hover:bg-teal-50`}
           >
@@ -205,7 +212,7 @@ export default function LinkChannelModal({
           </button>
         </div>
 
-        {busy ? <p className="mt-3 text-sm text-gray-600">{t.creating}</p> : null}
+        {busy ? <p role="status" className="mt-3 text-sm text-gray-600">{t.creating}</p> : null}
         {error ? <p role="alert" className="mt-3 text-sm text-red-600">{error}</p> : null}
         <p className="mt-4 text-xs text-gray-500">{t.footer}</p>
       </div>

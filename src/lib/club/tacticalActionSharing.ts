@@ -2,7 +2,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { TacticalAction } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { ClubCoachError, getClubCoach } from '@/lib/club/clubCoachService';
-import { getBannerUrlFromEntityDescription, getLogoUrlFromEntityDescription } from '@/lib/entity/entityLogo';
+import { getLogoUrlFromEntityDescription } from '@/lib/entity/entityLogo';
 import { resolvePublicImageUrl } from '@/lib/profileImageUrl';
 import { ensureTacticalActionSchema } from './tacticalActionSchema';
 
@@ -36,7 +36,7 @@ export async function getSharedTacticalBranding(action: Pick<TacticalAction, 'wo
   return {
     name: entity.name,
     logoUrl: getLogoUrlFromEntityDescription(entity.description),
-    bannerUrl: getBannerUrlFromEntityDescription(entity.description),
+    coachName: [coach?.firstName, coach?.surname].filter(Boolean).join(' ') || null,
     coachPhotoUrl: resolvePublicImageUrl(coach?.image),
   };
 }

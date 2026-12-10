@@ -56,7 +56,7 @@ export default function RecordingPlayback({
 
   const syncTime = useCallback((seconds: number) => {
     const ms = seconds * 1000;
-    setTimeMs(Math.floor(ms / 10) * 10);
+    setTimeMs(ms);
     if (!highlightEnabled.current) return;
 
     // The most recent saved moment stays active until the next one is reached.
@@ -172,12 +172,15 @@ export default function RecordingPlayback({
     }
   }
 
+  const durationMs = duration * 1000;
+  const positionMs = Math.min(timeMs, durationMs);
+
   return (
     <>
       <video
         ref={videoRef}
         aria-label="Pitch recording"
-        className="block aspect-[1.67] w-full rounded-lg bg-slate-900"
+        className="block aspect-[1.67] w-full rounded-t-lg bg-slate-900"
         src={videoUrl}
         playsInline
         onLoadedMetadata={(event) => {
@@ -216,6 +219,20 @@ export default function RecordingPlayback({
         }}
         onError={() => setError('Could not load this recording.')}
       />
+      <div className="rounded-b-lg bg-slate-900 px-3 pb-1">
+        <input
+          type="range"
+          aria-label="Playback position"
+          aria-valuetext={`${formatRecordingTime(positionMs)} of ${formatRecordingTime(durationMs)}`}
+          min={0}
+          max={durationMs}
+          step="any"
+          value={positionMs}
+          disabled={!duration}
+          onChange={(event) => seek(event.currentTarget.valueAsNumber / 1000)}
+          className="block h-6 w-full cursor-pointer accent-violet-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-violet-300 disabled:cursor-default disabled:opacity-50"
+        />
+      </div>
       <div role="group" aria-label="Playback controls" className="mt-3 flex flex-wrap items-center gap-2">
         <button type="button" className={primaryAction} disabled={!duration || playing} onClick={() => void play()}>
           <Play size={16} /> Play
@@ -233,7 +250,7 @@ export default function RecordingPlayback({
           <Square size={15} /> Stop
         </button>
         <span className="ml-1 text-sm tabular-nums text-slate-600">
-          {formatRecordingTime(timeMs)} / {formatRecordingTime(duration * 1000)}
+          {formatRecordingTime(positionMs)} / {formatRecordingTime(durationMs)}
         </span>
         <div role="group" aria-label="Playback speed" className="flex flex-wrap items-center gap-1">
           <span className="mr-1 text-sm font-medium text-slate-700">Speed</span>

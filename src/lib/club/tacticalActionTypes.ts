@@ -58,6 +58,6 @@ export type TacticalActionDetail = TacticalActionSummary & {
     attachment?:
       | { kind: 'link'; url: string }
       | { kind: 'image'; url: string; name: string }
-      | { kind: 'images'; images: { url: string; name: string }[] };
+      | { kind: 'images'; images: { url: string; name: string }[]; linkUrl?: string };
   }[];
 };

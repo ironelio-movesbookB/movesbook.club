@@ -28,7 +28,11 @@ export default async function SharedTacticalActionPage({ params }: { params: { i
       ...frame,
       image: imageUrl,
       attachment: images
-        ? { kind: 'shared-images', images: images.map(({ url, name }) => ({ url, name })) }
+        ? {
+            kind: 'shared-images',
+            images: images.map(({ url, name }) => ({ url, name })),
+            linkUrl: attachment?.kind === 'images' ? attachment.linkUrl : undefined,
+          }
         : attachment?.kind === 'link' ? attachment : undefined,
     };
   });
@@ -38,7 +42,7 @@ export default async function SharedTacticalActionPage({ params }: { params: { i
       name={detail.name}
       title={detail.title}
       subtitle={detail.subtitle}
-      coachName={detail.coachName}
+      coachName={branding?.coachName ?? detail.coachName}
       description={detail.description}
       documentHtml={detail.documentHtml}
       videoUrl={detail.videoUrl}

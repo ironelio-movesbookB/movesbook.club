@@ -220,7 +220,7 @@ export const STAFF_UI_LABELS = [
   'Remove group',
   'Remove the group {0} from this staff member?',
   'Link the staff member to a group and assign a role.',
-  'There are no groups yet. Create them in Groups of work.',
+  'There are no groups yet. Create them in Archive of Members → Groups.',
   'Select a group',
   'Select a role',
   'Add',

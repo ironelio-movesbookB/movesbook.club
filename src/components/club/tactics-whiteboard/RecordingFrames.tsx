@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
-import { Play } from 'lucide-react';
-import FrameAttachment, { type SavedFrameAttachment, type SharedFrameImages } from './FrameAttachment';
+import { Link2, Play } from 'lucide-react';
+import FrameAttachment, { getFrameAttachmentLink, type SavedFrameAttachment, type SharedFrameImages } from './FrameAttachment';
 import { secondaryAction } from './WhiteboardLayout';
 import type { SavedRecordingFrame } from './usePitchRecording';
 
@@ -80,6 +80,7 @@ export default function RecordingFrames({
         <ol className="space-y-3">
           {frames.map((frame, index) => {
             const active = activeIndex === index;
+            const linkUrl = getFrameAttachmentLink(frame.attachment);
             // Stills are already sized and encoded by the recorder.
             // eslint-disable-next-line @next/next/no-img-element
             const image = <img src={frame.image} alt={`Pitch at saved frame ${index + 1}`} width={1002} height={600} className="w-full max-w-[10rem] rounded" />;
@@ -89,17 +90,24 @@ export default function RecordingFrames({
                 className="grid gap-3 rounded-lg border border-slate-200 p-3 sm:grid-cols-[10rem_minmax(0,1fr)]"
                 style={{ backgroundColor: frame.point ? pointColors[frame.point] : undefined }}
               >
-                {onSeek ? (
-                  <button
-                    type="button"
-                    aria-label={`Seek to saved frame ${index + 1} at ${formatRecordingTime(frame.timestampMs)}`}
-                    aria-current={active ? 'true' : undefined}
-                    onClick={() => onSeek(frame.timestampMs)}
-                    className={`w-full max-w-[10rem] self-start rounded outline-offset-2 hover:ring-2 hover:ring-violet-500 ${active ? 'ring-2 ring-violet-700' : ''}`}
-                  >
-                    {image}
-                  </button>
-                ) : image}
+                <div className="grid w-full max-w-[10rem] content-start justify-items-center gap-2">
+                  {onSeek ? (
+                    <button
+                      type="button"
+                      aria-label={`Seek to saved frame ${index + 1} at ${formatRecordingTime(frame.timestampMs)}`}
+                      aria-current={active ? 'true' : undefined}
+                      onClick={() => onSeek(frame.timestampMs)}
+                      className={`w-full rounded outline-offset-2 hover:ring-2 hover:ring-violet-500 ${active ? 'ring-2 ring-violet-700' : ''}`}
+                    >
+                      {image}
+                    </button>
+                  ) : image}
+                  {linkUrl && (
+                    <a href={linkUrl} target="_blank" rel="noopener noreferrer" className={secondaryAction}>
+                      <Link2 size={16} aria-hidden="true" /> Link
+                    </a>
+                  )}
+                </div>
                 <div className="grid min-w-0 gap-2">
                   <label className="grid gap-2">
                     <span className="flex flex-wrap items-baseline gap-x-2 text-sm text-slate-700">
