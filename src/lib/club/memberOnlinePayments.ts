@@ -171,33 +171,27 @@ export async function getMemberOnlineSettlement(paymentId: string): Promise<Stor
 export async function quoteCreditsForMemberPayment(
   payment: MemberOnlinePayment,
 ): Promise<ClubCreditSpendQuote | null> {
-  try {
-    const settlement = await getMemberOnlineSettlement(payment.id);
-    if (settlement?.credits?.spent) {
-      return {
-        allowed: false,
-        reason: 'Credits already applied to this payment',
-        creditMode: settlement.credits.creditMode,
-        assignedAvailable: 0,
-        creditsToSpend: settlement.credits.spent,
-        discountEur: settlement.credits.discountEur,
-        amountAfter: payment.amountEur,
-        originalAmount: settlement.credits.originalAmountEur,
-        category: settlement.credits.category,
-      };
-    }
-    const procedureType = settlement?.lines?.[0]?.procedureType || null;
-    return await quoteClubCreditSpend({
-      clubId: payment.entityId,
-      memberUserId: payment.memberUserId,
-      amountEur: payment.amountEur,
-      procedureType,
-    });
-  } catch (error) {
-    // Pay page must still load when credit settings / Prisma client are incomplete.
-    console.error('quoteCreditsForMemberPayment:', payment.id, error);
-    return null;
+  const settlement = await getMemberOnlineSettlement(payment.id);
+  if (settlement?.credits?.spent) {
+    return {
+      allowed: false,
+      reason: 'Credits already applied to this payment',
+      creditMode: settlement.credits.creditMode,
+      assignedAvailable: 0,
+      creditsToSpend: settlement.credits.spent,
+      discountEur: settlement.credits.discountEur,
+      amountAfter: payment.amountEur,
+      originalAmount: settlement.credits.originalAmountEur,
+      category: settlement.credits.category,
+    };
   }
+  const procedureType = settlement?.lines?.[0]?.procedureType || null;
+  return quoteClubCreditSpend({
+    clubId: payment.entityId,
+    memberUserId: payment.memberUserId,
+    amountEur: payment.amountEur,
+    procedureType,
+  });
 }
 
 /**
@@ -712,6 +706,28 @@ export async function settleMemberOnlinePayment(
     const line = lines[i]!;
     if (!line.recordId || !(Number(line.amount) > 0) || !line.procedureType) continue;
     if (line.procedureType === 'expense') continue;
+
+    // Club ADV capacity purchases (OUT to Movesbook) — not procedure records.
+    if (line.procedureType === 'adv_space_purchase') {
+      const { settleAdvSpacePayment } = await import('@/lib/club/advSpaces/advSpaceService');
+      const lineAmount = roundPayMoney(Number(line.amount));
+      await settleAdvSpacePayment(
+        { kind: 'club', id: payment.entityId },
+        line.recordId,
+        {
+          paidAmount: lineAmount,
+          payMode: cashPayModeLabel(line.payMode, payment.provider),
+          operatorUsername: payment.memberName || payment.createdByUserId,
+          paymentDate:
+            options?.moneyTransfer?.paymentDate ||
+            line.paymentDate ||
+            new Date().toISOString().slice(0, 10),
+        },
+      );
+      paymentIds.push(`adv-${line.recordId}`);
+      continue;
+    }
+
     const lineAmount = roundPayMoney(Number(line.amount));
     const isLast = i === lines.length - 1;
     let creditPart = 0;
@@ -848,8 +864,6 @@ const PAY_LINK_EMAIL = {
     payHere: 'Pay here',
     payNow: 'Pay now',
     fallbackEntity: 'the club',
-    /** Desk often types "Pay only 10 on 7-12" in English — rewrite for the mail language. */
-    payOnlyOn: (amount: string, date: string) => `Pay only ${amount} on ${date}`,
   },
   it: {
     subject: (amount: string, entity: string) => `Pagamento di ${amount} a ${entity}`,
@@ -857,23 +871,8 @@ const PAY_LINK_EMAIL = {
     payHere: 'Paga qui',
     payNow: 'Paga ora',
     fallbackEntity: 'il club',
-    payOnlyOn: (amount: string, date: string) => `Paga solo ${amount} il ${date}`,
   },
 } as const;
-
-/** Localize the common desk note "Pay only {amount} on {date}" (and the Italian twin). */
-function localizePayLinkDescription(
-  description: string,
-  lang: keyof typeof PAY_LINK_EMAIL,
-): string {
-  const raw = description.trim();
-  if (!raw) return raw;
-  const en = raw.match(/^Pay only\s+(.+?)\s+on\s+(.+)$/i);
-  if (en) return PAY_LINK_EMAIL[lang].payOnlyOn(en[1].trim(), en[2].trim());
-  const it = raw.match(/^Paga solo\s+(.+?)\s+il\s+(.+)$/i);
-  if (it) return PAY_LINK_EMAIL[lang].payOnlyOn(it[1].trim(), it[2].trim());
-  return raw;
-}
 
 /**
  * Emails the pay link to the member's account address, in the club admin's language.
@@ -900,11 +899,10 @@ export async function emailMemberPayLink(input: {
     to = user?.email?.trim() ?? '';
   }
   if (!to) return false;
-  const lang = input.entityId ? await clubAdminLanguage(input.entityId) : 'en';
-  const t = PAY_LINK_EMAIL[lang];
+  const t = PAY_LINK_EMAIL[input.entityId ? await clubAdminLanguage(input.entityId) : 'en'];
   const amount = formatClubMoney(input.amountEur, input.currency);
   const entity = input.entityName.trim() || t.fallbackEntity;
-  const description = localizePayLinkDescription(input.description, lang);
+  const description = input.description.trim();
   await sendIonosEmail({
     to,
     subject: t.subject(amount, entity),

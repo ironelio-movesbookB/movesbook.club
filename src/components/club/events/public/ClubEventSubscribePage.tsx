@@ -963,7 +963,7 @@ function subeventBlockMessage(s: ClubEventSubevent): string {
 }
 
 function SponsorLogo({ sponsor }: { sponsor: Sponsor }) {
-  const src = sponsor?.logoUrl || sponsor?.bannerUrl;
+  const src = sponsor?.bannerUrl || sponsor?.logoUrl;
   if (!sponsor || !src) return null;
   // eslint-disable-next-line @next/next/no-img-element
   const img = <img src={src} alt={sponsor.name} className="max-h-14 max-w-[180px] object-contain" />;

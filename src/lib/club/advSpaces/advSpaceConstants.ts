@@ -10,6 +10,8 @@ export type AdvSpacePackageSetting = {
   days: number;
   /** Package price in EUR. */
   cost: number;
+  /** Max installment deadlines Club may choose (1–9). Club can pick this or lower. */
+  maxDeadlines: number;
 };
 
 export type AdvSpaceSettings = {
@@ -18,12 +20,15 @@ export type AdvSpaceSettings = {
   purchaseHtml: string;
 };
 
+export const ADV_SPACE_MAX_DEADLINES_CAP = 9;
+
 export const DEFAULT_ADV_SPACE_PACKAGES: AdvSpacePackageSetting[] = ADV_SPACE_PACKAGE_SIZES.map(
   (spaces) => ({
     spaces,
     enabled: true,
     days: 365,
     cost: 0,
+    maxDeadlines: 3,
   }),
 );
 

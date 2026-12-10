@@ -1,5 +1,6 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import { useEffect, useState } from 'react';
 import { inputClass, labelClass, primaryButton, secondaryButton } from '@/components/club/sponsors/sponsorUi';
 import { sponsorApi } from '@/lib/club/sponsors/sponsorClient';
@@ -9,6 +10,91 @@ import {
   sponsorHeaderBackground,
   type SponsorKitSettings,
 } from '@/lib/club/sponsors/sponsorKitSettings';
+
+const CKEditorComponent = dynamic(() => import('@/components/news/CKEditor'), {
+  ssr: false,
+  loading: () => (
+    <div className="min-h-[140px] rounded-md border border-gray-200 bg-gray-50 p-4 text-sm text-gray-500">
+      Loading editor…
+    </div>
+  ),
+});
+
+function ContractTermsFields({
+  loaded,
+  prefix,
+  form,
+  set,
+}: {
+  loaded: boolean;
+  prefix: 'contract1' | 'contract2';
+  form: SponsorKitSettings;
+  set: <K extends keyof SponsorKitSettings>(key: K, value: SponsorKitSettings[K]) => void;
+}) {
+  const durationKey = `${prefix}DurationDays` as keyof SponsorKitSettings;
+  const maxKey = `${prefix}MaxDeadlines` as keyof SponsorKitSettings;
+  const everyKey = `${prefix}EveryDays` as keyof SponsorKitSettings;
+  const costKey = `${prefix}TotalCost` as keyof SponsorKitSettings;
+  return (
+    <div className="mt-3 grid gap-3 sm:grid-cols-2">
+      <label className="block">
+        <span className={labelClass}>Duration (days)</span>
+        <input
+          type="number"
+          min={1}
+          className={inputClass}
+          disabled={!loaded}
+          value={form[durationKey] as number}
+          onChange={(e) =>
+            set(durationKey, Math.max(1, Math.round(Number(e.target.value)) || 365) as SponsorKitSettings[typeof durationKey])
+          }
+        />
+      </label>
+      <label className="block">
+        <span className={labelClass}>Max deadlines</span>
+        <input
+          type="number"
+          min={1}
+          max={12}
+          className={inputClass}
+          disabled={!loaded}
+          value={form[maxKey] as number}
+          onChange={(e) =>
+            set(
+              maxKey,
+              Math.min(12, Math.max(1, Math.round(Number(e.target.value)) || 4)) as SponsorKitSettings[typeof maxKey],
+            )
+          }
+        />
+      </label>
+      <label className="block">
+        <span className={labelClass}>Every (days)</span>
+        <input
+          type="number"
+          min={1}
+          className={inputClass}
+          disabled={!loaded}
+          value={form[everyKey] as number}
+          onChange={(e) =>
+            set(everyKey, Math.max(1, Math.round(Number(e.target.value)) || 90) as SponsorKitSettings[typeof everyKey])
+          }
+        />
+      </label>
+      <label className="block">
+        <span className={labelClass}>Total cost (€)</span>
+        <input
+          type="number"
+          min={0}
+          step="0.01"
+          className={inputClass}
+          disabled={!loaded}
+          value={form[costKey] as number}
+          onChange={(e) => set(costKey, Math.max(0, Number(e.target.value) || 0) as SponsorKitSettings[typeof costKey])}
+        />
+      </label>
+    </div>
+  );
+}
 
 /** Header of the sponsorship kit and of the sponsor report, and how often the report is sent. */
 export default function SponsorKitSettingsCard() {
@@ -98,10 +184,7 @@ export default function SponsorKitSettingsCard() {
           )}
           <div
             className="flex h-16 items-center justify-center rounded-lg text-sm font-bold text-white"
-            style={sponsorHeaderBackground(
-              form.useBanner ? { ...form, useBanner: false } : form,
-              null,
-            )}
+            style={sponsorHeaderBackground(form.useBanner ? { ...form, useBanner: false } : form, null)}
           >
             {form.useBanner ? 'Club banner (gradient fallback)' : 'Header preview'}
           </div>
@@ -146,17 +229,17 @@ export default function SponsorKitSettingsCard() {
               </label>
             ))}
           </div>
-          <p className="mt-1 text-xs text-gray-500">
-            How many User Homepage sponsors rotate together on MY PAGE.
-          </p>
+          <p className="mt-1 text-xs text-gray-500">How many User Homepage sponsors rotate together on MY PAGE.</p>
         </div>
         <div>
           <span className={labelClass}>Members app (MY CLUB) — SPONSORED position</span>
           <div className="mt-2 flex gap-4 text-sm">
-            {([
-              { v: 'top' as const, label: 'Top of right sidebar' },
-              { v: 'bottom' as const, label: 'Bottom of right sidebar' },
-            ]).map((opt) => (
+            {(
+              [
+                { v: 'top' as const, label: 'Top of right sidebar' },
+                { v: 'bottom' as const, label: 'Bottom of right sidebar' },
+              ] as const
+            ).map((opt) => (
               <label key={opt.v} className="flex cursor-pointer items-center gap-1.5">
                 <input
                   type="radio"
@@ -189,77 +272,29 @@ export default function SponsorKitSettingsCard() {
             </button>
           </div>
         </div>
-        <div className="grid gap-3 md:grid-cols-2">
-          <label className="block">
+        <div className="grid gap-5 md:grid-cols-2">
+          <div>
             <span className={labelClass}>Contract 1 (HTML)</span>
-            <textarea
-              className={`${inputClass} min-h-[140px] font-mono text-xs`}
-              disabled={!loaded}
-              value={form.contractHtml1}
-              onChange={(e) => set('contractHtml1', e.target.value)}
-              placeholder="<h2>Sponsorship contract A</h2><p>…</p>"
-            />
-          </label>
-          <label className="block">
+            <div className="mt-1 min-h-[160px]">
+              {loaded ? (
+                <CKEditorComponent value={form.contractHtml1} onChange={(html) => set('contractHtml1', html)} />
+              ) : (
+                <div className="min-h-[140px] rounded-md border border-gray-200 bg-gray-50" />
+              )}
+            </div>
+            <ContractTermsFields loaded={loaded} prefix="contract1" form={form} set={set} />
+          </div>
+          <div>
             <span className={labelClass}>Contract 2 (HTML)</span>
-            <textarea
-              className={`${inputClass} min-h-[140px] font-mono text-xs`}
-              disabled={!loaded}
-              value={form.contractHtml2}
-              onChange={(e) => set('contractHtml2', e.target.value)}
-              placeholder="<h2>Sponsorship contract B</h2><p>…</p>"
-            />
-          </label>
-        </div>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <label className="block">
-            <span className={labelClass}>Duration (days)</span>
-            <input
-              type="number"
-              min={1}
-              className={inputClass}
-              disabled={!loaded}
-              value={form.contractDurationDays}
-              onChange={(e) => set('contractDurationDays', Math.max(1, Math.round(Number(e.target.value)) || 365))}
-            />
-          </label>
-          <label className="block">
-            <span className={labelClass}>Max deadlines</span>
-            <input
-              type="number"
-              min={1}
-              max={12}
-              className={inputClass}
-              disabled={!loaded}
-              value={form.contractMaxDeadlines}
-              onChange={(e) =>
-                set('contractMaxDeadlines', Math.min(12, Math.max(1, Math.round(Number(e.target.value)) || 4)))
-              }
-            />
-          </label>
-          <label className="block">
-            <span className={labelClass}>Every (days)</span>
-            <input
-              type="number"
-              min={1}
-              className={inputClass}
-              disabled={!loaded}
-              value={form.contractEveryDays}
-              onChange={(e) => set('contractEveryDays', Math.max(1, Math.round(Number(e.target.value)) || 90))}
-            />
-          </label>
-          <label className="block">
-            <span className={labelClass}>Total cost (€)</span>
-            <input
-              type="number"
-              min={0}
-              step="0.01"
-              className={inputClass}
-              disabled={!loaded}
-              value={form.contractTotalCost}
-              onChange={(e) => set('contractTotalCost', Math.max(0, Number(e.target.value) || 0))}
-            />
-          </label>
+            <div className="mt-1 min-h-[160px]">
+              {loaded ? (
+                <CKEditorComponent value={form.contractHtml2} onChange={(html) => set('contractHtml2', html)} />
+              ) : (
+                <div className="min-h-[140px] rounded-md border border-gray-200 bg-gray-50" />
+              )}
+            </div>
+            <ContractTermsFields loaded={loaded} prefix="contract2" form={form} set={set} />
+          </div>
         </div>
       </div>
 

@@ -8,7 +8,6 @@ import {
   PAY_BY_LINK_METHOD,
   PAY_BY_LINK_OPTION,
   PAY_MODE_TONE_COLOR,
-  PAY_WITH_LINK_METHOD,
   PAYMENT_TYPE_OPTIONS,
   payModeTone,
   splitPaymentMethodsForForm,
@@ -16,16 +15,6 @@ import {
 
 function toneStyle(value: string) {
   return { color: PAY_MODE_TONE_COLOR[payModeTone(value)] };
-}
-
-/** Pay by link is red and bold — member pays via link, not an operator cash action. */
-function optionStyle(method: string, disabled: boolean) {
-  const boldLink = method === PAY_BY_LINK_METHOD || method === PAY_WITH_LINK_METHOD;
-  return {
-    ...toneStyle(method),
-    ...(boldLink ? { fontWeight: 700 as const } : null),
-    ...(disabled ? { opacity: 0.55 } : null),
-  };
 }
 
 type Props = {
@@ -47,13 +36,13 @@ type Props = {
   disabledMethods?: string[];
   /**
    * Desk catalog for Orders / product payment / member debt:
-   * fixed order, always-on POS / credit voucher / Pay by link (red, bold),
+   * fixed order, always-on POS / credit voucher / pay with link,
    * plus enabled member payment methods.
    */
   deskCatalog?: boolean;
   includeCollectOnSite?: boolean;
   stripeEnabled?: boolean;
-  /** Adds "Pay by link" when not using deskCatalog (payer picks provider on the pay page). */
+  /** Adds "Pay by link" (the payer picks Stripe, PayPal or Satispay on the pay page). */
   payByLink?: boolean;
 };
 
@@ -80,7 +69,10 @@ export default function PaymentModeSelect({
   // Keep settings colors (black / red / blue) even when a method is not selectable.
   const optionProps = (method: string) => ({
     disabled: disabledMethods.includes(method),
-    style: optionStyle(method, disabledMethods.includes(method)),
+    style: {
+      ...toneStyle(method),
+      ...(disabledMethods.includes(method) ? { opacity: 0.55 } : null),
+    },
   });
 
   const deskOptions = useMemo(() => {
@@ -98,16 +90,11 @@ export default function PaymentModeSelect({
         options.push(extra);
       }
     }
-    // Desk catalog already includes Pay by link; never re-add the old black "Pay with link".
-    return options.filter((option) => option.value !== PAY_WITH_LINK_METHOD);
+    return options;
   }, [deskCatalog, allowedMethods, stripeEnabled, includeCollectOnSite, extraOptions]);
 
   const locked = !deskCatalog && Array.isArray(allowedMethods);
-  // Legacy "pay_with_link" selects the same red Pay by link row.
-  const rawValue =
-    value === PAY_WITH_LINK_METHOD ? PAY_BY_LINK_METHOD : value;
-  const normalizedValue =
-    locked || deskCatalog ? rawValue : normalizePaymentTypeValue(rawValue) || rawValue;
+  const normalizedValue = locked || deskCatalog ? value : normalizePaymentTypeValue(value) || value;
   const lockedOptions = useMemo(() => {
     if (!locked) return [];
     const allowed = new Set(allowedMethods);
@@ -159,7 +146,7 @@ export default function PaymentModeSelect({
       id={id}
       disabled={disabled}
       className={className}
-      style={optionStyle(selectValue, false)}
+      style={toneStyle(selectValue)}
       value={selectValue}
       onChange={(e) => handleChange(e.target.value)}
     >
@@ -201,7 +188,7 @@ export default function PaymentModeSelect({
             </option>
           ))
         : null}
-      {!deskCatalog && (payByLink || normalizedValue === PAY_BY_LINK_METHOD) ? (
+      {payByLink || normalizedValue === PAY_BY_LINK_METHOD ? (
         <option value={PAY_BY_LINK_METHOD} {...optionProps(PAY_BY_LINK_METHOD)}>
           {PAY_BY_LINK_OPTION.label}
         </option>

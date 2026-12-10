@@ -1,13 +1,20 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import { useCallback, useEffect, useState } from 'react';
 import { getAuthHeaders } from '@/utils/auth.utils';
 import {
+  ADV_SPACE_MAX_DEADLINES_CAP,
   ADV_SPACE_PACKAGE_SIZES,
   packageLabel,
   type AdvSpacePackageSetting,
   type AdvSpaceSettings,
 } from '@/lib/club/advSpaces/advSpaceConstants';
+
+const CKEditorComponent = dynamic(() => import('@/components/news/CKEditor'), {
+  ssr: false,
+  loading: () => <div className="rounded border border-gray-200 bg-gray-50 p-4 text-sm text-gray-500">Loading editor…</div>,
+});
 
 export default function AdvSpacePriceListPage() {
   const [packages, setPackages] = useState<AdvSpacePackageSetting[]>([]);
@@ -137,6 +144,25 @@ export default function AdvSpacePriceListPage() {
                 onChange={(e) => updatePkg(active.spaces, { cost: Number(e.target.value) || 0 })}
               />
             </label>
+            <label className="flex flex-wrap items-center gap-3">
+              <span className="w-56">Number of deadlines (1–{ADV_SPACE_MAX_DEADLINES_CAP})</span>
+              <input
+                type="number"
+                min={1}
+                max={ADV_SPACE_MAX_DEADLINES_CAP}
+                className="w-20 rounded border border-gray-300 px-2 py-1"
+                value={active.maxDeadlines ?? 3}
+                onChange={(e) =>
+                  updatePkg(active.spaces, {
+                    maxDeadlines: Math.min(
+                      ADV_SPACE_MAX_DEADLINES_CAP,
+                      Math.max(1, Math.round(Number(e.target.value)) || 1),
+                    ),
+                  })
+                }
+              />
+              <span className="text-xs text-gray-600">Club may choose this or fewer installments</span>
+            </label>
           </div>
         )}
       </section>
@@ -144,14 +170,17 @@ export default function AdvSpacePriceListPage() {
       <section className="rounded-xl border border-gray-200 bg-white p-4">
         <h2 className="mb-2 text-base font-bold text-gray-900">HTML document for Club Admins</h2>
         <p className="mb-3 text-sm text-gray-600">
-          Explain which ADV packages clubs can purchase. Shown on the Club purchase page.
+          Explain which ADV packages clubs can purchase. Shown on the Club purchase page. Same editor as Alert msg.
         </p>
-        <textarea
-          className="min-h-[220px] w-full rounded-md border border-gray-300 p-3 font-mono text-xs"
-          value={purchaseHtml}
-          onChange={(e) => setPurchaseHtml(e.target.value)}
-          placeholder="<p>Explain ADV packages…</p>"
-        />
+        {!loading ? (
+          <CKEditorComponent
+            instanceId="adv-space-purchase-html"
+            value={purchaseHtml}
+            onChange={(html: string) => setPurchaseHtml(html)}
+          />
+        ) : (
+          <p className="text-sm text-gray-500">Loading editor…</p>
+        )}
       </section>
 
       <div className="flex justify-end">

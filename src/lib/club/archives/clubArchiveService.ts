@@ -1097,9 +1097,6 @@ export async function listProductSaleLines(
       }
       const subtotal = lines.reduce((sum, line) => sum + line.price * line.quantity, 0);
       const orderTotal = row.totalAmount > 0 ? row.totalAmount : subtotal;
-      // Scale line values to the record total so "Add new deadline" (extra € on
-      // totalAmount) shows up in Value / Cost paid, not only in deadlines.
-      const valueScale = subtotal > 0.005 ? orderTotal / subtotal : 1;
       const paidRatio = orderTotal > 0 ? row.paidAmount / orderTotal : 0;
       const restRatio = orderTotal > 0 ? row.balanceAmount / orderTotal : 0;
       const saleSector = text(meta.sector) || text(meta.sectorName);
@@ -1112,8 +1109,7 @@ export async function listProductSaleLines(
       lines.forEach((line, index) => {
         if (productId && line.productId !== productId) return;
         const product = productById.get(line.productId);
-        const lineBase = Math.round(line.price * line.quantity * 100) / 100;
-        const value = Math.round(lineBase * valueScale * 100) / 100;
+        const value = Math.round(line.price * line.quantity * 100) / 100;
         items.push({
           id: `proc-${row.id}-${index}`,
           procedureRecordId: row.id,
@@ -1142,12 +1138,7 @@ export async function listProductSaleLines(
   }
 
   items.sort((a, b) => String(b.insertDate).localeCompare(String(a.insertDate)));
-  let filtered = applyFilters(items, params);
-  // Archive of Sellings → "Hide paid": only rows still owing (REST > 0).
-  if (params.includePaid === false) {
-    filtered = filtered.filter((row) => Number(row.rest) > 0.005);
-  }
-  return paginate(filtered, page, pageSize);
+  return paginate(applyFilters(items, params), page, pageSize);
 }
 
 export async function listLegacyProductSales(
@@ -1812,8 +1803,6 @@ function deadlineRecordRow(
       procedureType === PROCEDURE_TYPE_CODES.PRODUCT_SALE ? purchaseLines : undefined,
     course: secondary || undefined,
     insertDate: r.recordDate,
-    // Full timestamp — Archive of Deadlines default order is creation of the record.
-    createdAt: r.createdAt,
     expirationDate: r.dueDate ?? r.recordDate,
     value: r.totalAmount,
     paid: r.paidAmount,
@@ -1860,7 +1849,6 @@ function deadlineInstallmentRows(
     deadlineNo: `${index + 1} of ${source.length}`,
     expirationDate: inst.expireDate ?? inst.paymentDate,
     expireAt: inst.createdAt,
-    createdAt: base.createdAt || inst.createdAt,
     value: Math.round((inst.paid + inst.balance) * 100) / 100,
     paid: inst.paid,
     rest: inst.balance,
@@ -2000,29 +1988,11 @@ export async function listUnifiedDeadlines(
     /* online payments table may be unavailable */
   }
 
-  // Default: newest record creation first (Fed: sort by date creation of the record).
-  // `orderBy: old` in applyFilters reverses this list.
-  const createdAtMs = (row: Record<string, unknown>) => {
-    const raw = String(row.createdAt ?? row.expireAt ?? '');
-    const fromTs = Date.parse(raw);
-    if (!Number.isNaN(fromTs)) return fromTs;
-    const day = String(row.insertDate ?? '');
-    const fromDay = Date.parse(day);
-    return Number.isNaN(fromDay) ? 0 : fromDay;
-  };
-  items.sort((a, b) => {
-    const delta = createdAtMs(b) - createdAtMs(a);
-    if (delta !== 0) return delta;
-    return String(b.insertDate ?? '').localeCompare(String(a.insertDate ?? ''));
-  });
-
-  // All deadlines IN / OUT and Hide Deadlines IN / OUT must drop the other side's rows.
-  const directionFiltered =
-    params.direction === 'IN' || params.direction === 'OUT'
-      ? items.filter((row) => row.direction === params.direction)
-      : items;
-
-  return paginate(applyFilters(directionFiltered, params), page, pageSize);
+  // Stable sort keeps the deadlines of one record together, oldest expire date first.
+  items.sort((a, b) =>
+    String(b.insertDate).localeCompare(String(a.insertDate)),
+  );
+  return paginate(applyFilters(items, params), page, pageSize);
 }
 
 /** Archives menu: all typologies in one Payments list. */

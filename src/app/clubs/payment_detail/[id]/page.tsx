@@ -23,7 +23,7 @@ import {
 import { updateInstallment } from '@/lib/club/archives/clubArchiveClient';
 import { fetchOtherSettings } from '@/lib/club/otherSettingsClient';
 import { createProcedureClient, type ProcedurePaymentView, type ProcedureRecordView } from '@/lib/club/procedureClient';
-import { normalizeDeskPayMode } from '@/lib/procedures/payModes';
+import { normalizePaymentTypeValue } from '@/lib/procedures/payModes';
 import { PROCEDURE_TYPE_CODES } from '@/lib/procedures/types';
 
 function toProductPurchase(record: ProcedureRecordView): ServiceSalePurchase {
@@ -365,7 +365,7 @@ function PaymentDetailPageInner() {
               onAddToRecordTotal={
                 extraPurchases.length > 0 ? undefined : handleAddToRecordTotal
               }
-              defaultPayMode={normalizeDeskPayMode(searchParams?.get('payMode')) || undefined}
+              defaultPayMode={normalizePaymentTypeValue(searchParams?.get('payMode')) || undefined}
               operatorPassStatus={otherSettings?.operatorPassStatus ?? 'Yes'}
               notEnterCustData={otherSettings?.notEnterCustData ?? false}
               onSelectedRecordIdsChange={(ids) => {

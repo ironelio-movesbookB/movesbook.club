@@ -5,14 +5,31 @@ import Link from 'next/link';
 import { formatSponsorEuro } from '@/lib/club/sponsors/sponsorConstants';
 import type { PublicPurchaseOffer } from '@/lib/club/sponsors/sponsorPublicPurchase';
 
-type Step = 'profile' | 'contract' | 'payment' | 'done';
+type Step = 'contract' | 'profile' | 'payment' | 'done';
 
 const PENDING_MODES = new Set(['pending_cheque', 'pending_bank', 'cheque']);
+
+function selectedContractTerms(offer: PublicPurchaseOffer, choice: 1 | 2) {
+  if (choice === 2) {
+    return {
+      durationDays: offer.contract2DurationDays,
+      maxDeadlines: offer.contract2MaxDeadlines,
+      everyDays: offer.contract2EveryDays,
+      totalCost: offer.contract2TotalCost,
+    };
+  }
+  return {
+    durationDays: offer.contract1DurationDays,
+    maxDeadlines: offer.contract1MaxDeadlines,
+    everyDays: offer.contract1EveryDays,
+    totalCost: offer.contract1TotalCost,
+  };
+}
 
 export default function SponsorPurchaseWizard({ orgId }: { orgId: string }) {
   const [offer, setOffer] = useState<PublicPurchaseOffer | null>(null);
   const [status, setStatus] = useState<'loading' | 'ok' | 'missing'>('loading');
-  const [step, setStep] = useState<Step>('profile');
+  const [step, setStep] = useState<Step>('contract');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [doneId, setDoneId] = useState('');
@@ -33,6 +50,11 @@ export default function SponsorPurchaseWizard({ orgId }: { orgId: string }) {
   const [payMode, setPayMode] = useState('pending_bank');
   const [paidAmount, setPaidAmount] = useState('');
 
+  const terms = useMemo(
+    () => (offer ? selectedContractTerms(offer, contractChoice) : null),
+    [offer, contractChoice],
+  );
+
   useEffect(() => {
     let active = true;
     void fetch(`/api/public/sponsor-kit/${encodeURIComponent(orgId)}/purchase`)
@@ -42,8 +64,9 @@ export default function SponsorPurchaseWizard({ orgId }: { orgId: string }) {
         if (!active) return;
         const next = data.offer as PublicPurchaseOffer;
         setOffer(next);
-        setDeadlinesCount(Math.min(next.contractMaxDeadlines, 1));
-        setPaidAmount(next.contractTotalCost > 0 ? String(next.contractTotalCost) : '');
+        const initial = selectedContractTerms(next, 1);
+        setDeadlinesCount(Math.min(initial.maxDeadlines, 1));
+        setPaidAmount(initial.totalCost > 0 ? String(initial.totalCost) : '');
         setStatus('ok');
       })
       .catch(() => {
@@ -54,16 +77,22 @@ export default function SponsorPurchaseWizard({ orgId }: { orgId: string }) {
     };
   }, [orgId]);
 
+  useEffect(() => {
+    if (!terms) return;
+    setDeadlinesCount((c) => Math.min(terms.maxDeadlines, Math.max(1, c)));
+    setPaidAmount(terms.totalCost > 0 ? String(terms.totalCost) : '');
+  }, [contractChoice, terms?.maxDeadlines, terms?.totalCost]);
+
   const installmentHint = useMemo(() => {
-    if (!offer || deadlinesCount < 1) return '';
-    const each = Math.round((offer.contractTotalCost / deadlinesCount) * 100) / 100;
+    if (!terms || deadlinesCount < 1) return '';
+    const each = Math.round((terms.totalCost / deadlinesCount) * 100) / 100;
     return `${deadlinesCount} × ${formatSponsorEuro(each)}`;
-  }, [offer, deadlinesCount]);
+  }, [terms, deadlinesCount]);
 
   if (status === 'loading') {
     return <div className="flex min-h-screen items-center justify-center text-slate-500">Loading…</div>;
   }
-  if (!offer) {
+  if (!offer || !terms) {
     return (
       <div className="flex min-h-screen items-center justify-center text-slate-600">
         Purchase offer not available.
@@ -124,8 +153,8 @@ export default function SponsorPurchaseWizard({ orgId }: { orgId: string }) {
         <ol className="flex flex-wrap gap-2 text-sm font-semibold">
           {(
             [
-              ['profile', '1. Profile'],
-              ['contract', '2. Contract'],
+              ['contract', '1. Contract'],
+              ['profile', '2. Profile'],
               ['payment', '3. Payment'],
               ['done', '4. Done'],
             ] as const
@@ -143,51 +172,12 @@ export default function SponsorPurchaseWizard({ orgId }: { orgId: string }) {
 
         {error ? <div className="rounded-md bg-red-50 p-3 text-sm text-red-700">{error}</div> : null}
 
-        {step === 'profile' ? (
-          <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-            <h2 className="text-lg font-bold">Your profile</h2>
-            <div className="mt-4 grid gap-3 sm:grid-cols-2">
-              {(
-                [
-                  ['name', 'Sponsor name *'],
-                  ['businessName', 'Business name'],
-                  ['contactName', 'Contact person'],
-                  ['email', 'Email'],
-                  ['phone', 'Phone'],
-                  ['address', 'Address'],
-                  ['landingUrl', 'Website'],
-                ] as const
-              ).map(([key, label]) => (
-                <label key={key} className={`block text-sm ${key === 'address' || key === 'landingUrl' ? 'sm:col-span-2' : ''}`}>
-                  <span className="font-medium text-slate-700">{label}</span>
-                  <input
-                    className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"
-                    value={profile[key]}
-                    onChange={(e) => setProfile((p) => ({ ...p, [key]: e.target.value }))}
-                    required={key === 'name'}
-                  />
-                </label>
-              ))}
-            </div>
-            <div className="mt-5 flex justify-end">
-              <button
-                type="button"
-                className="rounded-lg bg-indigo-700 px-5 py-2.5 text-sm font-bold text-white hover:bg-indigo-800 disabled:opacity-50"
-                disabled={!profile.name.trim() || !offer.slotsAvailable}
-                onClick={() => setStep('contract')}
-              >
-                Continue
-              </button>
-            </div>
-          </section>
-        ) : null}
-
         {step === 'contract' ? (
           <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
             <h2 className="text-lg font-bold">Choose a contract</h2>
             <p className="mt-1 text-sm text-slate-600">
-              Total {formatSponsorEuro(offer.contractTotalCost)} · duration {offer.contractDurationDays} days · max{' '}
-              {offer.contractMaxDeadlines} deadlines every {offer.contractEveryDays} days
+              Total {formatSponsorEuro(terms.totalCost)} · duration {terms.durationDays} days · max {terms.maxDeadlines}{' '}
+              deadlines every {terms.everyDays} days
             </p>
             <div className="mt-4 flex flex-wrap gap-3">
               {([1, 2] as const).map((n) => {
@@ -224,33 +214,73 @@ export default function SponsorPurchaseWizard({ orgId }: { orgId: string }) {
                 />
               </label>
               <label className="block text-sm">
-                <span className="font-medium text-slate-700">Number of deadlines (≤ {offer.contractMaxDeadlines})</span>
+                <span className="font-medium text-slate-700">Number of deadlines (≤ {terms.maxDeadlines})</span>
                 <input
                   type="number"
                   min={1}
-                  max={offer.contractMaxDeadlines}
+                  max={terms.maxDeadlines}
                   className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"
                   value={deadlinesCount}
                   onChange={(e) =>
                     setDeadlinesCount(
-                      Math.min(
-                        offer.contractMaxDeadlines,
-                        Math.max(1, Math.round(Number(e.target.value)) || 1),
-                      ),
+                      Math.min(terms.maxDeadlines, Math.max(1, Math.round(Number(e.target.value)) || 1)),
                     )
                   }
                 />
                 <span className="mt-1 block text-xs text-slate-500">{installmentHint}</span>
               </label>
             </div>
+            <div className="mt-5 flex justify-end">
+              <button
+                type="button"
+                className="rounded-lg bg-indigo-700 px-5 py-2.5 text-sm font-bold text-white hover:bg-indigo-800 disabled:opacity-50"
+                disabled={!selectedHtml.trim()}
+                onClick={() => setStep('profile')}
+              >
+                Continue
+              </button>
+            </div>
+          </section>
+        ) : null}
+
+        {step === 'profile' ? (
+          <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+            <h2 className="text-lg font-bold">Your profile</h2>
+            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              {(
+                [
+                  ['name', 'Sponsor name *'],
+                  ['businessName', 'Business name'],
+                  ['contactName', 'Contact person'],
+                  ['email', 'Email'],
+                  ['phone', 'Phone'],
+                  ['address', 'Address'],
+                  ['landingUrl', 'Website'],
+                ] as const
+              ).map(([key, label]) => (
+                <label key={key} className={`block text-sm ${key === 'address' || key === 'landingUrl' ? 'sm:col-span-2' : ''}`}>
+                  <span className="font-medium text-slate-700">{label}</span>
+                  <input
+                    className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"
+                    value={profile[key]}
+                    onChange={(e) => setProfile((p) => ({ ...p, [key]: e.target.value }))}
+                    required={key === 'name'}
+                  />
+                </label>
+              ))}
+            </div>
             <div className="mt-5 flex justify-between">
-              <button type="button" className="text-sm font-semibold text-slate-600 hover:underline" onClick={() => setStep('profile')}>
+              <button
+                type="button"
+                className="text-sm font-semibold text-slate-600 hover:underline"
+                onClick={() => setStep('contract')}
+              >
                 Back
               </button>
               <button
                 type="button"
                 className="rounded-lg bg-indigo-700 px-5 py-2.5 text-sm font-bold text-white hover:bg-indigo-800 disabled:opacity-50"
-                disabled={!selectedHtml.trim()}
+                disabled={!profile.name.trim() || !offer.slotsAvailable}
                 onClick={() => setStep('payment')}
               >
                 Continue
@@ -297,7 +327,11 @@ export default function SponsorPurchaseWizard({ orgId }: { orgId: string }) {
               </p>
             )}
             <div className="mt-5 flex justify-between">
-              <button type="button" className="text-sm font-semibold text-slate-600 hover:underline" onClick={() => setStep('contract')}>
+              <button
+                type="button"
+                className="text-sm font-semibold text-slate-600 hover:underline"
+                onClick={() => setStep('profile')}
+              >
                 Back
               </button>
               <button
