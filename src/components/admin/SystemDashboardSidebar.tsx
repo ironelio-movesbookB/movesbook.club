@@ -138,7 +138,7 @@ const SystemDashboardSidebarContent = ({ isOpen, onToggle }: SystemDashboardSide
     management: false,
     apps: false,
     countries: false,
-    operative: false,
+    operative: !!pathname?.startsWith('/admin/subjects'),
     passwords: false,
     other: false,
     club_options: false,
@@ -146,7 +146,9 @@ const SystemDashboardSidebarContent = ({ isOpen, onToggle }: SystemDashboardSide
   });
 
   // State for open sub-sections (nested menus)
-  const [openSubSections, setOpenSubSections] = useState<Record<string, boolean>>({});
+  const [openSubSections, setOpenSubSections] = useState<Record<string, boolean>>(() =>
+    pathname?.startsWith('/admin/subjects') ? { back_office: true } : {},
+  );
 
   useEffect(() => {
     if (foodsPanelActive) {
@@ -638,7 +640,18 @@ const SystemDashboardSidebarContent = ({ isOpen, onToggle }: SystemDashboardSide
       id: 'operative',
       label: 'Operative Tools',
       items: [
-        { label: 'Back Office', icon: Database },
+        {
+          // Back Office "Subjects": a clone of the Management Of FAQS tools.
+          label: 'Back Office',
+          icon: Database,
+          hasSubmenu: true,
+          id: 'back_office',
+          subItems: [
+            { label: 'Editor', href: '/admin/subjects/new' },
+            { label: 'Management', href: '/admin/subjects' },
+            { label: 'Display', href: '/subjects' },
+          ],
+        },
         { label: 'CK Editor plugin' },
         { label: 'CK-Finder media folder' },
         { label: 'Newsletters editor' },
