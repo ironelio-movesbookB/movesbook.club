@@ -91,6 +91,14 @@ model User {
   exerciseOgpGroups           ExerciseOgpGroup[]
   exerciseOgpGroupLikes       ExerciseOgpGroupLike[]
   exerciseTypedArticles       ExerciseTypedArticle[]
+  eventTopics                 UserEventTopic[]
+  eventOgpArticles            EventOgpArticle[]
+  eventOgpArticlesDeleted     EventOgpArticle[]  @relation("EventOgpDeletedBy")
+  eventOgpArticleLikes        EventOgpArticleLike[]
+  eventParticipations         EventParticipant[]
+  eventOgpGroups              EventOgpGroup[]
+  eventOgpGroupLikes          EventOgpGroupLike[]
+  eventTypedArticles          EventTypedArticle[]
   plannedActionTemplates  PlannedActionTemplate[]
   workoutDayPlannedActions WorkoutDayPlannedAction[]
   sportMachines           SportMachine[]
@@ -362,6 +370,177 @@ model NewsTypedArticle {
 
   @@index([userId])
   @@map("news_typed_articles")
+}
+
+/// Custom "Type of event" topics for the Events Archive (OGP Events), mirrors UserNewsTopic.
+model UserEventTopic {
+  id           String   @id @default(cuid())
+  userId       String
+  name         String
+  displayOrder Int      @default(0)
+  createdAt    DateTime @default(now())
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, name])
+  @@index([userId])
+  @@map("user_event_topics")
+}
+
+/// External event card (Events Archive). Mirrors OgpArticle + event fields; `topic` = Type of event.
+model EventOgpArticle {
+  id                    String    @id @default(cuid())
+  userId                String
+  /// Event title
+  title                 String?   @db.Text
+  /// Picture or embedded video URL
+  image                 String?   @db.Text
+  /// Event subtitle
+  description           String?   @db.Text
+  /// URL linked to the picture or video (opens in a new tab)
+  url                   String    @db.Text
+  siteName              String?
+  type                  String?
+  customDescription     String?   @db.Text
+  /// Type of event (Racing, Tournament, Festival, … or a custom topic)
+  topic                 String
+  /// Date of the event
+  eventDate             DateTime?
+  /// Where the event takes place
+  location              String?   @db.Text
+  /// Sport of the event (Exercise Data Bank sport key, e.g. "RUN", "SWIM")
+  eventSport            String?
+  /// Type of sport event: Local | Regional | Inter-regional | National | Continental | Worldwide
+  eventScope            String?
+  /// Max number of participants
+  maxParticipants       Int?
+  /// Ticket cost (free text, e.g. "25 EUR" or "Free")
+  cost                  String?
+  /// Last day to purchase a ticket
+  ticketExpiresAt       DateTime?
+  languageCode          String?
+  savedAt               DateTime  @default(now())
+  expiresAt             DateTime?
+  deletedAt             DateTime?
+  deletedByUserId       String?
+  visibilityUserTypes   String?   @db.Text
+  visibilityCountries   String?   @db.Text
+  visibilityLanguages   String?   @db.Text
+  visibilitySports      String?   @db.Text
+  /// Super admin: shown in the Global Events feed
+  inGlobalNews          Boolean   @default(false)
+  viewCount             Int       @default(0)
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deletedBy             User?     @relation("EventOgpDeletedBy", fields: [deletedByUserId], references: [id], onDelete: SetNull)
+  likes                 EventOgpArticleLike[]
+  participants          EventParticipant[]
+  groupItems            EventOgpGroupItem[]
+
+  @@index([userId])
+  @@index([userId, topic])
+  @@index([deletedAt])
+  @@index([inGlobalNews])
+  @@index([eventDate])
+  @@map("event_ogp_articles")
+}
+
+model EventOgpArticleLike {
+  id                String          @id @default(cuid())
+  eventOgpArticleId String
+  userId            String
+  createdAt         DateTime        @default(now())
+  eventOgpArticle   EventOgpArticle @relation(fields: [eventOgpArticleId], references: [id], onDelete: Cascade)
+  user              User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([eventOgpArticleId, userId])
+  @@index([eventOgpArticleId])
+  @@index([userId])
+  @@map("event_ogp_article_likes")
+}
+
+/// "I will be there": users who will participate in an event (list shown by the Participants button).
+model EventParticipant {
+  id                String          @id @default(cuid())
+  eventOgpArticleId String
+  userId            String
+  createdAt         DateTime        @default(now())
+  eventOgpArticle   EventOgpArticle @relation(fields: [eventOgpArticleId], references: [id], onDelete: Cascade)
+  user              User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([eventOgpArticleId, userId])
+  @@index([eventOgpArticleId])
+  @@index([userId])
+  @@map("event_participants")
+}
+
+/// Named collection of events (mirrors OgpNewsGroup).
+model EventOgpGroup {
+  id                    String    @id @default(cuid())
+  userId                String
+  name                  String
+  topic                 String
+  customDescription     String?   @db.Text
+  coverImage            String?   @db.Text
+  savedAt               DateTime  @default(now())
+  expiresAt             DateTime?
+  deletedAt             DateTime?
+  deletedByUserId       String?
+  visibilityUserTypes   String?   @db.Text
+  visibilityCountries   String?   @db.Text
+  visibilityLanguages   String?   @db.Text
+  visibilitySports      String?   @db.Text
+  /// Super admin: shown in the Global Events feed
+  inGlobalNews          Boolean   @default(false)
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items                 EventOgpGroupItem[]
+  likes                 EventOgpGroupLike[]
+
+  @@unique([userId, name])
+  @@index([userId])
+  @@index([userId, topic])
+  @@index([topic])
+  @@index([deletedAt])
+  @@index([inGlobalNews])
+  @@map("event_ogp_groups")
+}
+
+model EventOgpGroupItem {
+  id                String          @id @default(cuid())
+  groupId           String
+  eventOgpArticleId String
+  sortOrder         Int             @default(0)
+  addedAt           DateTime        @default(now())
+  group             EventOgpGroup   @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  eventOgpArticle   EventOgpArticle @relation(fields: [eventOgpArticleId], references: [id], onDelete: Cascade)
+
+  @@unique([groupId, eventOgpArticleId])
+  @@index([groupId])
+  @@index([eventOgpArticleId])
+  @@map("event_ogp_group_items")
+}
+
+model EventOgpGroupLike {
+  id        String        @id @default(cuid())
+  groupId   String
+  userId    String
+  createdAt DateTime      @default(now())
+  group     EventOgpGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([groupId, userId])
+  @@index([groupId])
+  @@index([userId])
+  @@map("event_ogp_group_likes")
+}
+
+model EventTypedArticle {
+  id          String   @id @default(cuid())
+  userId      String
+  description String   @db.Text
+  createdAt   DateTime @default(now())
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("event_typed_articles")
 }
 
 /// Legacy club Mood Music catalog (PHP clubs/mood_music). Used by MoodMusicPanel via raw SQL helpers.
@@ -1501,6 +1680,10 @@ model UserSettings {
   exerciseTopicOrder     String?   @db.Text
   /// JSON object: { [category]: string[] } ? hidden topic names per exercise library category
   exerciseHiddenTopics   String?   @db.Text
+  /// JSON array of event type (topic) names for the Events Archive (OGP Events) order
+  eventTopicOrder        String?   @db.Text
+  /// JSON array of event type (topic) names hidden from the Events Archive topic menu
+  eventHiddenTopics      String?   @db.Text
   /// JSON array of musical genre names used in Music (grey chips in topic bar)
   musicGenres            String?   @db.Text
   /// JSON: { "A"?: PlanPersist, "B"?: ? } for Weekly workout structure tab (Plans A?E)

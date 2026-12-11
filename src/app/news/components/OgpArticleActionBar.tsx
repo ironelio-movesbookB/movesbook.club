@@ -28,6 +28,8 @@ export type OgpArticleActionBarProps = {
   showGlobalNewsButton?: boolean;
   globalNewsLoading?: boolean;
   onToggleGlobalNews?: () => void;
+  /** Read-only globe (no toggle): shown when the item is already in the global feed. */
+  showGlobalNewsStatus?: boolean;
   /** Tooltip/aria copy for the globe toggle (defaults to Global News). */
   globalFeedLabel?: string;
   /** Club admin creator: Share in Movesbook library toggle. */
@@ -71,6 +73,7 @@ export default function OgpArticleActionBar({
   showGlobalNewsButton,
   globalNewsLoading,
   onToggleGlobalNews,
+  showGlobalNewsStatus,
   globalFeedLabel = 'Global News',
   showShareInMovesbookLibraryButton,
   shareInMovesbookLibraryLoading,
@@ -208,6 +211,14 @@ export default function OgpArticleActionBar({
         >
           <Globe className={iconSize} />
         </button>
+      ) : showGlobalNewsStatus && article.inGlobalNews ? (
+        <span
+          className={`inline-flex items-center justify-center rounded-md border border-teal-500 bg-teal-50 text-teal-700 ${dense ? 'px-1.5 py-0.5' : 'px-2 py-1'} shrink-0`}
+          title={`Shared in ${globalFeedLabel}`}
+          aria-label={`Shared in ${globalFeedLabel}`}
+        >
+          <Globe className={iconSize} />
+        </span>
       ) : null}
       {extraSocialButtons}
       <button

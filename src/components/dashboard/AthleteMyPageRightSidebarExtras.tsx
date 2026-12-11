@@ -1,6 +1,7 @@
 'use client';
 
 import { Twitter, Facebook } from 'lucide-react';
+import ExternalEventsSidebarSection from '@/components/events/ExternalEventsSidebarSection';
 
 /**
  * Lower blocks under Quick Actions on the athlete dashboard (My Page tab).
@@ -9,24 +10,8 @@ import { Twitter, Facebook } from 'lucide-react';
 export default function AthleteMyPageRightSidebarExtras() {
   return (
     <div className="mt-4">
-      <div className="bg-gray-900 text-white px-3 py-2 text-xs font-bold tracking-wide">
-        NEXT EVENTS
-      </div>
-
-      <div className="bg-gray-200 text-red-600 px-3 py-2 text-xs border-b border-gray-300">
-        Events of my sports
-      </div>
-      <div className="h-20 bg-white border-b border-gray-300" />
-
-      <div className="bg-gray-200 text-red-600 px-3 py-2 text-xs border-b border-gray-300">
-        My friends events
-      </div>
-      <div className="h-20 bg-white border-b border-gray-300" />
-
-      <div className="bg-gray-200 text-red-600 px-3 py-2 text-xs border-b border-gray-300">
-        Event of other sport
-      </div>
-      <div className="h-28 bg-white border-b border-gray-300" />
+      {/* EVENTS calendar + EXTERNAL EVENTS (Global Events of the selected day + next 3 days) */}
+      <ExternalEventsSidebarSection />
 
       <div className="bg-gray-900 text-white px-3 py-2 text-xs font-bold tracking-wide mt-4">
         NEWS BY MY FRIENDS

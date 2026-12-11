@@ -6,6 +6,7 @@ import type { ArticlePasted, ArticleTyped, OgpNewsGroupCard } from '@/app/news/c
 import type { OGPData, OgpVisibilitySettingsExport } from '@/app/news/components/OGPForm';
 import { NEWS_TOPICS } from '@/app/news/components/NewsTopicBar';
 import { resolveIsSuperAdminFromStorage } from '@/lib/panelSession';
+import { EVENTS_API_BASE, pickEventDetails, type EventDetails } from '@/constants/events.constants';
 
 function getAuthHeaders(adminContext?: boolean): HeadersInit {
   if (typeof window === 'undefined') return {};
@@ -69,6 +70,8 @@ export interface UseNewsDataResult {
       typology?: string | null;
       sportEquipment?: string | null;
       isFavourite?: boolean;
+      /** Events Archive: event-specific fields. */
+      event?: EventDetails | null;
     },
     topic: string,
     options?: { shareToClubId?: string | null }
@@ -90,6 +93,8 @@ export interface UseNewsDataResult {
       typology?: string | null;
       sportEquipment?: string | null;
       isFavourite?: boolean;
+      /** Events Archive: event-specific fields. */
+      event?: EventDetails | null;
     }
   ) => Promise<void>;
   /** Save or merge an OGP News group. Throws with `exists` on 409 when confirmExisting is false. */
@@ -147,7 +152,12 @@ export interface UseNewsDataOptions {
 }
 
 function supportsOgpGroups(apiBase: string): boolean {
-  return apiBase === '/api/news' || apiBase === '/api/music' || apiBase === '/api/exercises';
+  return (
+    apiBase === '/api/news' ||
+    apiBase === '/api/music' ||
+    apiBase === '/api/exercises' ||
+    apiBase === EVENTS_API_BASE
+  );
 }
 
 function appendQuery(url: string, params: Record<string, string | null | undefined>): string {
@@ -364,6 +374,7 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
           savedAt: a.savedAt,
           viewCount: typeof a.viewCount === 'number' ? a.viewCount : Number(a.viewCount) || 0,
           inGlobalNews: a.inGlobalNews === true,
+          ...(apiBase === EVENTS_API_BASE ? { event: pickEventDetails(a) } : {}),
           sharedInMovesbookLibrary: a.sharedInMovesbookLibrary === true,
           isFeatured: a.isFeatured === true,
           displayInEvidence: a.displayInEvidence !== false,
@@ -518,6 +529,7 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
         typology?: string | null;
         sportEquipment?: string | null;
         isFavourite?: boolean;
+        event?: EventDetails | null;
       },
       topic: string,
       options?: { shareToClubId?: string | null }
@@ -551,6 +563,7 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
           visibilityCountries: vis?.countries ?? [],
           visibilityLanguages: vis?.languages ?? [],
           visibilitySports: vis?.sports ?? [],
+          ...(data.event ?? {}),
           ...(category ? { category } : {}),
           ...(shareToClubId
             ? {
@@ -603,6 +616,7 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
           savedAt: created.savedAt,
           viewCount: typeof created.viewCount === 'number' ? created.viewCount : 0,
           sharedClubIds,
+          ...(data.event ? { event: pickEventDetails(created) } : {}),
           visibility: {
             userTypes: vis?.userTypes ?? [],
             countries: vis?.countries ?? [],
@@ -712,6 +726,7 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
         typology?: string | null;
         sportEquipment?: string | null;
         isFavourite?: boolean;
+        event?: EventDetails | null;
       }
     ) => {
       if (!effectiveUserId) return;
@@ -745,6 +760,7 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
           visibilityCountries: vis?.countries ?? [],
           visibilityLanguages: vis?.languages ?? [],
           visibilitySports: vis?.sports ?? [],
+          ...(data.event ?? {}),
         }),
       });
       if (!res.ok) {
@@ -771,6 +787,7 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
                 registrationType: data.registrationType ?? null,
                 isFavourite: data.isFavourite ?? false,
                 languageCode: data.languageCode ?? undefined,
+                ...(data.event ? { event: data.event } : {}),
                 visibility: {
                   userTypes: vis?.userTypes ?? [],
                   countries: vis?.countries ?? [],
@@ -1005,7 +1022,12 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
       if (!token) throw new Error('Not authenticated');
       const isGroup = ogpNewsGroups.some((g) => g.id === id);
       const isExercise = apiBase === '/api/exercises';
-      const path = isExercise
+      const isEvents = apiBase === EVENTS_API_BASE;
+      const path = isEvents
+        ? isGroup
+          ? `/api/admin/global-events/event-group/${encodeURIComponent(id)}`
+          : `/api/admin/global-events/event/${encodeURIComponent(id)}`
+        : isExercise
         ? isGroup
           ? `/api/admin/global-news/exercise-ogp-group/${encodeURIComponent(id)}`
           : `/api/admin/global-news/exercise-ogp/${encodeURIComponent(id)}`
@@ -1022,7 +1044,11 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
       });
       if (!res.ok) {
         throw new Error(
-          isExercise ? 'Failed to update Global Exercises' : 'Failed to update Global News',
+          isEvents
+            ? 'Failed to update Global Events'
+            : isExercise
+              ? 'Failed to update Global Exercises'
+              : 'Failed to update Global News',
         );
       }
       if (isGroup) {
