@@ -724,7 +724,9 @@ export default function NewsTopicSortModal({
                   ? 'Deleting…'
                   : apiBase === '/api/music'
                     ? 'Delete OG Music selected'
-                    : 'Delete OG News selected'}
+                    : apiBase === '/api/events'
+                      ? 'Delete Events selected'
+                      : 'Delete OG News selected'}
               </button>
             </div>
             {deleteWarning && (

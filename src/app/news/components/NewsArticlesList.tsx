@@ -39,6 +39,9 @@ import {
   type SponsoredPageCell,
 } from '@/lib/news/ogpSponsors';
 import { TOP_STORIES_COUNT } from '@/lib/news/headlines';
+import { EVENTS_API_BASE, type EventDetails } from '@/constants/events.constants';
+import EventMedia from '@/components/events/EventMedia';
+import EventDetailsList from '@/components/events/EventDetailsList';
 
 type MusicLibraryNavKey = 'recent' | 'playlist' | 'songs' | 'albums' | 'favourites';
 
@@ -150,6 +153,8 @@ export type ArticlePasted = OGPData & {
   memberIds?: string[];
   /** Display name of the user who created the group (e.g. "roberto zang"). */
   creatorName?: string | null;
+  /** Events Archive: event-specific fields (date, location, sport, …). */
+  event?: EventDetails | null;
 };
 
 /** API/list shape for a saved OGP News group. */
@@ -462,7 +467,7 @@ interface NewsArticlesListProps {
   topics?: string[];
   /** Called when creator changes an OGP's topic and/or description (Pencil button). */
   onUpdatePastedTopic?: (id: string, topic: string, customDescription?: string) => void | Promise<void>;
-  /** Music: pencil opens Add Music for full edit instead of Change topic. */
+  /** Music / Events: pencil opens the full edit form instead of Change topic. */
   onEditPasted?: (article: ArticlePasted) => void;
   /** When true, use adminToken for API calls (e.g. creator fetch) so super admin can use User button. */
   adminContext?: boolean;
@@ -519,6 +524,8 @@ interface NewsArticlesListProps {
   showGlobalNewsButton?: boolean;
   /** Super admin: toggle Global News flag for an OGP article. */
   onToggleGlobalNews?: (id: string, inGlobalNews: boolean) => void | Promise<void>;
+  /** Without the toggle: show a read-only globe on items already in the global feed (e.g. club Events Archive). */
+  showGlobalNewsStatus?: boolean;
   /** Club admin creator: toggle Share in Movesbook library on an OGP exercise. */
   onToggleSharedInMovesbookLibrary?: (
     id: string,
@@ -612,6 +619,7 @@ export default function NewsArticlesList({
   onUpdateOgpNewsGroupSettings,
   showGlobalNewsButton = false,
   onToggleGlobalNews,
+  showGlobalNewsStatus = false,
   onToggleSharedInMovesbookLibrary,
   showFeaturedControls = false,
   onToggleOgpFeatured,
@@ -635,9 +643,13 @@ export default function NewsArticlesList({
   const { t } = useLanguage();
   const isMusic = apiBase === '/api/music';
   const isExercise = apiBase === '/api/exercises';
-  const ogpLabel = isMusic ? 'OGP Music' : isExercise ? 'OGP Exercises' : 'OGP News';
-  const singleLabel = isMusic ? 'Single Music' : isExercise ? 'Single Exercise' : 'Single News';
-  const groupsLabel = isMusic ? 'Music Folders' : isExercise ? 'Groups of Exercises' : 'Groups of News';
+  const isEvents = apiBase === EVENTS_API_BASE;
+  /** Music / Events: the pencil opens the parent's full edit form. */
+  const usesFullEdit = isMusic || isEvents;
+  const ogpLabel = isMusic ? 'OGP Music' : isExercise ? 'OGP Exercises' : isEvents ? 'Events' : 'OGP News';
+  const singleLabel = isMusic ? 'Single Music' : isExercise ? 'Single Exercise' : isEvents ? 'Single Events' : 'Single News';
+  const groupsLabel = isMusic ? 'Music Folders' : isExercise ? 'Groups of Exercises' : isEvents ? 'Groups of Events' : 'Groups of News';
+  const globalFeedLabel = isExercise ? 'Global Exercises' : isEvents ? 'Global Events' : 'Global News';
   const topicsList = useMemo(
     () => (topicsProp.length > 0 ? topicsProp : [...FALLBACK_NEWS_TOPICS_LIST]),
     [topicsProp]
@@ -2002,7 +2014,8 @@ export default function NewsArticlesList({
           }
           globalNewsLoading={globalNewsLoadingId === a.id}
           onToggleGlobalNews={() => void handleGlobalNewsToggle(a.id, a.inGlobalNews === true)}
-          globalFeedLabel={isExercise ? 'Global Exercises' : 'Global News'}
+          showGlobalNewsStatus={showGlobalNewsStatus}
+          globalFeedLabel={globalFeedLabel}
           showShareInMovesbookLibraryButton={canShareInMovesbookLibrary(a)}
           shareInMovesbookLibraryLoading={sharedLibraryLoadingId === a.id}
           onToggleShareInMovesbookLibrary={() =>
@@ -2049,7 +2062,7 @@ export default function NewsArticlesList({
           onToggleExpand={() => toggleArticleExpanded(a.id)}
           onEdit={() => {
             if (!canEdit) return;
-            if (apiBase === '/api/music' && onEditPasted && !a.isOgpGroup) {
+            if (usesFullEdit && onEditPasted && !a.isOgpGroup) {
               onEditPasted(a);
               return;
             }
@@ -2057,7 +2070,7 @@ export default function NewsArticlesList({
           }}
           editDisabled={
             !canEdit ||
-            (apiBase === '/api/music' && onEditPasted && !a.isOgpGroup
+            (usesFullEdit && onEditPasted && !a.isOgpGroup
               ? false
               : a.isOgpGroup
                 ? !onUpdateOgpNewsGroup
@@ -2065,8 +2078,8 @@ export default function NewsArticlesList({
           }
           editTitle={
             canEdit
-              ? apiBase === '/api/music' && onEditPasted && !a.isOgpGroup
-                ? 'Edit music (creator only)'
+              ? usesFullEdit && onEditPasted && !a.isOgpGroup
+                ? (isEvents ? 'Edit event (creator only)' : 'Edit music (creator only)')
                 : a.isOgpGroup
                   ? 'Change group topic (creator only)'
                   : 'Change topic (creator only)'
@@ -2107,6 +2120,7 @@ export default function NewsArticlesList({
       handleLikeClick,
       getHeadlineViewCount,
       showGlobalNewsButton,
+      showGlobalNewsStatus,
       isMusic,
       isExercise,
       onToggleGlobalNews,
@@ -3152,7 +3166,25 @@ export default function NewsArticlesList({
                         </div>
                       );
                     })()}
-                    {a.image && (
+                    {isEvents && !a.isOgpGroup ? (
+                      <a
+                        href={a.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="block w-full flex-shrink-0 pointer-events-auto rounded mb-2 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:ring-inset"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleRecordOgpView(a.id);
+                        }}
+                        aria-label={`Open event link: ${a.title || a.url}`}
+                        title="Open the event link in a new tab"
+                      >
+                        <EventMedia
+                          media={a.image}
+                          className={`h-28 w-full rounded ${a.deletedAt ? 'opacity-75' : ''}`}
+                        />
+                      </a>
+                    ) : a.image && (
                       a.isOgpGroup ? (
                         <button
                           type="button"
@@ -3340,6 +3372,7 @@ export default function NewsArticlesList({
                               )}
                       </div>
                     </button>
+                    {isEvents && !a.isOgpGroup ? <EventDetailsList event={a.event} /> : null}
                     <div className="relative z-10 text-sm text-gray-600 mt-2 flex items-center gap-2 flex-shrink-0">
                       <span className="flex-1 min-w-0">
                         {formatDate(a.savedAt ?? new Date().toISOString())}
@@ -3477,17 +3510,25 @@ export default function NewsArticlesList({
                           }`}
                           title={
                             a.inGlobalNews
-                              ? `Shared in ${isExercise ? 'Global Exercises' : 'Global News'} (click to remove)`
-                              : `Share in ${isExercise ? 'Global Exercises' : 'Global News'}`
+                              ? `Shared in ${globalFeedLabel} (click to remove)`
+                              : `Share in ${globalFeedLabel}`
                           }
                           aria-label={
                             a.inGlobalNews
-                              ? `Remove from ${isExercise ? 'Global Exercises' : 'Global News'}`
-                              : `Share in ${isExercise ? 'Global Exercises' : 'Global News'}`
+                              ? `Remove from ${globalFeedLabel}`
+                              : `Share in ${globalFeedLabel}`
                           }
                         >
                           <Globe className="w-3.5 h-3.5" />
                         </button>
+                      ) : showGlobalNewsStatus && a.inGlobalNews ? (
+                        <span
+                          className="inline-flex items-center justify-center rounded-md border border-teal-500 bg-teal-50 text-teal-700 px-2 py-1 shrink-0"
+                          title={`Shared in ${globalFeedLabel}`}
+                          aria-label={`Shared in ${globalFeedLabel}`}
+                        >
+                          <Globe className="w-3.5 h-3.5" />
+                        </span>
                       ) : null}
                       {showShareInMyClubsButton && !isMusic && !isExercise ? (
                         <ShareInMyClubsButtonIfClub
@@ -3565,7 +3606,7 @@ export default function NewsArticlesList({
                           e.preventDefault();
                           e.stopPropagation();
                           if (!canEditAsCreator(a)) return;
-                          if (apiBase === '/api/music' && onEditPasted && !a.isOgpGroup) {
+                          if (usesFullEdit && onEditPasted && !a.isOgpGroup) {
                             onEditPasted(a);
                             return;
                           }
@@ -3574,7 +3615,7 @@ export default function NewsArticlesList({
                         disabled={
                           superAdminReadOnlyOgpActions ||
                           !canEditAsCreator(a) ||
-                          (apiBase === '/api/music' && onEditPasted && !a.isOgpGroup
+                          (usesFullEdit && onEditPasted && !a.isOgpGroup
                             ? false
                             : a.isOgpGroup
                               ? !onUpdateOgpNewsGroup
@@ -3583,15 +3624,15 @@ export default function NewsArticlesList({
                         className="flex items-center justify-center w-6 h-6 min-w-[24px] rounded border border-gray-200 bg-gray-50 text-gray-600 hover:bg-gray-100 hover:border-gray-300 transition-colors shrink-0 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-gray-50"
                         title={
                           canEditAsCreator(a)
-                            ? apiBase === '/api/music' && onEditPasted && !a.isOgpGroup
-                              ? 'Edit music (creator only)'
+                            ? usesFullEdit && onEditPasted && !a.isOgpGroup
+                              ? (isEvents ? 'Edit event (creator only)' : 'Edit music (creator only)')
                               : a.isOgpGroup
                                 ? 'Change group topic (creator only)'
                                 : 'Change topic (creator only)'
                             : "Only the creator can change this"
                         }
                         aria-label={
-                          apiBase === '/api/music' && onEditPasted && !a.isOgpGroup
+                          usesFullEdit && onEditPasted && !a.isOgpGroup
                             ? 'Edit music'
                             : 'Change topic'
                         }
@@ -3826,7 +3867,9 @@ export default function NewsArticlesList({
                 ? 'Music Setting'
                 : apiBase === '/api/exercises'
                   ? 'OGP Exercise Setting'
-                  : 'OGP News Setting'
+                  : isEvents
+                    ? 'Event Setting'
+                    : 'OGP News Setting'
           }
           showClubAudienceRadios={Boolean(clubGlobalNewsClubId)}
         />
@@ -4034,7 +4077,9 @@ export default function NewsArticlesList({
                 </button>
               </div>
               <div className="flex-1 min-h-0 overflow-y-auto">
-                {article.image && (
+                {isEvents && !article.isOgpGroup ? (
+                  <EventMedia media={article.image} mode="player" className="h-64 max-h-64" />
+                ) : article.image && (
                   article.url ? (
                     <a
                       href={article.url}
@@ -4080,6 +4125,22 @@ export default function NewsArticlesList({
                       <span className="text-blue-600 flex-shrink-0 ml-auto">by {previewCreatorUsername}</span>
                     )}
                   </div>
+                  {isEvents && !article.isOgpGroup ? (
+                    <>
+                      <EventDetailsList event={article.event} variant="full" className="mt-3" />
+                      {article.url ? (
+                        <a
+                          href={article.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="mt-3 inline-flex items-center gap-1 text-sm font-medium text-teal-700 hover:text-teal-900 hover:underline break-all"
+                          onClick={() => void handleRecordOgpView(article.id)}
+                        >
+                          {article.url}
+                        </a>
+                      ) : null}
+                    </>
+                  ) : null}
                   <div className="mt-3 text-sm text-gray-700 max-h-60 overflow-y-auto overflow-x-hidden pr-2 border border-gray-200 rounded-lg p-3">
                     <OgpRichDescription
                       html={
@@ -4168,7 +4229,9 @@ export default function NewsArticlesList({
                   ? 'Change Music topic'
                   : apiBase === '/api/exercises'
                     ? 'Change OGP Exercise topic'
-                    : 'Change OGP topic'}
+                    : isEvents
+                      ? 'Change type of event'
+                      : 'Change OGP topic'}
             </h2>
             <p className="text-sm text-gray-600 mb-3">
               {isEditingGroup
@@ -4351,7 +4414,7 @@ export default function NewsArticlesList({
             activeTopic !== ALL_USER_SECTORS &&
             activeTopic !== ALL_SUPER_ADMIN
               ? activeTopic
-              : topicsList[0] ?? (isMusic ? 'Music' : isExercise ? 'Exercise' : 'News')
+              : topicsList[0] ?? (isMusic ? 'Music' : isExercise ? 'Exercise' : isEvents ? 'Sport event' : 'News')
           }
           selectedCount={selectedForGroupIds.length}
           saving={groupSaving}

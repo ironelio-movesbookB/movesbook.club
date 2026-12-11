@@ -899,14 +899,16 @@ export default function AdminLeftSidebar({ isOpen, onToggle }: AdminSidebarProps
             
             {openSections.events && (
               <div className="bg-[#2b2b2b] mt-1 space-y-1">
-                <Link href="/admin/users/events/new" className="flex items-center gap-3 px-3 py-2 bg-[#4f4f4f] border border-[#aeaeae] hover:bg-[#3d3d3d] transition text-sm text-white">
-                   <CalendarPlus className="w-4 h-4 text-white" />
-                   <span>New events</span>
-                </Link>
-                
-                <Link href="/admin/users/events" className="flex items-center gap-3 px-3 py-2 bg-[#4f4f4f] border border-[#aeaeae] hover:bg-[#3d3d3d] transition text-sm text-white">
+                {isSuperAdmin && (
+                  <Link href="/admin/events/global" className="flex items-center gap-3 px-3 py-2 bg-[#4f4f4f] border border-[#aeaeae] hover:bg-[#3d3d3d] transition text-sm text-white">
+                     <CalendarPlus className="w-4 h-4 text-white" />
+                     <span>Global Events</span>
+                  </Link>
+                )}
+
+                <Link href="/admin/events/archive" className="flex items-center gap-3 px-3 py-2 bg-[#4f4f4f] border border-[#aeaeae] hover:bg-[#3d3d3d] transition text-sm text-white">
                    <Calendar className="w-4 h-4 text-white" />
-                   <span>List of events</span>
+                   <span>Events Archive</span>
                 </Link>
                 
                 {/* Calendar Widget */}
