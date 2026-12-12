@@ -4832,11 +4832,15 @@ model ShowcaseUserEntry {
   userId        String?
   displayName   String   @db.VarChar(191)
   /// athlete | coach | team | club | vip | testimonial | popular | user
-  userTypeHint  String   @default("athlete") @db.VarChar(32)
+  /// May be comma-separated when multi-check (e.g. "athlete,vip")
+  userTypeHint  String   @default("athlete") @db.VarChar(191)
   photoUrl      String?  @db.LongText
   bannerUrl     String?  @db.LongText
   country       String?  @db.VarChar(80)
+  locality      String?  @db.VarChar(120)
   sport         String?  @db.VarChar(80)
+  /// Public click-through URL (opens in a new window)
+  linkUrl       String?  @db.VarChar(500)
   sortOrder     Int      @default(0)
   enabled       Boolean  @default(true)
   createdAt     DateTime @default(now())

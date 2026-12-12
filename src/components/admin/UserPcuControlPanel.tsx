@@ -23,14 +23,12 @@ import { getAdminBearerToken } from '@/lib/admin/clientAdminAuth';
 import { resolvePublicImageUrl } from '@/lib/profileImageUrl';
 import {
   createNewsCategoriesState,
-  createVipCountriesState,
   PCU_AGENT_OPTIONS,
   PCU_OPERATOR_OPTIONS,
 } from '@/lib/admin/pcuAdminSettingsOptions';
 import {
   mergeNewsCategories,
   mergeRecordFlags,
-  mergeVipCountriesAllowed,
   type PcuSettings,
 } from '@/lib/admin/userPcuSettings';
 import { normalizePcuAlertDateToInput } from '@/lib/admin/userPcuAlertMsg';
@@ -400,10 +398,12 @@ export default function UserPcuControlPanel({
 
   // Admin's settings (single user / athlete) - VIP Settings selections
   const [vipEnabled, setVipEnabled] = useState(false);
+  const [vipDisplaySaving, setVipDisplaySaving] = useState(false);
+  const [vipDisplaySaveError, setVipDisplaySaveError] = useState('');
+  const [vipDisplaySaveSuccess, setVipDisplaySaveSuccess] = useState('');
   const [vipTypes, setVipTypes] = useState<Record<string, boolean>>({
     all: false,
     vipUsers: false,
-    vipsOfMySport: false,
     myClubsUsers: false,
     myTeamsUsers: false,
     athletes: false,
@@ -412,18 +412,7 @@ export default function UserPcuControlPanel({
     testimonials: false,
     populars: false,
     users: false,
-    lastLogged: false,
     ourClubs: false,
-  });
-  const [vipVisibleToUserTypes, setVipVisibleToUserTypes] = useState<Record<string, boolean>>({
-    all: false,
-    athlete: false,
-    coach: false,
-    team: false,
-    club: false,
-    group: false,
-    club_subadmin: false,
-    club_operator: false,
   });
   const [vipLanguagesAllowed, setVipLanguagesAllowed] = useState<Record<string, boolean>>({
     all: false,
@@ -438,16 +427,12 @@ export default function UserPcuControlPanel({
     Chinese: false,
     Arabic: false,
   });
-  const [vipCountriesAllowed, setVipCountriesAllowed] = useState<Record<string, boolean>>(() =>
-    createVipCountriesState(),
-  );
   const [newsCategoriesFollowed, setNewsCategoriesFollowed] = useState<Record<string, boolean>>(() =>
     createNewsCategoriesState(),
   );
   const [vipDuration, setVipDuration] = useState(() => isoToDdMmYyyy(new Date().toISOString().slice(0, 10)));
   const [vipAllowVisitorsProfile, setVipAllowVisitorsProfile] = useState(true);
   const [vipAllowVisitorsBiography, setVipAllowVisitorsBiography] = useState(true);
-  const [vipAllowVisitorsFriendship, setVipAllowVisitorsFriendship] = useState(true);
   const [vipAllowVisitorsMail, setVipAllowVisitorsMail] = useState(true);
 
   const [vipBannerImageFileName, setVipBannerImageFileName] = useState('No file chosen');
@@ -1741,21 +1726,19 @@ export default function UserPcuControlPanel({
       setVipFavourite(Boolean(vip.favourite));
       // Match showcase: missing `enabled` means active (legacy rows).
       setVipEnabled(vip.enabled !== false);
-      if (vip.types) setVipTypes((prev) => mergeRecordFlags(prev, vip.types));
-      if (vip.visibleToUserTypes) {
-        setVipVisibleToUserTypes((prev) => mergeRecordFlags(prev, vip.visibleToUserTypes));
+      if (vip.types) {
+        const cleanedTypes = { ...vip.types };
+        delete cleanedTypes.vipsOfMySport;
+        delete cleanedTypes.lastLogged;
+        setVipTypes((prev) => mergeRecordFlags(prev, cleanedTypes));
       }
       if (vip.languagesAllowed) {
         setVipLanguagesAllowed((prev) => mergeRecordFlags(prev, vip.languagesAllowed));
-      }
-      if (vip.countriesAllowed) {
-        setVipCountriesAllowed(mergeVipCountriesAllowed(vip.countriesAllowed));
       }
       if (vip.duration) setVipDuration(vip.duration);
       if (vip.allowVisitors) {
         setVipAllowVisitorsProfile(vip.allowVisitors.profile ?? true);
         setVipAllowVisitorsBiography(vip.allowVisitors.biography ?? true);
-        setVipAllowVisitorsFriendship(vip.allowVisitors.friendship ?? true);
         setVipAllowVisitorsMail(vip.allowVisitors.mail ?? true);
       }
     }
@@ -1865,15 +1848,20 @@ export default function UserPcuControlPanel({
         priorityLevel: vipPriorityLevel,
         favourite: vipFavourite,
         enabled: vipEnabled,
-        types: vipTypes,
-        visibleToUserTypes: vipVisibleToUserTypes,
+        types: {
+          ...vipTypes,
+          vipsOfMySport: false,
+          lastLogged: false,
+        },
+        // Homepage cannot know the visitor user type / country — leave unrestricted.
+        visibleToUserTypes: { all: true },
         languagesAllowed: vipLanguagesAllowed,
-        countriesAllowed: vipCountriesAllowed,
+        countriesAllowed: { all: true },
         duration: vipDuration,
         allowVisitors: {
           profile: vipAllowVisitorsProfile,
           biography: vipAllowVisitorsBiography,
-          friendship: vipAllowVisitorsFriendship,
+          friendship: false,
           mail: vipAllowVisitorsMail,
         },
       },
@@ -1925,15 +1913,42 @@ export default function UserPcuControlPanel({
       vipFavourite,
       vipEnabled,
       vipTypes,
-      vipVisibleToUserTypes,
       vipLanguagesAllowed,
-      vipCountriesAllowed,
       vipDuration,
       vipAllowVisitorsProfile,
       vipAllowVisitorsBiography,
-      vipAllowVisitorsFriendship,
       vipAllowVisitorsMail,
     ],
+  );
+
+  const persistVipDisplayEnabled = useCallback(
+    async (enabled: boolean) => {
+      setVipDisplaySaving(true);
+      setVipDisplaySaveError('');
+      setVipDisplaySaveSuccess('');
+      try {
+        const token = getAdminBearerToken();
+        if (!token) throw new Error('Admin session not found. Please log in as admin.');
+        const res = await fetch(pcuSettingsEndpoint(user.userId, pcuEntityId), {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify(withPcuEntityScope({ vip: { enabled } }, pcuEntityId)),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data?.error || 'Failed to save VIP display');
+        if (data.pcuSettings) {
+          loadedPcuSettingsRef.current = data.pcuSettings as PcuSettings;
+        }
+        setVipDisplaySaveSuccess('Display setting saved.');
+        window.setTimeout(() => setVipDisplaySaveSuccess(''), 2500);
+      } catch (e: unknown) {
+        setVipDisplaySaveError(e instanceof Error ? e.message : 'Failed to save VIP display');
+        setVipEnabled(!enabled);
+      } finally {
+        setVipDisplaySaving(false);
+      }
+    },
+    [user.userId, pcuEntityId],
   );
 
   const resetAdminSettingsForm = useCallback(() => {
@@ -2843,10 +2858,7 @@ export default function UserPcuControlPanel({
                           <ProfileField label="Name" value={user.firstName} />
                           <ProfileField label="Surname" value={user.surname} />
                           <ProfileField label="Email*" value={user.email} />
-                          <ProfileField label="Password*" value="••••••••" muted />
-                          <ProfileField label="Repeat*" value="••••••••" muted />
                           <SelectField label="Country" value={user.adminCountry || ''} options={ALL_COUNTRIES} />
-                          <ProfileField label="Geographical" value={user.geographical || ''} mono />
                           <SplitField
                             label="City"
                             leftValue={user.adminCity || user.city}
@@ -2894,8 +2906,6 @@ export default function UserPcuControlPanel({
                           <ProfileField label="Name" value={user.firstName} />
                           <ProfileField label="Surname" value={user.surname} />
                           <ProfileField label="Email*" value={user.email} />
-                          <ProfileField label="Password*" value="••••••••" muted />
-                          <ProfileField label="Repeat*" value="••••••••" muted />
                           <SelectField label="Country" value={user.adminCountry || ''} options={ALL_COUNTRIES} />
                           <SplitField
                             label="City"
@@ -2929,8 +2939,6 @@ export default function UserPcuControlPanel({
                           <ProfileField label="Username*" value={user.entityProfile.username} />
                           <ProfileField label="Official name" value={user.entityProfile.officialName} />
                           <ProfileField label="Email*" value={user.entityProfile.email} />
-                          <ProfileField label="Password*" value="••••••••" muted />
-                          <ProfileField label="Repeat*" value="••••••••" muted />
                           <SelectField
                             label="Country"
                             value={user.entityProfile.country}
@@ -2941,11 +2949,6 @@ export default function UserPcuControlPanel({
                             leftValue={user.entityProfile.location}
                             rightLabel="Zip Code"
                             rightValue={user.entityProfile.zipCode}
-                          />
-                          <ProfileField
-                            label="Geographical"
-                            value={user.entityProfile.geo}
-                            mono
                           />
                           <ProfileField label="Phone/cell" value={user.entityProfile.phone} />
                           <ProfileField label="Telegram" value={user.entityProfile.telegram} />
@@ -2984,8 +2987,6 @@ export default function UserPcuControlPanel({
                           <ProfileField label="Name" value={user.firstName} />
                           <ProfileField label="Surname" value={user.surname} />
                           <ProfileField label="Email*" value={user.email} />
-                          <ProfileField label="Password*" value="••••••••" muted />
-                          <ProfileField label="Repeat*" value="••••••••" muted />
                           <SelectField label="Country" value={user.country || ''} options={ALL_COUNTRIES} />
                           <SplitField
                             label="City"
@@ -3659,17 +3660,33 @@ export default function UserPcuControlPanel({
                         <div className="bg-slate-700 text-yellow-300 font-semibold px-4 py-2">VIP Settings</div>
                         <div className="p-4 bg-white">
                           <div className="flex items-center gap-4 text-sm mb-4">
-                            <ToggleNY value={vipEnabled} onChange={setVipEnabled} />
+                            <ToggleNY
+                              value={vipEnabled}
+                              onChange={(next) => {
+                                setVipEnabled(next);
+                                void persistVipDisplayEnabled(next);
+                              }}
+                            />
                             <div className="font-semibold">VIP Settings</div>
+                            {vipDisplaySaving ? (
+                              <span className="text-xs text-gray-500">Saving…</span>
+                            ) : null}
+                            {vipDisplaySaveError ? (
+                              <span className="text-xs text-red-700">{vipDisplaySaveError}</span>
+                            ) : null}
+                            {vipDisplaySaveSuccess ? (
+                              <span className="text-xs text-green-700">{vipDisplaySaveSuccess}</span>
+                            ) : null}
                           </div>
 
-                          <div className="text-sm text-center text-gray-600 mb-2">-put the user in this sections of the VIP banner</div>
-                          <div className="flex justify-center mb-6">
+                          <div className="text-sm text-left text-gray-600 mb-2">
+                            -put the user in this sections of the VIP banner
+                          </div>
+                          <div className="mb-6">
                             <div className="border border-gray-300 p-4 w-full max-w-sm text-sm">
                               {[
                                 ['all', 'select all vip type'],
                                 ['vipUsers', 'VIP users'],
-                                ['vipsOfMySport', "VIP's of My sport"],
                                 ['myClubsUsers', 'My Clubs users'],
                                 ['myTeamsUsers', 'My Teams users'],
                                 ['athletes', 'Athletes'],
@@ -3678,7 +3695,6 @@ export default function UserPcuControlPanel({
                                 ['testimonials', 'Testimonials'],
                                 ['populars', 'Populars'],
                                 ['users', 'Users'],
-                                ['lastLogged', 'Last logged'],
                                 ['ourClubs', 'Our Clubs'],
                               ].map(([k, label]) => (
                                 <label key={k} className="flex items-center gap-2">
@@ -3705,46 +3721,8 @@ export default function UserPcuControlPanel({
                             </div>
                           </div>
 
-                          <div className="grid grid-cols-1 md:grid-cols-[120px_1fr] gap-4 items-start">
-                            <div className="text-sm text-gray-700 pt-2">-Who can see him?</div>
-                            <div className="border border-gray-300 p-4 w-full max-w-sm text-sm">
-                              <div className="mb-2 text-center text-gray-700">Type of user</div>
-                              {[
-                                ['all', 'select all user type'],
-                                ['athlete', 'Athlete'],
-                                ['coach', 'Coach'],
-                                ['team', 'Team'],
-                                ['club', 'Club'],
-                                ['group', 'Group'],
-                                ['club_subadmin', 'Club_subadmin'],
-                                ['club_operator', 'Club_operator'],
-                              ].map(([k, label]) => (
-                                <label key={k} className="flex items-center gap-2">
-                                  <input
-                                    type="checkbox"
-                                    checked={!!vipVisibleToUserTypes[k]}
-                                    onChange={(e) => {
-                                      const checked = e.target.checked;
-                                      setVipVisibleToUserTypes((p) => {
-                                        if (k === 'all') {
-                                          const next: Record<string, boolean> = { ...p, all: checked };
-                                          for (const key of Object.keys(p)) {
-                                            if (key !== 'all') next[key] = checked;
-                                          }
-                                          return next;
-                                        }
-                                        return { ...p, [k]: checked, all: false };
-                                      });
-                                    }}
-                                  />
-                                  <span className={k === 'all' ? 'font-semibold' : ''}>{label}</span>
-                                </label>
-                              ))}
-                            </div>
-                          </div>
-
-                          <div className="grid grid-cols-1 md:grid-cols-[120px_1fr] gap-4 items-start mt-6">
-                            <div className="text-sm text-gray-700 pt-2">Language</div>
+                          <div className="mt-2">
+                            <div className="text-sm text-left text-gray-700 mb-2">Language</div>
                             <div className="border border-gray-300 p-4 w-full max-w-sm text-sm">
                               {Object.keys(vipLanguagesAllowed).map((k) => (
                                 <label key={k} className="flex items-center gap-2">
@@ -3771,45 +3749,10 @@ export default function UserPcuControlPanel({
                                 </label>
                               ))}
                             </div>
-                          </div>
-
-                          <div className="grid grid-cols-1 md:grid-cols-[120px_1fr] gap-4 items-start mt-6">
-                            <div className="text-sm text-gray-700 pt-2">Countries</div>
-                            <div className="border border-gray-300 p-4 w-full max-w-sm text-sm max-h-64 overflow-auto">
-                              <label className="flex items-center gap-2 mb-1 sticky top-0 bg-white py-1 border-b border-gray-200">
-                                <input
-                                  type="checkbox"
-                                  checked={!!vipCountriesAllowed.all}
-                                  onChange={(e) => {
-                                    const checked = e.target.checked;
-                                    setVipCountriesAllowed((p) => {
-                                      const next: Record<string, boolean> = { ...p, all: checked };
-                                      for (const c of ALL_COUNTRIES) {
-                                        next[c] = checked;
-                                      }
-                                      return next;
-                                    });
-                                  }}
-                                />
-                                <span className="font-semibold">select all countries</span>
-                              </label>
-                              {ALL_COUNTRIES.map((country) => (
-                                <label key={country} className="flex items-center gap-2">
-                                  <input
-                                    type="checkbox"
-                                    checked={!!vipCountriesAllowed[country]}
-                                    onChange={(e) =>
-                                      setVipCountriesAllowed((p) => ({
-                                        ...p,
-                                        [country]: e.target.checked,
-                                        all: false,
-                                      }))
-                                    }
-                                  />
-                                  <span>{country}</span>
-                                </label>
-                              ))}
-                            </div>
+                            <p className="mt-2 max-w-xl text-xs text-gray-500">
+                              User appears on the homepage banner when a selected language matches the
+                              language chosen at the top of the Movesbook main page.
+                            </p>
                           </div>
 
                           <div className="grid grid-cols-1 md:grid-cols-[120px_1fr] gap-4 items-center mt-4">
@@ -3820,28 +3763,56 @@ export default function UserPcuControlPanel({
                             />
                           </div>
 
-                          <div className="text-center text-sm mt-6">
+                          <div className="text-left text-sm mt-6">
                             What data of the VIP the user can see?
-                            <div className="text-xs text-red-700">(only s-admin and co-admins can use this function)</div>
+                            <div className="text-xs text-red-700">
+                              (only s-admin and co-admins can use this function)
+                            </div>
                           </div>
 
-                          <div className="mt-4 space-y-3 text-sm max-w-xl mx-auto">
+                          <div className="mt-4 space-y-3 text-sm max-w-xl">
                             <div className="flex items-center gap-4">
-                              <ToggleNY value={vipAllowVisitorsProfile} onChange={setVipAllowVisitorsProfile} />
+                              <ToggleNY
+                                value={vipAllowVisitorsProfile}
+                                onChange={setVipAllowVisitorsProfile}
+                              />
                               <span>Allow to my visitors to accede to my profile</span>
                             </div>
                             <div className="flex items-center gap-4">
-                              <ToggleNY value={vipAllowVisitorsBiography} onChange={setVipAllowVisitorsBiography} />
+                              <ToggleNY
+                                value={vipAllowVisitorsBiography}
+                                onChange={setVipAllowVisitorsBiography}
+                              />
                               <span>Allow to my visitors to open my biography</span>
                             </div>
-                            <div className="flex items-center gap-4">
-                              <ToggleNY value={vipAllowVisitorsFriendship} onChange={setVipAllowVisitorsFriendship} />
-                              <span>Allow to my visitors to the friendship</span>
+                            <div className="flex items-center gap-4 opacity-50">
+                              <ToggleNY value={false} onChange={() => undefined} />
+                              <span>
+                                Allow to my visitors to the friendship
+                                <span className="ml-2 text-xs text-gray-500">(not used for now)</span>
+                              </span>
                             </div>
                             <div className="flex items-center gap-4">
-                              <ToggleNY value={vipAllowVisitorsMail} onChange={setVipAllowVisitorsMail} />
+                              <ToggleNY
+                                value={vipAllowVisitorsMail}
+                                onChange={setVipAllowVisitorsMail}
+                              />
                               <span>Allow to my visitors to mail me</span>
                             </div>
+                          </div>
+
+                          <div className="mt-4 mb-2">
+                            <label className="inline-flex items-center gap-2 text-sm">
+                              <input
+                                type="checkbox"
+                                checked={vipShowInBanner}
+                                onChange={(e) => setVipShowInBanner(e.target.checked)}
+                              />
+                              Enable to display in the banner at main page
+                              <span className="text-xs text-gray-500">
+                                (USER BANNER uses photo for athletes/coaches, logo for teams/clubs)
+                              </span>
+                            </label>
                           </div>
 
                           <div className="mt-8 border border-gray-300">
@@ -3858,14 +3829,6 @@ export default function UserPcuControlPanel({
                                   />
                                   Enable to display in the reference list of users
                                 </label>
-                                <label className="inline-flex items-center gap-2">
-                                  <input
-                                    type="checkbox"
-                                    checked={vipShowInBanner}
-                                    onChange={(e) => setVipShowInBanner(e.target.checked)}
-                                  />
-                                  Enable to display in the banner at main page
-                                </label>
                                 <div className="flex items-center gap-2">
                                   <input
                                     type="checkbox"
@@ -3876,19 +3839,7 @@ export default function UserPcuControlPanel({
                                     value={vipUsername}
                                     onChange={(e) => setVipUsername(e.target.value)}
                                     className="px-2 py-1 border border-gray-300 flex-1"
-                                  />
-                                </div>
-                                <div className="flex items-center gap-2">
-                                  <input
-                                    type="checkbox"
-                                    checked={vipYoutubeEnabled}
-                                    onChange={(e) => setVipYoutubeEnabled(e.target.checked)}
-                                  />
-                                  <input
-                                    value={vipYoutubeUrl}
-                                    onChange={(e) => setVipYoutubeUrl(e.target.value)}
-                                    className="px-2 py-1 border border-gray-300 flex-1"
-                                    placeholder="YouTube URL"
+                                    placeholder="Display name"
                                   />
                                 </div>
                               </div>
@@ -3942,6 +3893,19 @@ export default function UserPcuControlPanel({
                               {vipBannerUploadError ? (
                                 <p className="mt-2 text-xs text-red-700">{vipBannerUploadError}</p>
                               ) : null}
+                              <div className="mt-3 flex items-center gap-2">
+                                <input
+                                  type="checkbox"
+                                  checked={vipYoutubeEnabled}
+                                  onChange={(e) => setVipYoutubeEnabled(e.target.checked)}
+                                />
+                                <input
+                                  value={vipYoutubeUrl}
+                                  onChange={(e) => setVipYoutubeUrl(e.target.value)}
+                                  className="px-2 py-1 border border-gray-300 flex-1"
+                                  placeholder="Optional link / YouTube URL"
+                                />
+                              </div>
                             </div>
                           </div>
 

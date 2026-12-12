@@ -71,9 +71,29 @@ export default function TestimonialsAdmin() {
   const [showLists, setShowLists] = useState(false);
   const [showLoadList, setShowLoadList] = useState(false);
   const [showAddToList, setShowAddToList] = useState(false);
+  const [addToListMode, setAddToListMode] = useState<'create' | 'existing'>('create');
   const [newListName, setNewListName] = useState('');
+  const [addToExistingListId, setAddToExistingListId] = useState('');
+  const [setNewListCurrent, setSetNewListCurrent] = useState(true);
   const [addingToList, setAddingToList] = useState(false);
   const [addToListError, setAddToListError] = useState('');
+  const [showFromPcu, setShowFromPcu] = useState(false);
+  const [pcuCandidates, setPcuCandidates] = useState<
+    {
+      userId: string;
+      displayName: string;
+      username: string | null;
+      photoUrl: string | null;
+      country: string | null;
+      userType: string;
+      alreadyImported: boolean;
+    }[]
+  >([]);
+  const [pcuSelected, setPcuSelected] = useState<Set<string>>(new Set());
+  const [pcuLoading, setPcuLoading] = useState(false);
+  const [pcuImporting, setPcuImporting] = useState(false);
+  const [pcuError, setPcuError] = useState('');
+  const [savingList, setSavingList] = useState(false);
   const [showDeleteSelected, setShowDeleteSelected] = useState(false);
   const [deletingSelected, setDeletingSelected] = useState(false);
   const [deleteSelectedError, setDeleteSelectedError] = useState('');
@@ -305,40 +325,120 @@ export default function TestimonialsAdmin() {
     setError('');
     setAddToListError('');
     setNewListName('');
+    setAddToListMode(lists.length ? 'existing' : 'create');
+    setAddToExistingListId(currentListId || lists[0]?.id || '');
+    setSetNewListCurrent(true);
     setShowAddToList(true);
   }
 
   async function confirmAddToList() {
     const ids = Array.from(selected);
-    const name = newListName.trim();
     if (!ids.length) {
       setAddToListError('Check one or more testimonials first');
-      return;
-    }
-    if (!name) {
-      setAddToListError('List name is required');
       return;
     }
     setAddingToList(true);
     setAddToListError('');
     try {
-      const res = await fetch('/api/admin/testimonial-lists', {
+      if (addToListMode === 'existing') {
+        if (!addToExistingListId) {
+          setAddToListError('Choose a list');
+          setAddingToList(false);
+          return;
+        }
+        const res = await fetch(`/api/admin/testimonial-lists/${addToExistingListId}`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${adminToken()}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ testimonialIds: ids }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to add to list');
+      } else {
+        const name = newListName.trim();
+        if (!name) {
+          setAddToListError('List name is required');
+          setAddingToList(false);
+          return;
+        }
+        const res = await fetch('/api/admin/testimonial-lists', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${adminToken()}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ name, testimonialIds: ids }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to create list');
+        if (setNewListCurrent && data.list?.id) {
+          await fetch(`/api/admin/testimonial-lists/${data.list.id}`, {
+            method: 'PATCH',
+            headers: {
+              Authorization: `Bearer ${adminToken()}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ setCurrent: true }),
+          });
+        }
+      }
+      setShowAddToList(false);
+      setNewListName('');
+      await load();
+    } catch (e) {
+      setAddToListError(e instanceof Error ? e.message : 'Failed to update list');
+    } finally {
+      setAddingToList(false);
+    }
+  }
+
+  async function openFromPcu() {
+    setShowFromPcu(true);
+    setPcuError('');
+    setPcuSelected(new Set());
+    setPcuLoading(true);
+    try {
+      const res = await fetch('/api/admin/testimonials/from-pcu', {
+        headers: { Authorization: `Bearer ${adminToken()}` },
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to load PCU users');
+      setPcuCandidates(data.pcu || []);
+    } catch (e) {
+      setPcuError(e instanceof Error ? e.message : 'Failed to load PCU users');
+      setPcuCandidates([]);
+    } finally {
+      setPcuLoading(false);
+    }
+  }
+
+  async function confirmImportFromPcu() {
+    const ids = Array.from(pcuSelected);
+    if (!ids.length) {
+      setPcuError('Select one or more PCU users');
+      return;
+    }
+    setPcuImporting(true);
+    setPcuError('');
+    try {
+      const res = await fetch('/api/admin/testimonials/from-pcu', {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${adminToken()}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ name, testimonialIds: ids }),
+        body: JSON.stringify({ userIds: ids }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to create list');
-      setShowAddToList(false);
-      setNewListName('');
+      if (!res.ok) throw new Error(data.error || 'Import failed');
+      setShowFromPcu(false);
       await load();
     } catch (e) {
-      setAddToListError(e instanceof Error ? e.message : 'Failed to create list');
+      setPcuError(e instanceof Error ? e.message : 'Import failed');
     } finally {
-      setAddingToList(false);
+      setPcuImporting(false);
     }
   }
 
@@ -458,18 +558,29 @@ export default function TestimonialsAdmin() {
 
   async function saveCurrentListMembership() {
     if (!currentListId) {
-      alert('No current list loaded');
+      setError('Load a list as current first, then save membership');
       return;
     }
-    await fetch(`/api/admin/testimonial-lists/${currentListId}`, {
-      method: 'PUT',
-      headers: {
-        Authorization: `Bearer ${adminToken()}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ testimonialIds: Array.from(selected) }),
-    });
-    await load();
+    setSavingList(true);
+    setError('');
+    try {
+      const res = await fetch(`/api/admin/testimonial-lists/${currentListId}`, {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${adminToken()}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ testimonialIds: Array.from(selected) }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Failed to save list');
+      setViewListOnly(true);
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to save list');
+    } finally {
+      setSavingList(false);
+    }
   }
 
   return (
@@ -481,7 +592,8 @@ export default function TestimonialsAdmin() {
               Customer testimonials
             </h1>
             <p className="mt-1 text-sm text-slate-600">
-              Create testimonials, build lists, and set which list appears on the homepage.
+              Load from PCU VIP Testimonials and/or add manually (including names from scratch).
+              Only the current list is shown on the homepage.
             </p>
           </div>
           <button type="button" onClick={() => setShowLists(true)} className={btnSecondary}>
@@ -554,6 +666,9 @@ export default function TestimonialsAdmin() {
             <Plus className="h-4 w-4" />
             Add new
           </button>
+          <button type="button" onClick={() => void openFromPcu()} className={btnSecondary}>
+            From PCU
+          </button>
           <button type="button" onClick={openAddToList} className={btnSecondary}>
             Add to list
           </button>
@@ -572,6 +687,8 @@ export default function TestimonialsAdmin() {
                       .map((e) => e.id),
                   ),
                 );
+              } else {
+                setError('Load a list as current first');
               }
             }}
             className={btnSecondary}
@@ -593,8 +710,13 @@ export default function TestimonialsAdmin() {
             Delete selected
           </button>
           {currentListId ? (
-            <button type="button" onClick={() => void saveCurrentListMembership()} className={btnSecondary}>
-              Save list membership
+            <button
+              type="button"
+              disabled={savingList}
+              onClick={() => void saveCurrentListMembership()}
+              className={btnPrimary}
+            >
+              {savingList ? 'Saving…' : 'Save list (checked only)'}
             </button>
           ) : null}
         </div>
@@ -775,8 +897,8 @@ export default function TestimonialsAdmin() {
               <div>
                 <h2 className="text-lg font-semibold text-slate-900">Add to list</h2>
                 <p className="mt-0.5 text-sm text-slate-500">
-                  Create a list with {selected.size} selected testimonial
-                  {selected.size === 1 ? '' : 's'}.
+                  {selected.size} selected testimonial{selected.size === 1 ? '' : 's'} — name the
+                  list or add to an existing one.
                 </p>
               </div>
               <button
@@ -789,24 +911,73 @@ export default function TestimonialsAdmin() {
               </button>
             </div>
             <div className="space-y-3 px-5 py-4">
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-500">
-                  List name
+              <div className="flex flex-wrap gap-3 text-sm">
+                <label className="inline-flex items-center gap-2">
+                  <input
+                    type="radio"
+                    checked={addToListMode === 'create'}
+                    onChange={() => setAddToListMode('create')}
+                  />
+                  Create new list
                 </label>
-                <input
-                  value={newListName}
-                  onChange={(e) => setNewListName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      void confirmAddToList();
-                    }
-                  }}
-                  placeholder="Name of the list"
-                  autoFocus
-                  className={field}
-                />
+                <label className="inline-flex items-center gap-2">
+                  <input
+                    type="radio"
+                    checked={addToListMode === 'existing'}
+                    onChange={() => setAddToListMode('existing')}
+                    disabled={!lists.length}
+                  />
+                  Add to existing list
+                </label>
               </div>
+              {addToListMode === 'create' ? (
+                <>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-500">
+                      List name
+                    </label>
+                    <input
+                      value={newListName}
+                      onChange={(e) => setNewListName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void confirmAddToList();
+                        }
+                      }}
+                      placeholder="Name of the list"
+                      autoFocus
+                      className={field}
+                    />
+                  </div>
+                  <label className="inline-flex items-center gap-2 text-sm text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={setNewListCurrent}
+                      onChange={(e) => setSetNewListCurrent(e.target.checked)}
+                    />
+                    Set as current homepage list
+                  </label>
+                </>
+              ) : (
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    Existing list
+                  </label>
+                  <select
+                    value={addToExistingListId}
+                    onChange={(e) => setAddToExistingListId(e.target.value)}
+                    className={field}
+                  >
+                    {lists.map((list) => (
+                      <option key={list.id} value={list.id}>
+                        {list.name}
+                        {list.isCurrent ? ' (current)' : ''} · {list._count.items}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               {addToListError ? (
                 <p className="text-sm text-red-600">{addToListError}</p>
               ) : null}
@@ -826,7 +997,110 @@ export default function TestimonialsAdmin() {
                 className={btnPrimary}
                 onClick={() => void confirmAddToList()}
               >
-                {addingToList ? 'Creating…' : 'Create list'}
+                {addingToList
+                  ? 'Saving…'
+                  : addToListMode === 'create'
+                    ? 'Create list'
+                    : 'Add to list'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {showFromPcu ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-[2px]">
+          <div className="flex max-h-[min(90vh,36rem)] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+            <div className="flex shrink-0 items-start justify-between gap-3 border-b border-slate-100 px-6 py-4">
+              <div className="min-w-0">
+                <h2 className="text-lg font-semibold tracking-tight text-slate-900">
+                  From PCU (VIP Testimonials)
+                </h2>
+                <p className="mt-0.5 text-sm text-slate-500">
+                  Users with Testimonials checked in PCU VIP settings. Import them here, then add
+                  to a display list.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="shrink-0 rounded-lg p-2 text-slate-500 hover:bg-slate-100"
+                onClick={() => setShowFromPcu(false)}
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
+              {pcuLoading ? (
+                <p className="py-8 text-center text-sm text-slate-500">Loading…</p>
+              ) : pcuCandidates.length === 0 ? (
+                <p className="py-8 text-center text-sm text-slate-500">
+                  No PCU users with VIP → Testimonials yet.
+                </p>
+              ) : (
+                <ul className="space-y-2">
+                  {pcuCandidates.map((row) => (
+                    <li
+                      key={row.userId}
+                      className="flex items-center gap-3 rounded-xl border border-slate-200 px-3 py-2"
+                    >
+                      <input
+                        type="checkbox"
+                        disabled={row.alreadyImported}
+                        checked={pcuSelected.has(row.userId)}
+                        onChange={(e) => {
+                          setPcuSelected((prev) => {
+                            const next = new Set(prev);
+                            if (e.target.checked) next.add(row.userId);
+                            else next.delete(row.userId);
+                            return next;
+                          });
+                        }}
+                        className="h-4 w-4 rounded border-slate-300"
+                      />
+                      {row.photoUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={row.photoUrl}
+                          alt=""
+                          className="h-9 w-9 rounded-full object-cover"
+                        />
+                      ) : (
+                        <div className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-100">
+                          <User className="h-4 w-4 text-slate-400" />
+                        </div>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-medium text-slate-900">
+                          {row.displayName}
+                        </p>
+                        <p className="truncate text-xs text-slate-500">
+                          @{row.username || '—'} · {row.userType}
+                          {row.country ? ` · ${row.country}` : ''}
+                          {row.alreadyImported ? ' · already imported' : ''}
+                        </p>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {pcuError ? <p className="mt-3 text-sm text-red-600">{pcuError}</p> : null}
+            </div>
+            <div className="flex shrink-0 justify-end gap-2 border-t border-slate-100 px-6 py-4">
+              <button
+                type="button"
+                disabled={pcuImporting}
+                className={btnSecondary}
+                onClick={() => setShowFromPcu(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={pcuImporting || pcuLoading}
+                className={btnPrimary}
+                onClick={() => void confirmImportFromPcu()}
+              >
+                {pcuImporting ? 'Importing…' : 'Import selected'}
               </button>
             </div>
           </div>

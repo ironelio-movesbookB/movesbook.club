@@ -1,5 +1,14 @@
 import { prisma } from '@/lib/prisma';
+import { listPcuVipScopes } from '@/lib/admin/userPcuSettings';
 import { testimonialLangCandidates } from '@/lib/testimonials/testimonialLangs';
+
+function hintFromUserType(userType: string | null | undefined): string {
+  const t = String(userType || '').toUpperCase();
+  if (t === 'COACH') return 'coach';
+  if (t === 'TEAM' || t === 'TEAM_MANAGER') return 'team';
+  if (t.startsWith('CLUB')) return 'club';
+  return 'athlete';
+}
 
 export type TestimonialInput = {
   userId?: string | null;
@@ -296,4 +305,107 @@ function mapPublicItem(
     userType: t.userType,
     message: pickTestimonialMessage(t.messagesJson, lang),
   };
+}
+
+export type PcuTestimonialCandidate = {
+  userId: string;
+  displayName: string;
+  username: string | null;
+  photoUrl: string | null;
+  country: string | null;
+  userType: string;
+  alreadyImported: boolean;
+};
+
+/** Users whose PCU VIP types include Testimonials (dual source with manual entries). */
+export async function listPcuTestimonialCandidates(): Promise<PcuTestimonialCandidate[]> {
+  const [users, existing] = await Promise.all([
+    prisma.user.findMany({
+      where: { settings: { isNot: null } },
+      select: {
+        id: true,
+        name: true,
+        username: true,
+        image: true,
+        country: true,
+        userType: true,
+        settings: { select: { adminSettings: true } },
+      },
+      take: 5000,
+    }),
+    prisma.customerTestimonial.findMany({
+      where: { userId: { not: null } },
+      select: { userId: true },
+    }),
+  ]);
+  const imported = new Set(
+    existing.map((e) => e.userId).filter((id): id is string => Boolean(id)),
+  );
+
+  const out: PcuTestimonialCandidate[] = [];
+  for (const user of users) {
+    const scopes = listPcuVipScopes(user.settings?.adminSettings);
+    let hit = false;
+    let displayName = user.name || user.username;
+    for (const { vip } of scopes) {
+      if (vip?.enabled === false) continue;
+      const types = (vip?.types || {}) as Record<string, boolean>;
+      if (!types.testimonials && !types.all) continue;
+      hit = true;
+      if (vip.usernameEnabled && vip.username?.trim()) {
+        displayName = vip.username.trim();
+      }
+      break;
+    }
+    if (!hit) continue;
+    out.push({
+      userId: user.id,
+      displayName,
+      username: user.username,
+      photoUrl: user.image,
+      country: user.country,
+      userType: hintFromUserType(user.userType),
+      alreadyImported: imported.has(user.id),
+    });
+  }
+  out.sort((a, b) => a.displayName.localeCompare(b.displayName));
+  return out;
+}
+
+/** Create CustomerTestimonial rows from PCU VIP users (skip already linked). */
+export async function importTestimonialsFromPcu(userIds: string[]) {
+  const unique = Array.from(new Set(userIds.map(String).filter(Boolean)));
+  if (!unique.length) return { created: [] as Awaited<ReturnType<typeof createTestimonial>>[] };
+
+  const users = await prisma.user.findMany({
+    where: { id: { in: unique } },
+    select: {
+      id: true,
+      name: true,
+      username: true,
+      image: true,
+      country: true,
+      userType: true,
+    },
+  });
+  const existing = await prisma.customerTestimonial.findMany({
+    where: { userId: { in: unique } },
+    select: { userId: true },
+  });
+  const have = new Set(existing.map((e) => e.userId).filter(Boolean));
+  const created = [];
+  for (const user of users) {
+    if (have.has(user.id)) continue;
+    const entry = await createTestimonial({
+      userId: user.id,
+      manualName: user.name || user.username || 'User',
+      country: user.country,
+      photoUrl: user.image,
+      userType: hintFromUserType(user.userType),
+      messagesJson: {},
+      enabled: true,
+    });
+    created.push(entry);
+  }
+  return { created };
 }
