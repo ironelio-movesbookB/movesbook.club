@@ -31,6 +31,12 @@ export type ShowcaseCategory =
 
 export type ShowcaseSurface = 'banner' | 'reference';
 
+export type ShowcaseVisitorFlags = {
+  profile: boolean;
+  biography: boolean;
+  mail: boolean;
+};
+
 export type ShowcaseItem = {
   id: string;
   source: 'pcu' | 'curated';
@@ -42,27 +48,54 @@ export type ShowcaseItem = {
   /** Banner tabs this item can appear under (VIP types ∪ hint). */
   categories: ShowcaseCategory[];
   country: string | null;
+  locality?: string | null;
   sport: string | null;
   photoUrl: string | null;
   bannerUrl: string | null;
+  linkUrl?: string | null;
   sortOrder: number;
   lastSeenAt?: number;
+  allowVisitors?: ShowcaseVisitorFlags;
 };
 
 const VIP_TYPE_TO_CATEGORY: Record<string, ShowcaseCategory> = {
   vipUsers: 'vip',
-  vipsOfMySport: 'vip',
   athletes: 'athletes',
   coaches: 'coaches',
   teams: 'teams',
   testimonials: 'testimonials',
   populars: 'populars',
   users: 'users',
-  lastLogged: 'last_logged',
   ourClubs: 'clubs',
   myClubsUsers: 'clubs',
   myTeamsUsers: 'teams',
 };
+
+/** PCU VIP language labels → site language codes used by LanguageContext / navbar. */
+const VIP_LANGUAGE_TO_CODE: Record<string, string> = {
+  English: 'en',
+  French: 'fr',
+  Deutsch: 'de',
+  Italiano: 'it',
+  Spanish: 'es',
+  Portuguese: 'pt',
+  Russian: 'ru',
+  Hindi: 'hi',
+  Chinese: 'zh',
+  Arabic: 'ar',
+};
+
+export function normalizeShowcaseLanguage(raw: string | null | undefined): string {
+  const value = String(raw || '')
+    .trim()
+    .toLowerCase();
+  if (!value) return '';
+  if (value.length === 2) return value;
+  for (const [label, code] of Object.entries(VIP_LANGUAGE_TO_CODE)) {
+    if (label.toLowerCase() === value) return code;
+  }
+  return value.slice(0, 2);
+}
 
 export function mapUserTypeToHint(userType: string | null | undefined): string {
   const t = String(userType || '').toUpperCase();
@@ -86,6 +119,56 @@ function hintToCategory(hint: string): ShowcaseCategory {
   return 'athletes';
 }
 
+/** Team / club (and group) tiles use logo on the USER BANNER, never personal banner. */
+function isOrgHint(hint: string | null | undefined): boolean {
+  const h = String(hint || '')
+    .toLowerCase()
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  return h.some(
+    (p) =>
+      p === 'team' ||
+      p === 'teams' ||
+      p === 'club' ||
+      p === 'clubs' ||
+      p === 'group' ||
+      p === 'coaching-group',
+  );
+}
+
+/**
+ * USER BANNER strip: athlete/coach → profile photo; team/club → logo (not banner).
+ * REFERENCE LIST: personal VIP/curated banner only (handled separately via bannerUrl).
+ */
+function resolveBannerStripPhoto(opts: {
+  hint: string;
+  curatedPhoto?: string | null;
+  userImage?: string | null;
+  entityLogo?: string | null;
+}): string | null {
+  if (isOrgHint(opts.hint)) {
+    return opts.curatedPhoto || opts.entityLogo || null;
+  }
+  return opts.curatedPhoto || opts.userImage || null;
+}
+
+/** Personal banner for /references — never the square photo/logo used on the strip. */
+function resolvePersonalBanner(opts: {
+  curatedBanner?: string | null;
+  vipBanner?: string | null;
+  profileBanner?: string | null;
+  entityBanner?: string | null;
+}): string | null {
+  return (
+    opts.curatedBanner ||
+    opts.vipBanner ||
+    opts.profileBanner ||
+    opts.entityBanner ||
+    null
+  );
+}
+
 function categoriesFromVipTypes(
   types: Record<string, boolean> | undefined,
   favourite: boolean,
@@ -105,13 +188,14 @@ function categoriesFromVipTypes(
           'testimonials',
           'populars',
           'users',
-          'last_logged',
           'clubs',
         ] as ShowcaseCategory[]
       ).forEach((c) => set.add(c));
     } else {
       for (const [key, on] of Object.entries(types)) {
         if (!on) continue;
+        // Last logged is driven by login date on the homepage, not a VIP checkbox.
+        if (key === 'lastLogged' || key === 'vipsOfMySport') continue;
         const cat = VIP_TYPE_TO_CATEGORY[key];
         if (cat) set.add(cat);
       }
@@ -127,8 +211,18 @@ function categoryMatchesFilter(
   filter?: string | null,
 ): boolean {
   if (!filter || filter === 'all') return true;
-  if (filter === 'last_logged') return true; // sorted separately from all banner-eligible
-  return item.categories.includes(filter as ShowcaseCategory) || item.category === filter;
+  const parts = filter
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length === 0 || parts.includes('all')) return true;
+  if (parts.includes('last_logged') && parts.length === 1) return true; // sorted separately
+  return parts.some(
+    (p) =>
+      p === 'last_logged' ||
+      item.categories.includes(p as ShowcaseCategory) ||
+      item.category === p,
+  );
 }
 
 function userTypeMatchesTab(hint: string, tab?: string | null): boolean {
@@ -188,17 +282,28 @@ function isVipActive(vip: VipBlob): boolean {
   return vip.enabled !== false;
 }
 
-function isVipVisibleToViewer(vip: VipBlob, viewerType?: string | null): boolean {
-  const map = vip.visibleToUserTypes;
+/**
+ * Homepage cannot know the visitor account type, so viewer-type VIP filters are ignored.
+ * Language matching against the Movesbook main-page language is applied instead.
+ * Pass `language: undefined` with `skipLanguageFilter: true` (admin lists) to show all VIP rows.
+ */
+function isVipVisibleForLanguage(
+  vip: VipBlob,
+  language?: string | null,
+  skipLanguageFilter?: boolean,
+): boolean {
+  if (skipLanguageFilter) return true;
+  const map = vip.languagesAllowed;
   if (!map) return true;
   if (map.all) return true;
-  const selected = Object.entries(map)
+  const selectedCodes = Object.entries(map)
     .filter(([key, on]) => on && key !== 'all')
-    .map(([key]) => key);
-  if (selected.length === 0) return true; // nothing checked = unrestricted
-  const viewer = viewerTypeKey(viewerType);
-  if (!viewer) return false; // restricted VIP hidden from anonymous / unknown
-  return selected.some((key) => key === viewer || viewer.startsWith(key) || key.startsWith(viewer));
+    .map(([key]) => normalizeShowcaseLanguage(VIP_LANGUAGE_TO_CODE[key] || key))
+    .filter(Boolean);
+  if (selectedCodes.length === 0) return true; // nothing checked = unrestricted
+  const wanted = normalizeShowcaseLanguage(language);
+  if (!wanted) return false;
+  return selectedCodes.includes(wanted);
 }
 
 function hintForEntity(entity: EntityInfo | null, vip: VipBlob, userType: string): string {
@@ -312,10 +417,11 @@ function buildFromVipScope(
   entity: EntityInfo | null,
   surface: ShowcaseSurface,
   sortOrder: number,
-  viewerType?: string | null,
+  language?: string | null,
+  skipLanguageFilter?: boolean,
 ): ShowcaseItem | null {
   if (!isVipActive(vip)) return null;
-  if (!isVipVisibleToViewer(vip, viewerType)) return null;
+  if (!isVipVisibleForLanguage(vip, language, skipLanguageFilter)) return null;
   if (surface === 'banner' && !vip.showInBanner) return null;
   if (surface === 'reference' && !vip.showInReferenceList) return null;
   // Orphan entity VIP (deleted club/team) must not render as the account person.
@@ -353,15 +459,28 @@ function buildFromVipScope(
     category: primary,
     categories: uniqueCats,
     country: entity?.country || user.country,
+    locality: null,
     sport,
-    photoUrl: entity ? entity.logoUrl || user.image || null : user.image || null,
-    bannerUrl:
-      vip.bannerImage ||
-      entity?.bannerUrl ||
-      (!entityId ? user.profileBanner : null) ||
-      null,
+    // Banner strip: photo (athlete/coach) or logo (team/club) — never personal banner.
+    photoUrl: resolveBannerStripPhoto({
+      hint,
+      userImage: user.image,
+      entityLogo: entity?.logoUrl || null,
+    }),
+    // Reference list: personal VIP banner only (entity banner as org fallback).
+    bannerUrl: resolvePersonalBanner({
+      vipBanner: vip.bannerImage,
+      profileBanner: !entityId ? user.profileBanner : null,
+      entityBanner: entity?.bannerUrl || null,
+    }),
+    linkUrl: vip.youtubeEnabled && vip.youtubeUrl?.trim() ? vip.youtubeUrl.trim() : null,
     sortOrder,
     lastSeenAt: user.lastSeenAt?.getTime() ?? 0,
+    allowVisitors: {
+      profile: vip.allowVisitors?.profile !== false,
+      biography: vip.allowVisitors?.biography !== false,
+      mail: vip.allowVisitors?.mail !== false,
+    },
   };
 }
 
@@ -374,7 +493,11 @@ function buildFromUser(
   surface: ShowcaseSurface,
   sortOrder: number,
   entityMap: Map<string, EntityInfo>,
-  opts?: { suppressAccount?: boolean; viewerType?: string | null },
+  opts?: {
+    suppressAccount?: boolean;
+    language?: string | null;
+    skipLanguageFilter?: boolean;
+  },
 ): ShowcaseItem[] {
   const scopes = listPcuVipScopes(user.settings?.adminSettings);
   const items: ShowcaseItem[] = [];
@@ -389,7 +512,8 @@ function buildFromUser(
       entity,
       surface,
       order,
-      opts?.viewerType,
+      opts?.language,
+      opts?.skipLanguageFilter,
     );
     if (!item) continue;
     items.push(item);
@@ -407,6 +531,7 @@ export async function listShowcaseItems(opts: {
   q?: string | null;
   sort?: string | null;
   viewerType?: string | null;
+  language?: string | null;
 }): Promise<ShowcaseItem[]> {
   const { surface } = opts;
   const curatedKindFilter =
@@ -466,16 +591,34 @@ export async function listShowcaseItems(opts: {
     // One public tile per linked userId (first wins = best sortOrder).
     if (entry.userId && byUserId.has(entry.userId)) continue;
 
-    const hint = entry.userTypeHint || mapUserTypeToHint(entry.user?.userType);
+    const hintRaw = entry.userTypeHint || mapUserTypeToHint(entry.user?.userType);
+    const hintParts = hintRaw
+      .split(',')
+      .map((h) => h.trim())
+      .filter(Boolean);
+    const primaryHint = hintParts[0] || 'athlete';
     const vip = entry.user ? vipFromSettings(entry.user.settings?.adminSettings) : null;
     const categories = categoriesFromVipTypes(
       vip?.types as Record<string, boolean> | undefined,
-      Boolean(vip?.favourite) || hint.toLowerCase() === 'vip',
-      hint,
+      Boolean(vip?.favourite) || hintParts.some((h) => h.toLowerCase() === 'vip'),
+      primaryHint,
     );
-    // Curated hint always participates so admin-chosen type shows in that tab.
-    categories.push(hintToCategory(hint));
+    // Curated multi-hints always participate so admin-chosen types show in those tabs.
+    for (const h of hintParts) categories.push(hintToCategory(h));
     const uniqueCats = Array.from(new Set(categories));
+
+    // Prefer linked entity logo when curated tile is team/club and no explicit photo.
+    let entityLogo: string | null = null;
+    if (entry.userId && isOrgHint(hintRaw)) {
+      for (const scope of listPcuVipScopes(entry.user?.settings?.adminSettings)) {
+        if (!scope.entityId) continue;
+        const ent = entityMap.get(scope.entityId);
+        if (ent?.logoUrl) {
+          entityLogo = ent.logoUrl;
+          break;
+        }
+      }
+    }
 
     const item: ShowcaseItem = {
       id: `curated:${entry.id}`,
@@ -483,16 +626,34 @@ export async function listShowcaseItems(opts: {
       userId: entry.userId,
       username: entry.user?.username ?? null,
       displayName: entry.displayName,
-      userTypeHint: hint,
-      category: uniqueCats[0] || hintToCategory(hint),
+      userTypeHint: hintRaw,
+      category: uniqueCats[0] || hintToCategory(primaryHint),
       categories: uniqueCats,
       country: entry.country || entry.user?.country || null,
+      locality: entry.locality || null,
       sport: entry.sport,
-      photoUrl: entry.photoUrl || entry.user?.image || null,
-      bannerUrl:
-        entry.bannerUrl || vip?.bannerImage || entry.user?.profileBanner || null,
+      // USER BANNER: photo (athlete/coach ID5/6) or logo (team/club ID7/8) — never personal banner.
+      photoUrl: resolveBannerStripPhoto({
+        hint: hintRaw,
+        curatedPhoto: entry.photoUrl,
+        userImage: entry.user?.image || null,
+        entityLogo,
+      }),
+      // REFERENCE LIST: always personal banner.
+      bannerUrl: resolvePersonalBanner({
+        curatedBanner: entry.bannerUrl,
+        vipBanner: vip?.bannerImage,
+        profileBanner: entry.user?.profileBanner || null,
+      }),
+      linkUrl: entry.linkUrl || null,
       sortOrder: entry.sortOrder,
       lastSeenAt: entry.user?.lastSeenAt?.getTime() ?? 0,
+      // Curated rows: visitor actions on unless PCU VIP later overrides via account tile.
+      allowVisitors: {
+        profile: vip?.allowVisitors?.profile !== false,
+        biography: vip?.allowVisitors?.biography !== false,
+        mail: vip?.allowVisitors?.mail !== false,
+      },
     };
     if (entry.userId) byUserId.set(entry.userId, item);
     items.push(item);
@@ -503,7 +664,7 @@ export async function listShowcaseItems(opts: {
     const suppressAccount = byUserId.has(user.id);
     const built = buildFromUser(user, surface, order, entityMap, {
       suppressAccount,
-      viewerType: opts.viewerType,
+      language: opts.language,
     });
     if (built.length === 0) continue;
     items.push(...built);
@@ -594,17 +755,18 @@ export async function listAdminShowcaseEntries(kind?: 'banner' | 'reference') {
   for (const user of userRows) {
     const suppressAccount = curatedUserIds.has(user.id);
     const surface: ShowcaseSurface = kind === 'reference' ? 'reference' : 'banner';
+    const adminOpts = { suppressAccount, skipLanguageFilter: true as const };
     if (kind === 'banner' || kind === 'reference') {
-      const built = buildFromUser(user, surface, pcuOrder, entityMap, { suppressAccount });
+      const built = buildFromUser(user, surface, pcuOrder, entityMap, adminOpts);
       pcuRows.push(...built);
       pcuOrder += Math.max(built.length, 1);
     } else {
-      const banner = buildFromUser(user, 'banner', pcuOrder, entityMap, { suppressAccount });
+      const banner = buildFromUser(user, 'banner', pcuOrder, entityMap, adminOpts);
       if (banner.length > 0) {
         pcuRows.push(...banner);
         pcuOrder += banner.length;
       } else {
-        const ref = buildFromUser(user, 'reference', pcuOrder, entityMap, { suppressAccount });
+        const ref = buildFromUser(user, 'reference', pcuOrder, entityMap, adminOpts);
         pcuRows.push(...ref);
         pcuOrder += Math.max(ref.length, 1);
       }
@@ -614,15 +776,38 @@ export async function listAdminShowcaseEntries(kind?: 'banner' | 'reference') {
   return {
     curated: curated.map((entry) => {
       const vip = entry.user ? vipFromSettings(entry.user.settings?.adminSettings) : null;
+      const hint = entry.userTypeHint || mapUserTypeToHint(entry.user?.userType);
+      let entityLogo: string | null = null;
+      if (entry.userId && isOrgHint(hint)) {
+        for (const scope of listPcuVipScopes(entry.user?.settings?.adminSettings)) {
+          if (!scope.entityId) continue;
+          const ent = entityMap.get(scope.entityId);
+          if (ent?.logoUrl) {
+            entityLogo = ent.logoUrl;
+            break;
+          }
+        }
+      }
       return {
         id: entry.id,
         kind: entry.kind,
         userId: entry.userId,
         displayName: entry.displayName,
         userTypeHint: entry.userTypeHint,
-        photoUrl: entry.photoUrl || entry.user?.image || null,
-        bannerUrl: entry.bannerUrl || vip?.bannerImage || entry.user?.profileBanner || null,
+        photoUrl: resolveBannerStripPhoto({
+          hint,
+          curatedPhoto: entry.photoUrl,
+          userImage: entry.user?.image || null,
+          entityLogo,
+        }),
+        bannerUrl: resolvePersonalBanner({
+          curatedBanner: entry.bannerUrl,
+          vipBanner: vip?.bannerImage,
+          profileBanner: entry.user?.profileBanner || null,
+        }),
         country: entry.country || entry.user?.country || null,
+        locality: entry.locality || null,
+        linkUrl: entry.linkUrl || null,
         sport: entry.sport,
         sortOrder: entry.sortOrder,
         enabled: entry.enabled,

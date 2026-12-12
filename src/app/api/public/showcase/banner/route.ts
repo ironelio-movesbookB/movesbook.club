@@ -13,6 +13,7 @@ export async function GET(request: NextRequest) {
       country: searchParams.get('country'),
       q: searchParams.get('q'),
       viewerType: searchParams.get('viewerType'),
+      language: searchParams.get('language'),
     });
     return NextResponse.json({
       items: items.map((i) => ({
@@ -21,9 +22,16 @@ export async function GET(request: NextRequest) {
         userTypeHint: i.userTypeHint,
         category: i.category,
         country: i.country,
+        locality: i.locality || null,
         sport: i.sport,
         photoUrl: i.photoUrl,
+        linkUrl: i.linkUrl || null,
         userId: i.userId,
+        allowVisitors: i.allowVisitors || {
+          profile: false,
+          biography: false,
+          mail: false,
+        },
       })),
     });
   } catch (error) {

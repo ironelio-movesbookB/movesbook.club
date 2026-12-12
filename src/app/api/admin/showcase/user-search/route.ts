@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/adminAuth';
 import { prisma } from '@/lib/prisma';
+import {
+  getBannerUrlFromEntityDescription,
+  getLogoUrlFromEntityDescription,
+} from '@/lib/entity/entityLogo';
+import { resolvePublicImageUrl } from '@/lib/profileImageUrl';
 
 export async function GET(request: NextRequest) {
   const auth = await requireAdmin(request);
@@ -27,10 +32,49 @@ export async function GET(request: NextRequest) {
       country: true,
       image: true,
       profileBanner: true,
+      ownedClubs: {
+        take: 1,
+        orderBy: { createdAt: 'desc' },
+        select: { id: true, name: true, description: true },
+      },
+      ownedTeams: {
+        take: 1,
+        orderBy: { createdAt: 'desc' },
+        select: { id: true, name: true, description: true },
+      },
     },
     take: 20,
     orderBy: { name: 'asc' },
   });
 
-  return NextResponse.json({ users });
+  const mapped = users.map((u) => {
+    const club = u.ownedClubs[0];
+    const team = u.ownedTeams[0];
+    const entity = club || team || null;
+    const entityLogo = entity ? getLogoUrlFromEntityDescription(entity.description) : null;
+    const entityBanner = entity ? getBannerUrlFromEntityDescription(entity.description) : null;
+    const userType = String(u.userType || '').toUpperCase();
+    const preferEntity =
+      Boolean(entity) &&
+      (userType.includes('CLUB') || userType.includes('TEAM') || Boolean(club) || Boolean(team));
+
+    return {
+      id: u.id,
+      username: u.username,
+      name: u.name,
+      userType: u.userType,
+      country: u.country,
+      image: resolvePublicImageUrl(u.image) || u.image,
+      profileBanner: resolvePublicImageUrl(u.profileBanner) || u.profileBanner,
+      /** Club/team logo from my-club/edit (entity description). */
+      entityLogo: resolvePublicImageUrl(entityLogo) || entityLogo,
+      /** Club/team mainpage banner from my-club/edit. */
+      entityBanner: resolvePublicImageUrl(entityBanner) || entityBanner,
+      entityName: entity?.name || null,
+      entityKind: club ? 'club' : team ? 'team' : null,
+      preferEntityMedia: preferEntity,
+    };
+  });
+
+  return NextResponse.json({ users: mapped });
 }

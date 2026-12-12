@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, Star } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Star } from 'lucide-react';
 import { useLanguage } from '@/contexts/LanguageContext';
 import {
   normalizeTestimonialLang,
@@ -36,6 +36,7 @@ export default function HomepageTestimonials() {
   const [listName, setListName] = useState<string | null>(null);
   const [index, setIndex] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [collapsed, setCollapsed] = useState(false);
 
   useEffect(() => {
     if (currentLanguage) setLang(normalizeTestimonialLang(currentLanguage));
@@ -78,9 +79,9 @@ export default function HomepageTestimonials() {
   return (
     <section
       id="customer-testimonials"
-      className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"
+      className="-mx-2 overflow-hidden rounded-none border border-slate-300 bg-gradient-to-b from-slate-100 to-white shadow-sm sm:-mx-4 md:-mx-6 lg:mx-0 lg:rounded-2xl"
     >
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-200/70 px-4 py-3">
         <div>
           <h2 className="text-base font-semibold text-slate-900">Customer testimonials</h2>
           {listName ? (
@@ -117,9 +118,19 @@ export default function HomepageTestimonials() {
           >
             Random {random ? 'ON' : 'OFF'}
           </button>
+          <button
+            type="button"
+            onClick={() => setCollapsed((v) => !v)}
+            className="rounded-lg border border-slate-300 bg-white p-2 text-slate-600 transition hover:bg-slate-100"
+            aria-label={collapsed ? 'Expand' : 'Collapse'}
+          >
+            {collapsed ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
+          </button>
         </div>
       </div>
 
+      {!collapsed ? (
+      <>
       <div className="flex flex-wrap gap-1.5 border-b border-slate-100 px-4 py-2.5">
         {TYPE_TABS.map((tab) => (
           <button
@@ -137,22 +148,22 @@ export default function HomepageTestimonials() {
         ))}
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50 px-4 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-2.5">
+        <span className="text-xs font-medium text-slate-600">
+          {TYPE_TABS.find((t) => t.key === userType)?.label}
+        </span>
         <select
           value={country}
           onChange={(e) => setCountry(e.target.value)}
-          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 outline-none focus:ring-2 focus:ring-slate-100"
+          className="ml-auto rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 outline-none focus:ring-2 focus:ring-slate-100"
         >
-          <option value="all">All Countries</option>
           {countries.map((c) => (
             <option key={c} value={c}>
               {c}
             </option>
           ))}
+          <option value="all">All Countries</option>
         </select>
-        <span className="text-xs font-medium text-slate-600">
-          {TYPE_TABS.find((t) => t.key === userType)?.label}
-        </span>
       </div>
 
       <div className="relative px-10 py-5 min-h-[11rem]">
@@ -215,6 +226,8 @@ export default function HomepageTestimonials() {
           </div>
         )}
       </div>
+      </>
+      ) : null}
     </section>
   );
 }

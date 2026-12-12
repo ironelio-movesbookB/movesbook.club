@@ -1,19 +1,31 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import ModernNavbar from '@/components/ModernNavbar';
 import ModernFooter from '@/components/ModernFooter';
 import Link from 'next/link';
-import { Search } from 'lucide-react';
+import { ArrowLeft, Search } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { viewerTypeKey } from '@/lib/showcase/showcaseSports';
+import ShowcaseSummaryPanel from '@/components/showcase/ShowcaseSummaryPanel';
+import ShowcasePagination, {
+  paginateItems,
+  totalPagesFor,
+  type ShowcasePageSize,
+  ShowcasePageSizeSelect,
+} from '@/components/showcase/ShowcasePagination';
 
 type RefItem = {
   id: string;
   displayName: string;
   userTypeHint: string;
   country: string | null;
+  locality?: string | null;
+  sport?: string | null;
   bannerUrl: string | null;
+  photoUrl?: string | null;
+  linkUrl?: string | null;
+  userId?: string | null;
 };
 
 const TABS: { key: string; label: string }[] = [
@@ -32,6 +44,9 @@ export default function ReferencesPage() {
   const [draftQ, setDraftQ] = useState('');
   const [items, setItems] = useState<RefItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [summary, setSummary] = useState<RefItem | null>(null);
+  const [pageSize, setPageSize] = useState<ShowcasePageSize>(12);
+  const [page, setPage] = useState(1);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -44,8 +59,10 @@ export default function ReferencesPage() {
       const res = await fetch(`/api/public/showcase/references?${params}`);
       const data = await res.json().catch(() => ({ items: [] }));
       setItems(Array.isArray(data.items) ? data.items : []);
+      setPage(1);
     } catch {
       setItems([]);
+      setPage(1);
     } finally {
       setLoading(false);
     }
@@ -55,9 +72,20 @@ export default function ReferencesPage() {
     void load();
   }, [load]);
 
+  useEffect(() => {
+    setPage(1);
+  }, [tab, pageSize]);
+
   const countries = Array.from(
     new Set(items.map((i) => i.country).filter(Boolean) as string[]),
   ).sort();
+
+  const totalPages = totalPagesFor(items.length, pageSize);
+  const safePage = Math.min(page, totalPages);
+  const pageItems = useMemo(
+    () => paginateItems(items, safePage, pageSize),
+    [items, safePage, pageSize],
+  );
 
   return (
     <div className="flex min-h-screen flex-col bg-slate-50">
@@ -66,11 +94,14 @@ export default function ReferencesPage() {
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-4">
           <div>
-            <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
-              <Link href="/" className="hover:text-slate-800">
-                Movesbook
-              </Link>
-            </p>
+            <Link
+              href="/"
+              className="mb-2 inline-flex items-center gap-1.5 text-sm font-semibold text-red-600 hover:text-red-700"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              Return to mainpage
+            </Link>
+            <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Movesbook</p>
             <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
               Reference list of users
             </h1>
@@ -125,6 +156,13 @@ export default function ReferencesPage() {
               <option value="name">Name</option>
             </select>
           </label>
+          <ShowcasePageSizeSelect
+            pageSize={pageSize}
+            onPageSizeChange={(size) => {
+              setPageSize(size);
+              setPage(1);
+            }}
+          />
           <button
             type="button"
             onClick={() => void load()}
@@ -163,33 +201,86 @@ export default function ReferencesPage() {
               No reference users found.
             </p>
           ) : (
-            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
-              {items.map((item) => (
-                <div key={item.id} className="text-center">
-                  <div className="aspect-[16/7] w-full overflow-hidden rounded-2xl border border-slate-200 bg-slate-100 shadow-sm">
-                    {item.bannerUrl ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={item.bannerUrl}
-                        alt={item.displayName}
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center text-xs font-medium uppercase tracking-wide text-slate-400">
-                        No image available
-                      </div>
-                    )}
-                  </div>
-                  <div className="mt-2.5 text-base font-semibold text-slate-900">
-                    {item.displayName}
-                  </div>
-                  <div className="text-sm text-slate-500">{item.country || '—'}</div>
-                </div>
-              ))}
-            </div>
+            <>
+              <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
+                {pageItems.map((item) => {
+                  const location = [item.country, item.locality].filter(Boolean).join(' · ') || '—';
+                  const canSummary = Boolean(item.userId);
+                  return (
+                    <div key={item.id} className="text-center">
+                      <button
+                        type="button"
+                        disabled={!canSummary}
+                        onClick={() => setSummary(item)}
+                        className={`aspect-[16/7] w-full overflow-hidden rounded-2xl border border-slate-200 bg-slate-100 shadow-sm ${
+                          canSummary
+                            ? 'cursor-pointer hover:ring-2 hover:ring-slate-300'
+                            : 'cursor-default'
+                        }`}
+                        title={canSummary ? 'Open user summary' : undefined}
+                      >
+                        {item.bannerUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={item.bannerUrl}
+                            alt={item.displayName}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center text-xs font-medium uppercase tracking-wide text-slate-400">
+                            No image available
+                          </div>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!canSummary}
+                        onClick={() => setSummary(item)}
+                        className="mt-2.5 block w-full text-base font-semibold text-slate-900 hover:underline disabled:no-underline"
+                      >
+                        {item.displayName}
+                      </button>
+                      <div className="text-sm text-slate-500">{location}</div>
+                    </div>
+                  );
+                })}
+              </div>
+              <ShowcasePagination
+                className="mt-6 border-t border-slate-100 pt-4"
+                buttonsOnly
+                page={safePage}
+                totalPages={totalPages}
+                pageSize={pageSize}
+                onPageChange={setPage}
+                onPageSizeChange={(size) => {
+                  setPageSize(size);
+                  setPage(1);
+                }}
+              />
+            </>
           )}
         </section>
       </main>
+
+      {summary?.userId ? (
+        <ShowcaseSummaryPanel
+          userId={summary.userId}
+          entityId={
+            summary.id.includes(':entity:')
+              ? summary.id.split(':entity:')[1] || null
+              : null
+          }
+          fallback={{
+            displayName: summary.displayName,
+            photoUrl: summary.photoUrl || summary.bannerUrl,
+            country: summary.country,
+            locality: summary.locality,
+            sport: summary.sport,
+            linkUrl: summary.linkUrl,
+          }}
+          onClose={() => setSummary(null)}
+        />
+      ) : null}
 
       <ModernFooter />
     </div>
