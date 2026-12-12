@@ -61,7 +61,7 @@ const inputSchema = z.object({
     comment: z.string().max(10000),
     attachment: z.discriminatedUnion('kind', [
       z.object({ kind: z.literal('image') }),
-      z.object({ kind: z.literal('images'), count: z.number().int().positive() }),
+      z.object({ kind: z.literal('images'), count: z.number().int().positive(), linkUrl: webUrl.optional() }),
       z.object({ kind: z.literal('link'), url: webUrl }),
     ]).optional(),
   })).max(100),
@@ -75,7 +75,7 @@ type StoredFrame = {
   image: StoredFile;
   attachment?:
     | { kind: 'image'; file: StoredFile }
-    | { kind: 'images'; files: StoredFile[] }
+    | { kind: 'images'; files: StoredFile[]; linkUrl?: string }
     | { kind: 'link'; url: string };
 };
 type StoredMedia = {
@@ -237,7 +237,7 @@ export function tacticalActionDetail(
       attachment: attachment?.kind === 'image'
         ? { kind: 'image' as const, ...imageDetail(attachment.file) }
         : attachment?.kind === 'images'
-          ? { kind: 'images' as const, images: attachment.files.map(imageDetail) }
+          ? { kind: 'images' as const, images: attachment.files.map(imageDetail), linkUrl: attachment.linkUrl }
           : attachment,
     })),
   };
@@ -343,7 +343,8 @@ export async function saveTacticalAction(
           const key = `attachment-${index}-${imageIndex}`;
           files.push(await storeImage(fileFrom(form, key, MAX_ATTACHMENT_BYTES), directory, key));
         }
-        attachment = { kind: 'images', files };
+        const { linkUrl } = inputAttachment;
+        attachment = { kind: 'images', files, ...(linkUrl && { linkUrl }) };
       } else if (inputAttachment?.kind === 'image') {
         const key = `attachment-${index}`;
         attachment = { kind: 'image', file: await storeImage(fileFrom(form, key, MAX_ATTACHMENT_BYTES), directory, key) };
