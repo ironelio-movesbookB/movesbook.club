@@ -697,6 +697,7 @@ export default function AdminSuperAdminOGPMusicContent({
             showOnlyMyOgNewsLabelUsername={viewAsUsername}
             viewerScopedOgpList={!!viewAsUsername}
             apiBase={MUSIC_API_BASE}
+            onOgpRestored={viewAsUsername ? undefined : () => void refresh()}
             musicalGenresForFilter={genresForActiveTopic}
             activeMusicalGenre={activeMusicalGenre}
             onMusicalGenreSelect={handleMusicalGenreSelect}

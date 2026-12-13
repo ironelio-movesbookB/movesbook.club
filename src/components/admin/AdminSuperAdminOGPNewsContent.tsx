@@ -440,6 +440,7 @@ export default function AdminSuperAdminOGPNewsContent({
             onUpdateOgpNewsGroup={viewAsUsername ? undefined : updateOgpNewsGroup}
             onUpdateOgpNewsGroupSettings={viewAsUsername ? undefined : updateOgpNewsGroupSettings}
             superAdminReadOnlyOgpActions={!!viewAsUsername}
+            onOgpRestored={viewAsUsername ? undefined : () => void refresh()}
             showGlobalNewsButton={isSuperAdmin && !viewAsUsername}
             onToggleGlobalNews={isSuperAdmin && !viewAsUsername ? toggleOgpGlobalNews : undefined}
             showFeaturedControls={isSuperAdmin && !viewAsUsername}

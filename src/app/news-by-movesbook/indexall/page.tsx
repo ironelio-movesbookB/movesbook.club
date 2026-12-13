@@ -29,6 +29,8 @@ interface NewsItem {
     name: string;
   } | null;
   inGlobalNews?: boolean;
+  /** Editable Options: whether the logged-in account may edit this article. */
+  canEdit?: boolean;
 }
 
 interface Category {
@@ -576,13 +578,15 @@ export default function NewsIndexAllPage() {
                           >
                             <Eye className="w-4 h-4" />
                           </Link>
-                          <Link
-                            href={`/news-by-movesbook/edit/${item.id}`}
-                            className="text-blue-600 hover:text-blue-800 transition-colors"
-                            title="Edit"
-                          >
-                            <Edit className="w-4 h-4" />
-                          </Link>
+                          {item.canEdit !== false && (
+                            <Link
+                              href={`/news-by-movesbook/edit/${item.id}`}
+                              className="text-blue-600 hover:text-blue-800 transition-colors"
+                              title="Edit"
+                            >
+                              <Edit className="w-4 h-4" />
+                            </Link>
+                          )}
                           {isSuperAdmin && (
                             <button
                               type="button"

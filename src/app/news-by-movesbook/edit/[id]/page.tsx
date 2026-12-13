@@ -8,7 +8,6 @@ import { ArrowLeft, Save, Upload, X, CheckCircle, AlertCircle, Settings, Link as
 import { useAuth } from '@/hooks/useAuth';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { PROFILE_SPORT_OPTIONS } from '@/lib/profileSports';
-import { resolveIsSuperAdminFromStorage } from '@/lib/panelSession';
 import { phpUnserialize } from '@/lib/news/phpUnserialize';
 import { DOCUMENT_TYPES, PRIORITY_OPTIONS, DISPLAY_MODE_OPTIONS } from '@/lib/news/mappings';
 import { COUNTRIES_WITH_CODES } from '@/lib/news/countries';
@@ -43,6 +42,9 @@ export default function EditNewsPage() {
   const [countries, setCountries] = useState<Array<{ id: string; name: string }>>([]);
   const [writerVerifying, setWriterVerifying] = useState(false);
   const [writerVerified, setWriterVerified] = useState(false);
+  /** Editable Options: 'full' = whole article, 'translations' = only non-original languages, 'none' = read-only. */
+  const [editAccess, setEditAccess] = useState<'full' | 'translations' | 'none' | null>(null);
+  const translationsOnly = editAccess === 'translations';
   const [writerVerificationError, setWriterVerificationError] = useState<string | null>(null);
   const [writerImage, setWriterImage] = useState<string | null>(null);
   const [picturePreview, setPicturePreview] = useState<string | null>(null);
@@ -121,6 +123,55 @@ export default function EditNewsPage() {
       },
     },
   });
+
+  /**
+   * Writer defaults to the editor (username filled in, only the password is typed).
+   * The ONLY other writers: the editor's Club Admin and the subjects ticked in Editable Options
+   * (rule and server checks in `src/lib/news/writerPolicy.ts`).
+   */
+  const [ownWriterUsername, setOwnWriterUsername] = useState('');
+  const [clubAdminUsernames, setClubAdminUsernames] = useState<string[]>([]);
+  const anyEditableOption =
+    formData.editableAdmin ||
+    formData.editableOperators ||
+    formData.editableUsers ||
+    formData.editableTranslators;
+  const canTypeWriter = anyEditableOption || clubAdminUsernames.length > 0;
+
+  useEffect(() => {
+    if (loading) return;
+    const token = localStorage.getItem('token') || localStorage.getItem('adminToken');
+    if (!token) return;
+    let cancelled = false;
+    fetch('/api/news/writer-policy', { headers: { Authorization: `Bearer ${token}` } })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { ownUsername?: string | null; clubAdminUsernames?: string[] } | null) => {
+        if (cancelled || !data) return;
+        setOwnWriterUsername(data.ownUsername ?? '');
+        setClubAdminUsernames(Array.isArray(data.clubAdminUsernames) ? data.clubAdminUsernames : []);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [loading]);
+
+  // No other writer possible → the writer is always the editor, even if the article had another one.
+  useEffect(() => {
+    if (loadingNews || canTypeWriter || !ownWriterUsername) return;
+    if (formData.writerUsername === ownWriterUsername) return;
+    setFormData((prev) => ({ ...prev, writerUsername: ownWriterUsername }));
+    setWriterVerified(false);
+  }, [loadingNews, canTypeWriter, ownWriterUsername, formData.writerUsername]);
+
+  // Editable Options decide which other writers are valid: re-verify after a change.
+  useEffect(() => {
+    setWriterVerified((verified) => {
+      if (!verified) return verified;
+      return formData.writerUsername.trim().toLowerCase() === ownWriterUsername.trim().toLowerCase();
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [formData.editableAdmin, formData.editableOperators, formData.editableUsers, formData.editableTranslators]);
 
   const filtersEnabled =
     !showClubAudienceRadios ||
@@ -216,23 +267,8 @@ export default function EditNewsPage() {
 
       try {
         let token: string | null = null;
-        let currentUserId: string | null = null;
-        let canEditAnyArticle = false;
         try {
           token = localStorage.getItem('token') || localStorage.getItem('adminToken');
-          const adminUserData = localStorage.getItem('adminUser');
-          if (adminUserData) {
-            const adminUser = JSON.parse(adminUserData);
-            currentUserId = adminUser.id;
-            canEditAnyArticle =
-              resolveIsSuperAdminFromStorage(adminUser) || adminUser.userType === 'ADMIN';
-          } else if (user) {
-            currentUserId = user.id;
-            canEditAnyArticle = user.userType === 'ADMIN';
-          }
-          if (!canEditAnyArticle) {
-            canEditAnyArticle = resolveIsSuperAdminFromStorage();
-          }
         } catch (error) {
           console.error('Error accessing localStorage:', error);
         }
@@ -261,18 +297,8 @@ export default function EditNewsPage() {
         }
 
         const newsData = await res.json();
-        
-        // Super Admin / Admin can edit any article from News Archive
-        if (
-          !canEditAnyArticle &&
-          currentUserId &&
-          newsData.userId &&
-          newsData.userId !== currentUserId
-        ) {
-          setLoadingNews(false);
-          router.push(returnHref);
-          return;
-        }
+        // Who may edit (creator, admins, enabled operators / registered users, translators)
+        // is decided by /api/news/[id]/edit-access → editAccess; 'none' shows "not allowed".
 
         let deserializedContent: Record<string, string> = {};
         if (newsData.content) {
@@ -453,16 +479,14 @@ export default function EditNewsPage() {
   }, [newsId, router, languages, user, clubId, returnHref]);
 
 
+  // Follow the article's Language when it changes (dropdown / load). Language tabs only
+  // pick which translation is being edited, so they must not be snapped back here.
   useEffect(() => {
     if (languages.length > 0 && formData.langValueId) {
       const langExists = languages.some(lang => lang.id === formData.langValueId);
-      if (langExists && !selectedLanguage) {
-        setSelectedLanguage(formData.langValueId);
-      } else if (langExists && selectedLanguage !== formData.langValueId) {
-        setSelectedLanguage(formData.langValueId);
-      }
+      if (langExists) setSelectedLanguage(formData.langValueId);
     }
-  }, [languages, formData.langValueId, selectedLanguage]);
+  }, [languages, formData.langValueId]);
 
   useEffect(() => {
     if (ogData?.title) {
@@ -667,6 +691,11 @@ export default function EditNewsPage() {
         body: JSON.stringify({
           username: formData.writerUsername,
           password: formData.writerPassword,
+          // Which other writers are valid (besides the editor and the Club Admin).
+          editableAdmin: formData.editableAdmin,
+          editableOperators: formData.editableOperators,
+          editableUsers: formData.editableUsers,
+          editableTranslators: formData.editableTranslators,
         }),
       });
 
@@ -744,6 +773,31 @@ export default function EditNewsPage() {
     reader.readAsDataURL(file);
   };
 
+  useEffect(() => {
+    if (!newsId) return;
+    const token = localStorage.getItem('token') || localStorage.getItem('adminToken');
+    if (!token) {
+      setEditAccess('none');
+      return;
+    }
+    let cancelled = false;
+    fetch(`/api/news/${encodeURIComponent(newsId)}/edit-access`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { access?: string } | null) => {
+        if (cancelled) return;
+        const a = data?.access;
+        setEditAccess(a === 'full' || a === 'translations' ? a : 'none');
+      })
+      .catch(() => {
+        if (!cancelled) setEditAccess('none');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [newsId]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     
@@ -762,14 +816,23 @@ export default function EditNewsPage() {
       return;
     }
 
-    if (!formData.writerUsername || !formData.writerPassword) {
-      alert('Please enter writer credentials to verify');
+    if (editAccess === 'none') {
+      alert('You are not allowed to edit this article.');
       return;
     }
 
-    if (!writerVerified) {
-      alert('Please verify the writer credentials before submitting');
-      return;
+    // Translators (Editable Options → Movesbook translators) only change other languages:
+    // the writer stays as it is, so no writer verification is needed.
+    if (!translationsOnly) {
+      if (!formData.writerUsername || !formData.writerPassword) {
+        alert('Please enter writer credentials to verify');
+        return;
+      }
+
+      if (!writerVerified) {
+        alert('Please verify the writer credentials before submitting');
+        return;
+      }
     }
 
     try {
@@ -861,7 +924,8 @@ export default function EditNewsPage() {
             languageId: lang.id,
             title: languageTitles[lang.id] || '',
           };
-        }).filter(lt => lt.title),
+          // Own language = Original Title; the server keeps that row in step.
+        }).filter(lt => lt.title && lt.languageId !== formData.langValueId),
         relatedArticleIds: relatedArticles.map(ra => ra.id),
         mode: formData.mode,
         internetLink: formData.mode === 'url' ? formData.internetLink : null,
@@ -957,7 +1021,7 @@ export default function EditNewsPage() {
     }
   };
 
-  if (loading || loadingNews) {
+  if (loading || loadingNews || editAccess === null) {
     return (
       <div className="p-6 bg-gray-50 min-h-full flex items-center justify-center">
         <div className="text-gray-600">Loading...</div>
@@ -996,6 +1060,19 @@ export default function EditNewsPage() {
     );
   }
 
+  if (editAccess === 'none') {
+    return (
+      <div className="p-6 bg-gray-50 min-h-full flex items-center justify-center">
+        <div className="text-center">
+          <p className="text-gray-600 mb-4">You are not allowed to edit this article.</p>
+          <Link href={returnHref} className="text-blue-600 hover:text-blue-700 underline">
+            Go back
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="p-6 bg-gray-50 min-h-full">
       <div className="w-full">
@@ -1013,6 +1090,17 @@ export default function EditNewsPage() {
         </div>
 
         <form onSubmit={handleSubmit} className="bg-white rounded-xl shadow-md border border-gray-200 p-6 space-y-8">
+          {translationsOnly && (
+            <div className="flex items-start gap-2 p-4 bg-blue-50 border border-blue-300 rounded-lg text-sm text-blue-900">
+              <AlertCircle className="w-5 h-5 text-blue-600 shrink-0" />
+              <p>
+                You can edit this article as a translator: only the titles and texts in languages other than the
+                original language. The original language and every other field are read-only.
+              </p>
+            </div>
+          )}
+          {/* Translators: everything here belongs to the original article — read-only. */}
+          <fieldset disabled={translationsOnly} className="space-y-8 min-w-0 border-0 p-0 m-0">
           <div className="space-y-4">
             <h2 className="text-xl font-semibold text-gray-900 border-b pb-2">Basic Information</h2>
             
@@ -1105,15 +1193,23 @@ export default function EditNewsPage() {
               </div>
             </div>
           </div>
+          </fieldset>
 
-          {(
+          {!translationsOnly && (
             <div className="space-y-4 p-4 bg-yellow-50 border-2 border-yellow-400 rounded-lg">
               <div className="flex items-center gap-2 mb-2">
                 <AlertCircle className="w-5 h-5 text-yellow-600" />
                 <h2 className="text-lg font-semibold text-gray-900">Writer Verification Required</h2>
               </div>
               <p className="text-sm text-gray-700">
-                Please verify the author credentials by entering username and password.
+                {canTypeWriter
+                  ? `You are the writer by default: enter your password. Another writer can only be ${[
+                      clubAdminUsernames.length > 0 ? `your Club Admin (${clubAdminUsernames.join(', ')})` : null,
+                      anyEditableOption ? 'a user enabled in “Editable Options” below' : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' or ')}, with that writer’s username and password.`
+                  : 'You are the writer of this article: enter your password. To allow another writer, tick it in “Editable Options” below.'}
               </p>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
@@ -1123,13 +1219,17 @@ export default function EditNewsPage() {
                   <input
                     type="text"
                     value={formData.writerUsername}
+                    readOnly={!canTypeWriter}
                     onChange={(e) => {
+                      if (!canTypeWriter) return;
                       setFormData({ ...formData, writerUsername: e.target.value });
                       setWriterVerified(false);
                       setWriterVerificationError(null);
                       setWriterImage(null);
                     }}
-                    className="w-full px-4 py-2 bg-white text-gray-900 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    className={`w-full px-4 py-2 text-gray-900 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 ${
+                      canTypeWriter ? 'bg-white' : 'bg-gray-100 cursor-not-allowed'
+                    }`}
                     placeholder="Enter author username"
                   />
                 </div>
@@ -1229,6 +1329,8 @@ export default function EditNewsPage() {
             </div>
           )}
 
+          {/* Translators: everything here belongs to the original article — read-only. */}
+          <fieldset disabled={translationsOnly} className="space-y-8 min-w-0 border-0 p-0 m-0">
           <div className="space-y-4">
             <h2 className="text-xl font-semibold text-gray-900 border-b pb-2">Images</h2>
             
@@ -1364,6 +1466,7 @@ export default function EditNewsPage() {
               </div>
             </div>
           </div>
+          </fieldset>
 
           <div className="space-y-4">
             <h2 className="text-xl font-semibold text-gray-900 border-b pb-2">Content</h2>
@@ -1374,6 +1477,7 @@ export default function EditNewsPage() {
                   <input
                     type="radio"
                     name="mode"
+                    disabled={translationsOnly}
                     value="content"
                     checked={formData.mode === 'content'}
                     onChange={(e) => {
@@ -1392,6 +1496,7 @@ export default function EditNewsPage() {
                   <input
                     type="radio"
                     name="mode"
+                    disabled={translationsOnly}
                     value="url"
                     checked={formData.mode === 'url'}
                     onChange={(e) => {
@@ -1415,6 +1520,7 @@ export default function EditNewsPage() {
                     <div className="flex flex-col sm:flex-row gap-2">
                       <input
                         type="url"
+                        disabled={translationsOnly}
                         value={formData.internetLink}
                         onChange={(e) => {
                           setFormData((prev) => ({ ...prev, internetLink: e.target.value }));
@@ -1480,7 +1586,7 @@ export default function EditNewsPage() {
                               }
                             }
                           }}
-                          disabled={fetchingOG || !formData.internetLink.trim()}
+                          disabled={translationsOnly || fetchingOG || !formData.internetLink.trim()}
                           className="w-full sm:w-auto px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 whitespace-nowrap text-sm sm:text-base"
                         >
                         {fetchingOG ? (
@@ -1535,6 +1641,7 @@ export default function EditNewsPage() {
                     <label className="block text-sm font-medium text-gray-700 mb-2">Page Option</label>
                     <select
                       value={formData.pageOption}
+                      disabled={translationsOnly}
                       onChange={(e) => setFormData({ ...formData, pageOption: e.target.value })}
                       className="w-full px-4 py-2 bg-white text-gray-900 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                     >
@@ -1552,6 +1659,7 @@ export default function EditNewsPage() {
                       onChange={(value) => setFormData({ ...formData, internetLinkEditor: value })}
                       placeholder="Enter editor content for the link..."
                       id="internet-link-editor"
+                      readOnly={translationsOnly}
                     />
                   </div>
                 </>
@@ -1561,6 +1669,7 @@ export default function EditNewsPage() {
                     <label className="block text-sm font-medium text-gray-700 mb-2">Display Mode</label>
                     <select
                       value={formData.displayMode}
+                      disabled={translationsOnly}
                       onChange={(e) => setFormData({ ...formData, displayMode: e.target.value })}
                       className="w-full px-4 py-2 bg-white text-gray-900 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                     >
@@ -1586,7 +1695,6 @@ export default function EditNewsPage() {
                                     e.preventDefault();
                                     e.stopPropagation();
                                     setSelectedLanguage(lang.id);
-                                    setFormData(prev => ({ ...prev, langValueId: lang.id }));
                                   }}
                                   className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
                                     selectedLanguage === lang.id
@@ -1600,18 +1708,34 @@ export default function EditNewsPage() {
                             })}
                           </div>
                           {languages.map((lang) => {
+                            const isOriginalLanguage = lang.id === formData.langValueId;
                             return (
                               <div
                                 key={lang.id}
                                 className={`mb-2 ${selectedLanguage === lang.id ? '' : 'hidden'}`}
                               >
-                                <input
-                                  type="text"
-                                  value={languageTitles[lang.id] || ''}
-                                  onChange={(e) => setLanguageTitles(prev => ({ ...prev, [lang.id]: e.target.value }))}
-                                  className="w-full px-4 py-2 bg-white text-gray-900 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                                  placeholder={`Title in ${lang.name}...`}
-                                />
+                                {isOriginalLanguage ? (
+                                  <>
+                                    <input
+                                      type="text"
+                                      value={formData.title || ''}
+                                      readOnly
+                                      disabled
+                                      className="w-full px-4 py-2 bg-gray-100 text-gray-600 border border-gray-300 rounded-lg cursor-not-allowed"
+                                    />
+                                    <p className="mt-1 text-xs text-gray-500">
+                                      {lang.name} is the article&apos;s language: its title is the Original Title above.
+                                    </p>
+                                  </>
+                                ) : (
+                                  <input
+                                    type="text"
+                                    value={languageTitles[lang.id] || ''}
+                                    onChange={(e) => setLanguageTitles(prev => ({ ...prev, [lang.id]: e.target.value }))}
+                                    className="w-full px-4 py-2 bg-white text-gray-900 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                    placeholder={`Title in ${lang.name}...`}
+                                  />
+                                )}
                               </div>
                             );
                           })}
@@ -1629,7 +1753,6 @@ export default function EditNewsPage() {
                                     e.preventDefault();
                                     e.stopPropagation();
                                     setSelectedLanguage(lang.id);
-                                    setFormData(prev => ({ ...prev, langValueId: lang.id }));
                                   }}
                                   className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
                                     selectedLanguage === lang.id
@@ -1653,6 +1776,8 @@ export default function EditNewsPage() {
                                   onChange={(value) => setLanguageContents(prev => ({ ...prev, [lang.id]: value }))}
                                   placeholder={`Enter content in ${lang.name}...`}
                                   id={`content-editor-${lang.id}`}
+                                  // Translators may not change the original-language text.
+                                  readOnly={translationsOnly && lang.id === formData.langValueId}
                                 />
                               </div>
                             );
@@ -1666,6 +1791,8 @@ export default function EditNewsPage() {
             </div>
           </div>
 
+          {/* Translators: everything here belongs to the original article — read-only. */}
+          <fieldset disabled={translationsOnly} className="space-y-8 min-w-0 border-0 p-0 m-0">
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-2">Search Keywords</label>
             <input
@@ -2491,6 +2618,7 @@ export default function EditNewsPage() {
               </div>
             )}
           </div>
+          </fieldset>
 
           <div className="flex items-center justify-end gap-4 pt-4 border-t border-gray-200">
             <Link

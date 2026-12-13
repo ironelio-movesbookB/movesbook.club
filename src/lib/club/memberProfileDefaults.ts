@@ -414,6 +414,8 @@ export function emptyClubScoped(): ClubMemberScopedData {
       newsReadCategories: [],
       newsPostEnabled: false,
       newsPostCategories: [],
+      // Allowed by default: the club admin unticks it to block a member's comments.
+      newsCommentEnabled: true,
       genericAutoMessages: false,
       specificAlertMessages: false,
       initialAffiliationDate: '',

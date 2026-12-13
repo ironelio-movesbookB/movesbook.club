@@ -499,10 +499,12 @@ export default function NewsOGPPanel({
         sharedClubIds: articleSharedClubIds[g.id] ?? g.sharedClubIds,
       }));
 
+  // Embedded (dashboards): grow with the content and never shrink below it, so the panel always
+  // ends after the last news row. A fixed max-height (was max-h-[158vh]) clipped the last row.
   return (
     <div
       className={`flex flex-col bg-white rounded-lg border border-gray-200 shadow-sm overflow-hidden ${
-        embedded ? 'flex-1 min-h-0 max-h-[158vh]' : ''
+        embedded ? 'grow shrink-0 basis-auto' : ''
       }`}
     >
       <div className="flex items-center justify-between px-4 py-2 border-b border-gray-200 bg-gray-50">

@@ -43,7 +43,12 @@ export type PcuSettings = {
     agentId?: string;
   };
   publishing?: {
+    /** Legacy: saved as false by default on every PCU save — not enforced. Use allowComments. */
     enableUserComments?: boolean;
+    /** "Enable user to add comments" — unset means allowed (see lib/news/commentPermission). */
+    allowComments?: boolean;
+    /** "Enable user to edit the articles" — needed for News "Editable by other registered users". Unset = ON. */
+    enableEditArticles?: boolean;
     enableFeedback?: boolean;
     enableBlogs?: boolean;
     blogsDate?: string;

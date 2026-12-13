@@ -340,7 +340,10 @@ export default function UserPcuControlPanel({
   const [operatorId, setOperatorId] = useState('');
   const [asAgent, setAsAgent] = useState(false);
   const [agentId, setAgentId] = useState('');
-  const [enableUserComments, setEnableUserComments] = useState(false);
+  /** PCU "Enable user to add comments" — allowed by default (saved as publishing.allowComments). */
+  const [enableUserComments, setEnableUserComments] = useState(true);
+  /** PCU "Enable user to edit the articles" (News → Editable by other registered users). */
+  const [enableEditArticles, setEnableEditArticles] = useState(true);
   const [enableFeedback, setEnableFeedback] = useState(false);
   const [enableBlogs, setEnableBlogs] = useState(false);
   const [blogsDate, setBlogsDate] = useState('');
@@ -1500,7 +1503,10 @@ export default function UserPcuControlPanel({
     }
     if (pcu.publishing) {
       const pub = pcu.publishing;
-      setEnableUserComments(Boolean(pub.enableUserComments));
+      // Unset = allowed (legacy enableUserComments was saved false by default, so ignore it).
+      setEnableUserComments(pub.allowComments !== false);
+      // Unset = ON (only an explicit untick blocks the user).
+      setEnableEditArticles(pub.enableEditArticles !== false);
       setEnableFeedback(Boolean(pub.enableFeedback));
       setEnableBlogs(Boolean(pub.enableBlogs));
       setBlogsDate(pub.blogsDate ?? '');
@@ -1655,6 +1661,8 @@ export default function UserPcuControlPanel({
       assignment: { asOperator, operatorId, asAgent, agentId },
       publishing: {
         enableUserComments,
+        allowComments: enableUserComments,
+        enableEditArticles,
         enableFeedback,
         enableBlogs,
         blogsDate,
@@ -1719,6 +1727,7 @@ export default function UserPcuControlPanel({
       asAgent,
       agentId,
       enableUserComments,
+      enableEditArticles,
       enableFeedback,
       enableBlogs,
       blogsDate,
@@ -3457,6 +3466,23 @@ export default function UserPcuControlPanel({
                                   type="checkbox"
                                   checked={enableUserComments}
                                   onChange={(e) => setEnableUserComments(e.target.checked)}
+                                />
+                              </label>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-[56px_1fr] gap-3 items-center">
+                            <div className="w-14 h-14 bg-gray-100 border border-gray-200" />
+                            <div className="border border-gray-200 p-4">
+                              <div className="font-semibold text-sm">Enable user to edit the articles</div>
+                              <p className="mt-1 text-xs text-gray-500">
+                                News articles of other users that tick &quot;Editable by other registered users&quot;.
+                              </p>
+                              <label className="mt-2 inline-flex items-center gap-2 text-sm">
+                                <input
+                                  type="checkbox"
+                                  checked={enableEditArticles}
+                                  onChange={(e) => setEnableEditArticles(e.target.checked)}
                                 />
                               </label>
                             </div>

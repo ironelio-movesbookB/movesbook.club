@@ -1428,6 +1428,9 @@ export interface LanguageStrings {
     // Spanish translations
     private getSpanishStrings(): LanguageStrings {
       return {
+        // News detail disclaimer (NewsDetail.tsx)
+        'news_disclaimer_title': 'Exención de responsabilidad',
+        'news_disclaimer_body': 'La información contenida en este sitio se presenta únicamente con fines informativos; en ningún caso Movesbook asume responsabilidad alguna por el contenido de los artículos. Los artículos médicos no pueden constituir un diagnóstico ni la prescripción de un tratamiento, y no pretenden ni deben en ningún caso sustituir la relación directa entre médico y paciente ni la visita a un especialista.',
         'nav_home': 'Inicio',
         'nav_my_page': 'Mi Página',
         'nav_my_club': 'Mi Club',

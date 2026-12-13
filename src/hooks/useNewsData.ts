@@ -270,12 +270,13 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
     const headers = getHeaders();
     try {
       const cat = category ? { category } : {};
-      const ogpUrl = appendQuery(`${apiBase}/ogp`, {
-        ...cat,
-        ...(viewAsUsername != null && viewAsUsername.trim() !== ''
+      const viewAs =
+        viewAsUsername != null && viewAsUsername.trim() !== ''
           ? { viewAsUsername: viewAsUsername.trim() }
-          : {}),
-      });
+          : {};
+      const ogpUrl = appendQuery(`${apiBase}/ogp`, { ...cat, ...viewAs });
+      // Groups use the same view-as user so the super admin preview lists exactly that user's groups.
+      const groupsUrl = appendQuery(`${apiBase}/ogp-groups`, { ...cat, ...viewAs });
       const fetchGroups = supportsOgpGroups(apiBase);
       const [topicsRes, ogpRes, typedRes, orderRes, groupsRes] = await Promise.all([
         fetch(appendQuery(`${apiBase}/topics`, cat), { headers }),
@@ -283,7 +284,7 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
         fetch(appendQuery(`${apiBase}/typed`, cat), { headers }),
         fetch(appendQuery(`${apiBase}/topic-order`, cat), { headers }),
         fetchGroups
-          ? fetch(appendQuery(`${apiBase}/ogp-groups`, cat), { headers })
+          ? fetch(groupsUrl, { headers })
           : Promise.resolve(null),
       ]);
 

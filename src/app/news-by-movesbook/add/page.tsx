@@ -110,6 +110,58 @@ function AddNewsPageContent() {
     },
   });
 
+  /**
+   * Writer defaults to the creator (username filled in, only the password is typed).
+   * The ONLY other writers: the creator's Club Admin and the subjects ticked in Editable Options
+   * (rule and server checks in `src/lib/news/writerPolicy.ts`).
+   */
+  const [ownWriterUsername, setOwnWriterUsername] = useState('');
+  const [clubAdminUsernames, setClubAdminUsernames] = useState<string[]>([]);
+  const anyEditableOption =
+    formData.editableAdmin ||
+    formData.editableOperators ||
+    formData.editableUsers ||
+    formData.editableTranslators;
+  const canTypeWriter = anyEditableOption || clubAdminUsernames.length > 0;
+
+  useEffect(() => {
+    if (loading) return;
+    const token = localStorage.getItem('token') || localStorage.getItem('adminToken');
+    if (!token) return;
+    let cancelled = false;
+    fetch('/api/news/writer-policy', { headers: { Authorization: `Bearer ${token}` } })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { ownUsername?: string | null; clubAdminUsernames?: string[] } | null) => {
+        if (cancelled || !data) return;
+        const own = data.ownUsername ?? '';
+        setOwnWriterUsername(own);
+        setClubAdminUsernames(Array.isArray(data.clubAdminUsernames) ? data.clubAdminUsernames : []);
+        if (own) setFormData((prev) => (prev.writerUsername ? prev : { ...prev, writerUsername: own }));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [loading]);
+
+  // No other writer possible → the writer is always the creator.
+  useEffect(() => {
+    if (canTypeWriter || !ownWriterUsername) return;
+    if (formData.writerUsername === ownWriterUsername) return;
+    setFormData((prev) => ({ ...prev, writerUsername: ownWriterUsername }));
+    setWriterVerified(false);
+    setWriterImage(null);
+  }, [canTypeWriter, ownWriterUsername, formData.writerUsername]);
+
+  // Editable Options decide which other writers are valid: re-verify after a change.
+  useEffect(() => {
+    setWriterVerified((verified) => {
+      if (!verified) return verified;
+      return formData.writerUsername.trim().toLowerCase() === ownWriterUsername.trim().toLowerCase();
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [formData.editableAdmin, formData.editableOperators, formData.editableUsers, formData.editableTranslators]);
+
   const isClubAdmin = Boolean(user?.userType && isClubAccountUserType(user.userType));
   const shareToClubId = searchParams.get('clubId');
   const fromClub = searchParams.get('from') === 'club';
@@ -386,6 +438,11 @@ function AddNewsPageContent() {
         body: JSON.stringify({
           username: formData.writerUsername,
           password: formData.writerPassword,
+          // Which other writers are valid (besides the creator and the Club Admin).
+          editableAdmin: formData.editableAdmin,
+          editableOperators: formData.editableOperators,
+          editableUsers: formData.editableUsers,
+          editableTranslators: formData.editableTranslators,
         }),
       });
 
@@ -568,7 +625,8 @@ function AddNewsPageContent() {
             languageId: lang.id,
             title: languageTitles[lang.id] || '',
           };
-        }).filter(lt => lt.title),
+          // Own language = Original Title; the server keeps that row in step.
+        }).filter(lt => lt.title && lt.languageId !== formData.langValueId),
         relatedArticleIds: relatedArticles.map(ra => ra.id),
         mode: formData.mode,
         internetLink: formData.mode === 'url' ? formData.internetLink : null,
@@ -728,7 +786,11 @@ function AddNewsPageContent() {
                 </label>
                 <select
                   value={formData.langValueId}
-                  onChange={(e) => setFormData({ ...formData, langValueId: e.target.value })}
+                  onChange={(e) => {
+                    setFormData({ ...formData, langValueId: e.target.value });
+                    // Language tabs follow the article's Language (tabs themselves never change it).
+                    if (e.target.value) setSelectedLanguage(e.target.value);
+                  }}
                   className="w-full px-4 py-2 bg-white text-gray-900 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                   required
                 >
@@ -808,7 +870,14 @@ function AddNewsPageContent() {
                 <h2 className="text-lg font-semibold text-gray-900">Writer Verification Required</h2>
               </div>
               <p className="text-sm text-gray-700">
-                Please verify the author credentials by entering username and password.
+                {canTypeWriter
+                  ? `You are the writer by default: enter your password. Another writer can only be ${[
+                      clubAdminUsernames.length > 0 ? `your Club Admin (${clubAdminUsernames.join(', ')})` : null,
+                      anyEditableOption ? 'a user enabled in “Editable Options” below' : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' or ')}, with that writer’s username and password.`
+                  : 'You are the writer of this article: enter your password. To allow another writer, tick it in “Editable Options” below.'}
               </p>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
@@ -818,13 +887,17 @@ function AddNewsPageContent() {
                   <input
                     type="text"
                     value={formData.writerUsername}
+                    readOnly={!canTypeWriter}
                     onChange={(e) => {
+                      if (!canTypeWriter) return;
                       setFormData({ ...formData, writerUsername: e.target.value });
                       setWriterVerified(false);
                       setWriterVerificationError(null);
                       setWriterImage(null);
                     }}
-                    className="w-full px-4 py-2 bg-white text-gray-900 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    className={`w-full px-4 py-2 text-gray-900 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 ${
+                      canTypeWriter ? 'bg-white' : 'bg-gray-100 cursor-not-allowed'
+                    }`}
                     placeholder="Enter author username"
                   />
                 </div>
@@ -1281,7 +1354,6 @@ function AddNewsPageContent() {
                                     e.preventDefault();
                                     e.stopPropagation();
                                     setSelectedLanguage(lang.id);
-                                    setFormData(prev => ({ ...prev, langValueId: lang.id }));
                                   }}
                                   className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
                                     selectedLanguage === lang.id
@@ -1295,18 +1367,34 @@ function AddNewsPageContent() {
                             })}
                           </div>
                           {languages.map((lang) => {
+                            const isOriginalLanguage = lang.id === formData.langValueId;
                             return (
                               <div
                                 key={lang.id}
                                 className={`mb-2 ${selectedLanguage === lang.id ? '' : 'hidden'}`}
                               >
-                                <input
-                                  type="text"
-                                  value={languageTitles[lang.id] || ''}
-                                  onChange={(e) => setLanguageTitles(prev => ({ ...prev, [lang.id]: e.target.value }))}
-                                  className="w-full px-4 py-2 bg-white text-gray-900 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                                  placeholder={`Title in ${lang.name}...`}
-                                />
+                                {isOriginalLanguage ? (
+                                  <>
+                                    <input
+                                      type="text"
+                                      value={formData.title || ''}
+                                      readOnly
+                                      disabled
+                                      className="w-full px-4 py-2 bg-gray-100 text-gray-600 border border-gray-300 rounded-lg cursor-not-allowed"
+                                    />
+                                    <p className="mt-1 text-xs text-gray-500">
+                                      {lang.name} is the article&apos;s language: its title is the Original Title above.
+                                    </p>
+                                  </>
+                                ) : (
+                                  <input
+                                    type="text"
+                                    value={languageTitles[lang.id] || ''}
+                                    onChange={(e) => setLanguageTitles(prev => ({ ...prev, [lang.id]: e.target.value }))}
+                                    className="w-full px-4 py-2 bg-white text-gray-900 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                    placeholder={`Title in ${lang.name}...`}
+                                  />
+                                )}
                               </div>
                             );
                           })}
@@ -1324,7 +1412,6 @@ function AddNewsPageContent() {
                                     e.preventDefault();
                                     e.stopPropagation();
                                     setSelectedLanguage(lang.id);
-                                    setFormData(prev => ({ ...prev, langValueId: lang.id }));
                                   }}
                                   className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
                                     selectedLanguage === lang.id

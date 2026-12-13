@@ -233,6 +233,8 @@ export type ClubMemberScopedData = {
     newsPostEnabled: boolean;
     /** Selected news category ids (PHP postnew_cat_id). */
     newsPostCategories: string[];
+    /** Club admin switch: member may post comments to news articles (also needs PCU on). */
+    newsCommentEnabled: boolean;
     genericAutoMessages: boolean;
     specificAlertMessages: boolean;
     /** Date of initial affiliation */

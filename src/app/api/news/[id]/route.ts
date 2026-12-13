@@ -4,6 +4,16 @@ import { prisma } from '@/lib/prisma';
 import { verifyToken } from '@/lib/auth';
 import { requireAuthWithUser } from '@/app/api/news/auth';
 import { isValidSportType } from '@/lib/profileSports';
+import {
+  findWriterByUsername,
+  getCreatorContext,
+  isWriterAllowed,
+  parseEditableOptions,
+  WRITER_NOT_ALLOWED_ERROR,
+} from '@/lib/news/writerPolicy';
+import { getNewsEditAccess, NEWS_EDIT_FORBIDDEN_ERROR } from '@/lib/news/newsEditPolicy';
+import { deserializeMultiLanguageContent } from '@/lib/news/contentParser';
+import { syncOriginalLanguageTitle } from '@/lib/news/originalLanguageTitle';
 import * as serialize from 'php-serialize';
 
 export async function GET(
@@ -156,6 +166,79 @@ export async function PUT(
       return NextResponse.json({ error: 'News not found' }, { status: 404 });
     }
 
+    // Editable Options: who may edit this article (see src/lib/news/newsEditPolicy.ts).
+    const editAccess = await getNewsEditAccess(decoded.userId, {
+      userId: existingNews.userId ?? '',
+      editableAdmin: existingNews.editableAdmin,
+      editableOperators: existingNews.editableOperators,
+      editableUsers: existingNews.editableUsers,
+      editableTranslators: existingNews.editableTranslators,
+    });
+    if (editAccess === 'none') {
+      return NextResponse.json({ error: NEWS_EDIT_FORBIDDEN_ERROR }, { status: 403 });
+    }
+
+    if (editAccess === 'translations') {
+      // Translators: only the other languages. The original-language text and title, and every
+      // other field, are kept as they are.
+      const originalLanguage = existingNews.langValueId
+        ? await prisma.language.findUnique({
+            where: { id: existingNews.langValueId },
+            select: { id: true, code: true },
+          })
+        : null;
+      const originalCode = originalLanguage?.code ?? 'en';
+
+      if (content && typeof content === 'object') {
+        const merged: Record<string, string> = {
+          ...deserializeMultiLanguageContent(existingNews.content ?? ''),
+        };
+        for (const [code, text] of Object.entries(content as Record<string, unknown>)) {
+          if (code === originalCode || typeof text !== 'string') continue;
+          merged[code] = text;
+        }
+        await prisma.news.update({
+          where: { id },
+          data: { content: Buffer.from(serialize.serialize(merged)).toString('base64') },
+        });
+      }
+
+      if (Array.isArray(languageTitles)) {
+        const otherTitles = (languageTitles as Array<{ languageId?: unknown; title?: unknown }>).filter(
+          (lt) =>
+            typeof lt?.languageId === 'string' &&
+            lt.languageId !== originalLanguage?.id &&
+            typeof lt.title === 'string' &&
+            lt.title.trim() !== '',
+        );
+        const activeLanguages = await prisma.language.findMany({
+          where: { id: { in: otherTitles.map((lt) => lt.languageId as string) }, isActive: true },
+          select: { id: true },
+        });
+        const activeIds = new Set(activeLanguages.map((l) => l.id));
+        await prisma.newsLanguageTitle.deleteMany({
+          where: {
+            newsId: id,
+            ...(originalLanguage ? { languageId: { not: originalLanguage.id } } : {}),
+          },
+        });
+        const rows = otherTitles
+          .filter((lt) => activeIds.has(lt.languageId as string))
+          .map((lt) => ({ newsId: id, languageId: lt.languageId as string, title: lt.title as string }));
+        if (rows.length > 0) await prisma.newsLanguageTitle.createMany({ data: rows });
+      }
+
+      const translated = await prisma.news.findUnique({
+        where: { id },
+        include: {
+          category: true,
+          originalLanguage: true,
+          languageTitles: { include: { language: true } },
+        },
+      });
+      return NextResponse.json(translated);
+    }
+
     let actualLangValueId: string | null = null;
     if (langValueId !== undefined) {
       if (langValueId) {
@@ -220,7 +303,37 @@ export async function PUT(
     if (favArticleAuthor !== undefined) updateData.favArticleAuthor = favArticleAuthor;
     if (feturedNews !== undefined) updateData.feturedNews = feturedNews;
     if (briefDesc !== undefined) updateData.briefDesc = briefDesc;
-    if (writerUsername !== undefined) updateData.writerUsername = writerUsername;
+    if (writerUsername !== undefined) {
+      // Changing the writer: the ONLY valid writers are the editor, their Club Admin, and the
+      // subjects ticked in Editable Options (this request's values, else the stored ones).
+      const current = await prisma.news.findUnique({
+        where: { id },
+        select: {
+          writerUsername: true,
+          editableAdmin: true,
+          editableOperators: true,
+          editableUsers: true,
+          editableTranslators: true,
+        },
+      });
+      const norm = (v: unknown) => String(v ?? '').trim().toLowerCase();
+      if (norm(current?.writerUsername) !== norm(writerUsername)) {
+        const options = parseEditableOptions({
+          editableAdmin: editableAdmin ?? current?.editableAdmin,
+          editableOperators: editableOperators ?? current?.editableOperators,
+          editableUsers: editableUsers ?? current?.editableUsers,
+          editableTranslators: editableTranslators ?? current?.editableTranslators,
+        });
+        const [creator, writer] = await Promise.all([
+          getCreatorContext(decoded.userId),
+          findWriterByUsername(String(writerUsername ?? '')),
+        ]);
+        if (!creator || !writer || !isWriterAllowed(writer, creator, options)) {
+          return NextResponse.json({ error: WRITER_NOT_ALLOWED_ERROR }, { status: 403 });
+        }
+      }
+      updateData.writerUsername = writerUsername;
+    }
     if (writerVerified !== undefined) updateData.writerVerified = writerVerified;
     if (showWriterImage !== undefined) updateData.showWriterImage = showWriterImage === true;
 
@@ -257,6 +370,9 @@ export async function PUT(
         data: languageTitleData,
       });
     }
+
+    // The title in the article's own language is always the Original Title.
+    await syncOriginalLanguageTitle(id, news.langValueId, news.title);
 
     if (settings) {
       await prisma.newsSetting.deleteMany({

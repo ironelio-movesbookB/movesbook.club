@@ -1,5 +1,7 @@
 /** Club OGP News audience modes (News Setting radios). Shared client/server. */
 
+import { matchesLanguageOrSport } from '@/lib/ogpAudienceMatch';
+
 export const CLUB_OGP_AUDIENCE_MODES = [
   'only-me',
   'me-and-club-members',
@@ -92,11 +94,8 @@ export function canViewerSeeClubSharedOgp(params: {
   if (hasNoVisibilitySet) return true;
   if (vUserTypes.length > 0 && !vUserTypes.includes(viewer.userType)) return false;
   if (vCountries.length > 0 && !vCountries.includes(viewer.country ?? '')) return false;
-  if (vLanguages.length > 0) {
-    const lang = viewer.languageCode.slice(0, 2).toLowerCase();
-    if (!vLanguages.some((l) => l.toLowerCase() === lang)) return false;
-  }
-  if (vSports.length > 0 && !vSports.some((s) => viewer.sports.includes(s))) return false;
+  // Language OR Users Sports (Users Type and Country above are AND).
+  if (!matchesLanguageOrSport(vLanguages, vSports, viewer.languageCode, viewer.sports)) return false;
   return true;
 }
 

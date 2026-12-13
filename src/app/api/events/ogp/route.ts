@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { requireAuthWithUser, requireAuthForNews, getOrCreateUserForSuperAdmin, getSuperAdminCreatorIds } from '@/app/api/news/auth';
 import { pickEventDetails, eventDetailsToDbData, EVENT_POSTER_USER_TYPES } from '@/constants/events.constants';
+import { matchesLanguageOrSport } from '@/lib/ogpAudienceMatch';
 
 /** Load viewCount even if Prisma client is stale (dev server locking generate). */
 async function loadOgpViewCounts(ids: string[]): Promise<Map<string, number>> {
@@ -62,11 +63,8 @@ function ogpVisibleToViewer(
   if (hasNoVisibilitySet) return true;
   if (vUserTypes.length > 0 && !vUserTypes.includes(viewer.userType)) return false;
   if (vCountries.length > 0 && !vCountries.includes(viewer.country ?? '')) return false;
-  if (vLanguages.length > 0) {
-    const lang = viewer.languageCode.slice(0, 2).toLowerCase();
-    if (!vLanguages.some((l: string) => l.toLowerCase() === lang)) return false;
-  }
-  if (vSports.length > 0 && !vSports.some((s: string) => viewer.userSports.includes(s))) return false;
+  // Language OR Users Sports (Users Type and Country above are AND).
+  if (!matchesLanguageOrSport(vLanguages, vSports, viewer.languageCode, viewer.userSports)) return false;
   return true;
 }
 
@@ -240,11 +238,8 @@ export async function GET(request: NextRequest) {
       if (hasNoVisibilitySet) return true;
       if (vUserTypes.length > 0 && !vUserTypes.includes(userType)) return false;
       if (vCountries.length > 0 && !vCountries.includes(country ?? '')) return false;
-      if (vLanguages.length > 0) {
-        const userLang = (request.headers.get('accept-language') || 'en').slice(0, 2).toLowerCase();
-        if (!vLanguages.some((l: string) => l.toLowerCase() === userLang)) return false;
-      }
-      if (vSports.length > 0 && !vSports.some((s: string) => userSports.includes(s))) return false;
+      // Language OR Users Sports (Users Type and Country above are AND).
+      if (!matchesLanguageOrSport(vLanguages, vSports, request.headers.get('accept-language') || 'en', userSports)) return false;
       return true;
     });
 
