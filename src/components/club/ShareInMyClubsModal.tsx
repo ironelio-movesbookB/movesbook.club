@@ -15,7 +15,12 @@ type ShareDestinations = {
   global: boolean;
 };
 
+/** Defaults applied to the preferred club when the dialog opens. */
 const DEFAULT_DESTINATIONS: ShareDestinations = { clubFeed: true, global: false };
+/** Every other club starts unticked = "don't share in this club". */
+const NO_SHARE: ShareDestinations = { clubFeed: false, global: false };
+
+const hasAnyDestination = (d: ShareDestinations) => d.clubFeed || d.global;
 
 function destinationLabels(kind: ShareInMyClubsKind): { club: string; global: string } {
   if (kind === 'news') return { club: 'News', global: 'Global News' };
@@ -60,8 +65,10 @@ export default function ShareInMyClubsModal({
 }: ShareInMyClubsModalProps) {
   const [clubs, setClubs] = useState<MyClubOption[]>([]);
   const [loadingClubs, setLoadingClubs] = useState(false);
-  const [selectedClubId, setSelectedClubId] = useState<string | null>(null);
-  /** Per-club share targets (checkboxes); defaults to club OGP/News feed only. */
+  /**
+   * Per-club share targets (checkboxes). A club with nothing ticked is simply
+   * not shared, so one confirmation can share in some clubs and skip others.
+   */
   const [clubDestinations, setClubDestinations] = useState<Record<string, ShareDestinations>>({});
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -94,7 +101,6 @@ export default function ShareInMyClubsModal({
       clubFeed: initialDestinations?.clubFeed ?? DEFAULT_DESTINATIONS.clubFeed,
       global: initialDestinations?.global ?? DEFAULT_DESTINATIONS.global,
     };
-    setSelectedClubId(preferred);
     setClubDestinations(preferred ? { [preferred]: dest } : {});
     setPassword('');
     setError(null);
@@ -108,7 +114,7 @@ export default function ShareInMyClubsModal({
   const destLabels = destinationLabels(kind);
 
   const getClubDestinations = (clubId: string): ShareDestinations =>
-    clubDestinations[clubId] ?? DEFAULT_DESTINATIONS;
+    clubDestinations[clubId] ?? NO_SHARE;
 
   const toggleClubDestination = (
     clubId: string,
@@ -116,13 +122,37 @@ export default function ShareInMyClubsModal({
     checked: boolean,
   ) => {
     setClubDestinations((prev) => {
-      const current = prev[clubId] ?? DEFAULT_DESTINATIONS;
+      const current = prev[clubId] ?? NO_SHARE;
       return { ...prev, [clubId]: { ...current, [key]: checked } };
     });
-    setSelectedClubId(clubId);
+  };
+
+  /** Clicking the club name: tick the club feed, or clear the row if anything is ticked. */
+  const toggleClubRow = (clubId: string) => {
+    setClubDestinations((prev) => {
+      const current = prev[clubId] ?? NO_SHARE;
+      return {
+        ...prev,
+        [clubId]: hasAnyDestination(current) ? NO_SHARE : { ...NO_SHARE, clubFeed: true },
+      };
+    });
   };
 
   if (!isOpen) return null;
+
+  const labelForClub = (club: MyClubOption) =>
+    club.sidebarLabel || formatMyClubsSidebarLabel(club);
+
+  const unsharedClubs = clubs.filter((c) => !sharedClubIds.includes(c.id));
+  /** Clubs that will receive the item on Continue. */
+  const pendingClubs = unsharedClubs.filter((c) => hasAnyDestination(getClubDestinations(c.id)));
+  /** Clubs explicitly left out (nothing ticked). */
+  const skippedClubs = unsharedClubs.filter((c) => !hasAnyDestination(getClubDestinations(c.id)));
+
+  const describeDestinations = (d: ShareDestinations) =>
+    [d.clubFeed ? destLabels.club : null, d.global ? destLabels.global : null]
+      .filter(Boolean)
+      .join(' + ');
 
   const shareEndpoint =
     kind === 'ogp-group'
@@ -132,13 +162,10 @@ export default function ShareInMyClubsModal({
         : `/api/clubs/shared-news/news/${itemId}`;
 
   const handleShare = async () => {
-    if (!selectedClubId) {
-      setError('Select a club first.');
-      return;
-    }
-    const destinations = getClubDestinations(selectedClubId);
-    if (!destinations.clubFeed && !destinations.global) {
-      setError(`Select at least one of ${destLabels.club} or ${destLabels.global}.`);
+    if (pendingClubs.length === 0) {
+      setError(
+        `Nothing to share: tick ${destLabels.club} and/or ${destLabels.global} for the clubs you want, or press Close.`,
+      );
       return;
     }
     const trimmed = password.trim();
@@ -155,34 +182,61 @@ export default function ShareInMyClubsModal({
 
     setSubmitting(true);
     setError(null);
+    const succeeded: string[] = [];
+    const failed: string[] = [];
+    let fatalError: string | null = null;
     try {
-      const res = await fetch(shareEndpoint, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          clubId: selectedClubId,
-          password: trimmed,
-          // Global News is a promotion flag on the club share; selecting either/both
-          // creates the share, and global sets inClubGlobalNews.
-          inClubGlobalNews: destinations.global,
-        }),
-      });
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
-      if (!res.ok) {
-        setError(data.error || 'Failed to share in club.');
-        return;
+      // Sequential: the first call validates the password; stop on 401 so a
+      // wrong password does not hit the API once per club.
+      for (const club of pendingClubs) {
+        const destinations = getClubDestinations(club.id);
+        try {
+          const res = await fetch(shareEndpoint, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              clubId: club.id,
+              password: trimmed,
+              // Global News is a promotion flag on the club share; selecting either/both
+              // creates the share, and global sets inClubGlobalNews.
+              inClubGlobalNews: destinations.global,
+            }),
+          });
+          const data = (await res.json().catch(() => ({}))) as { error?: string };
+          if (res.status === 401) {
+            fatalError = data.error || 'Invalid password';
+            break;
+          }
+          if (!res.ok) {
+            failed.push(`${labelForClub(club)}: ${data.error || 'failed'}`);
+            continue;
+          }
+          succeeded.push(club.id);
+        } catch {
+          failed.push(`${labelForClub(club)}: network error`);
+        }
       }
-      onShared?.(selectedClubId);
-      setPassword('');
-      setSelectedClubId(null);
-    } catch {
-      setError('Could not share. Try again.');
     } finally {
       setSubmitting(false);
     }
+
+    if (succeeded.length > 0) {
+      setClubDestinations((prev) => {
+        const next = { ...prev };
+        for (const id of succeeded) delete next[id];
+        return next;
+      });
+    }
+    if (fatalError || failed.length > 0) {
+      setError(fatalError ?? `Could not share in: ${failed.join('; ')}`);
+    } else {
+      setPassword('');
+    }
+    // Notify after all requests: some parents close the dialog on the first onShared.
+    for (const id of succeeded) onShared?.(id);
   };
 
   const handleUnshare = async (clubId: string) => {
@@ -208,9 +262,6 @@ export default function ShareInMyClubsModal({
       setRemovingClubId(null);
     }
   };
-
-  const labelForClub = (club: MyClubOption) =>
-    club.sidebarLabel || formatMyClubsSidebarLabel(club);
 
   return createPortal(
     <div
@@ -244,7 +295,8 @@ export default function ShareInMyClubsModal({
         <div className="space-y-4 overflow-y-auto p-5 max-h-[calc(90vh-3rem)]">
           {itemTitle ? (
             <p className="text-sm text-gray-700">
-              Share <span className="font-medium">&quot;{itemTitle}&quot;</span> into one of your clubs.
+              Share <span className="font-medium">&quot;{itemTitle}&quot;</span> into your clubs.
+              Leave a club unticked to not share in it.
             </p>
           ) : (
             <p className="text-sm text-gray-700">
@@ -254,7 +306,7 @@ export default function ShareInMyClubsModal({
                 : kind === 'ogp'
                   ? 'OGP News'
                   : 'News'}{' '}
-              {kind === 'ogp-group' ? '' : 'article'}.
+              {kind === 'ogp-group' ? '' : 'article'}. Leave a club unticked to not share in it.
             </p>
           )}
 
@@ -271,8 +323,8 @@ export default function ShareInMyClubsModal({
             <div className="max-h-56 overflow-y-auto rounded border border-gray-300 bg-white">
               {clubs.map((club) => {
                 const isShared = sharedClubIds.includes(club.id);
-                const isSelected = selectedClubId === club.id;
                 const destinations = getClubDestinations(club.id);
+                const isSelected = !isShared && hasAnyDestination(destinations);
                 return (
                   <div
                     key={club.id}
@@ -283,7 +335,7 @@ export default function ShareInMyClubsModal({
                     <button
                       type="button"
                       onClick={() => {
-                        if (!isShared) setSelectedClubId(club.id);
+                        if (!isShared) toggleClubRow(club.id);
                       }}
                       disabled={isShared || submitting}
                       className="flex min-w-0 flex-1 items-center gap-2 text-left disabled:cursor-default"
@@ -344,10 +396,24 @@ export default function ShareInMyClubsModal({
             </div>
           )}
 
-          {selectedClubId && !sharedClubIds.includes(selectedClubId) ? (
+          {pendingClubs.length > 0 ? (
             <div className="space-y-3 rounded border border-gray-300 bg-white p-4">
+              <div className="space-y-1 text-xs text-gray-700">
+                <p>
+                  <span className="font-semibold">Will share in:</span>{' '}
+                  {pendingClubs
+                    .map((c) => `${labelForClub(c)} (${describeDestinations(getClubDestinations(c.id))})`)
+                    .join(', ')}
+                </p>
+                {skippedClubs.length > 0 ? (
+                  <p>
+                    <span className="font-semibold">Not shared in:</span>{' '}
+                    {skippedClubs.map((c) => labelForClub(c)).join(', ')}
+                  </p>
+                ) : null}
+              </div>
               <p className="text-sm text-gray-700">
-                Retype the password for Club Admin &lt;{adminUsername}&gt; to share in this club.
+                Retype the password for Club Admin &lt;{adminUsername}&gt; to confirm.
               </p>
               <div>
                 <label htmlFor="share-club-admin-password" className="mb-1 block text-sm text-gray-800">
@@ -387,8 +453,9 @@ export default function ShareInMyClubsModal({
                   type="button"
                   disabled={submitting}
                   onClick={() => {
-                    setSelectedClubId(null);
+                    setClubDestinations({});
                     setPassword('');
+                    setError(null);
                   }}
                   className="rounded-lg border border-gray-900 bg-gradient-to-b from-gray-700 to-black px-8 py-2.5 text-sm font-semibold text-white shadow disabled:opacity-60"
                 >
@@ -400,7 +467,7 @@ export default function ShareInMyClubsModal({
 
           {error ? <p className="text-sm text-red-600">{error}</p> : null}
 
-          {!selectedClubId ? (
+          {pendingClubs.length === 0 ? (
             <div className="flex justify-end pt-1">
               <button
                 type="button"

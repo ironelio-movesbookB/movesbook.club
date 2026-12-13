@@ -593,6 +593,7 @@ export default function ExerciseOGPPanel({
           showOnlyMyOgNewsLabelUsername={viewAsUsername}
           viewerScopedOgpList={!!viewAsUsername}
           superAdminReadOnlyOgpActions={!!viewAsUsername}
+          onOgpRestored={viewAsUsername ? undefined : () => void refresh()}
           hideVisibleByThisUserControl={adminContext && isSuperAdmin && !viewAsUsername}
           onVisibleByThisUserActiveChange={
             adminContext && isSuperAdmin && !viewAsUsername

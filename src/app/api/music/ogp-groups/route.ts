@@ -1,5 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import {
+  isOgpGroupShownToPreviewedUser,
+  isOgpGroupVisibleToViewer,
+  loadOgpGroupViewer,
+  loadOgpGroupViewerByUsername,
+} from '@/lib/ogpGroupVisibility';
 import { requireAuthWithUser, requireAuthForNews, getOrCreateUserForSuperAdmin } from '../auth';
 
 function mapGroupResponse(
@@ -124,11 +130,33 @@ export async function GET(request: NextRequest) {
   const topic = searchParams.get('topic')?.trim() || null;
 
   try {
-    const groups = await prisma.musicOgpGroup.findMany({
+    // Super admin "visible by user <username>" preview: list exactly what that user sees.
+    const viewAsUsername = searchParams.get('viewAsUsername')?.trim() || null;
+    if (viewAsUsername && !auth.isSuperAdmin) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
+    const previewViewer = viewAsUsername ? await loadOgpGroupViewerByUsername(viewAsUsername) : null;
+    if (viewAsUsername && !previewViewer) {
+      return NextResponse.json({ error: 'User not found' }, { status: 404 });
+    }
+    // Same audience rules as single OGPs: Users Type, Country, Language, Users Sports.
+    const viewer =
+      previewViewer ??
+      (await loadOgpGroupViewer(auth, currentUserId, request.headers.get('accept-language')));
+    const groups = (await prisma.musicOgpGroup.findMany({
       where: topic ? { topic } : undefined,
       orderBy: { savedAt: 'desc' },
       include: groupInclude,
-    });
+    })).filter((g) =>
+      previewViewer
+        ? isOgpGroupShownToPreviewedUser(g, previewViewer)
+        : isOgpGroupVisibleToViewer(g, viewer),
+    );
+    if (previewViewer) {
+      // "Created by me" is relative to the previewed user, as in the single-post preview.
+      currentUserId = previewViewer.userId;
+      superAdminEffectiveUserId = null;
+    }
 
     return NextResponse.json(
       groups.map((g) => mapGroupResponse(g, currentUserId, superAdminEffectiveUserId))

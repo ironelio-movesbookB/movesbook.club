@@ -366,6 +366,12 @@ export default function NewsSettingModal({
               }`}
               aria-disabled={!filtersEnabled}
             >
+              {/* Same rule as ogpAudienceMatch.ts (server visibility and "visible by this user"). */}
+              <p className="text-xs text-gray-500">
+                Shown to users who match Users Type and Country, and at least one of Language or
+                Users Sports. Leave a section empty for no restriction.
+              </p>
+
               {/* Users Sports: master selects/clears all; individuals stay editable when master is off */}
               <div>
                 <label className="flex items-center gap-2 mb-2">

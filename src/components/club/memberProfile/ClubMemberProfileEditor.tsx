@@ -2800,6 +2800,26 @@ export default function ClubMemberProfileEditor({
                     }))
                   }
                 />
+                {/* Club admin switch; the member can comment only when the PCU switch
+                    (Movesbook staff) is on as well. */}
+                <label
+                  className="inline-flex items-center gap-2 text-sm text-gray-800 lg:ml-auto"
+                  title="The member can comment only if Movesbook staff also allow it (PCU)."
+                >
+                  Enable the user to post comments to the articles
+                  <input
+                    type="checkbox"
+                    disabled={readOnlyClub}
+                    checked={od.newsCommentEnabled !== false}
+                    onChange={(e) =>
+                      setClub((c) => ({
+                        ...c,
+                        otherDetails: { ...c.otherDetails, newsCommentEnabled: e.target.checked },
+                      }))
+                    }
+                    className="rounded border-gray-400"
+                  />
+                </label>
               </div>
             </div>
           </div>

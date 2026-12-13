@@ -37,13 +37,53 @@ export default function NewsComments({ newsId, enabled }: NewsCommentsProps) {
   const [entityVerified, setEntityVerified] = useState(false);
   const [verifyingEntity, setVerifyingEntity] = useState(false);
   const [entityError, setEntityError] = useState('');
+  /**
+   * PCU (Movesbook staff) AND club/team member-profile switches. Null = not blocked
+   * (logged out users keep the old flow: the post asks them to log in).
+   */
+  const [blockedMessage, setBlockedMessage] = useState<string | null>(null);
+  const canComment = blockedMessage === null;
+
+  useEffect(() => {
+    if (!enabled) return;
+    const token = localStorage.getItem('token') || localStorage.getItem('adminToken');
+    if (!token) return;
+    let cancelled = false;
+    fetch('/api/news/comment-permission', {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store',
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { allowed?: boolean; error?: string } | null) => {
+        if (cancelled || !data) return;
+        if (data.allowed === false) {
+          setBlockedMessage(data.error || 'You are not enabled to post comments.');
+          setShowForm(false);
+        } else {
+          setBlockedMessage(null);
+        }
+      })
+      .catch(() => {
+        /* On failure keep the box: the server still refuses a blocked post. */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [enabled]);
 
   const fetchComments = useCallback(async () => {
     try {
-      const res = await fetch(`/api/news/${newsId}/comments`);
+      // Send the login token: without it the API middleware answers 401 and the list stays empty.
+      const token = localStorage.getItem('token') || localStorage.getItem('adminToken');
+      const res = await fetch(`/api/news/${newsId}/comments`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        cache: 'no-store',
+      });
       if (res.ok) {
         const data = await res.json();
         setComments(data.comments || []);
+      } else {
+        console.error('Error fetching comments: HTTP', res.status);
       }
     } catch (error) {
       console.error('Error fetching comments:', error);
@@ -168,7 +208,7 @@ export default function NewsComments({ newsId, enabled }: NewsCommentsProps) {
         <h2 className="text-2xl font-bold text-gray-900">
           Comments ({comments.length})
         </h2>
-        {!showForm && (
+        {canComment && !showForm && (
           <button
             onClick={() => setShowForm(true)}
             className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors font-medium"
@@ -178,7 +218,13 @@ export default function NewsComments({ newsId, enabled }: NewsCommentsProps) {
         )}
       </div>
 
-      {showForm && (
+      {!canComment && (
+        <div className="mb-6 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          {blockedMessage}
+        </div>
+      )}
+
+      {canComment && showForm && (
         <form ref={commentFormRef} onSubmit={handleSubmit} className="mb-6 bg-gray-50 rounded-lg p-4 border border-gray-200">
           <div className="mb-4">
             <label className="block text-sm font-medium text-gray-700 mb-2">
@@ -353,8 +399,10 @@ export default function NewsComments({ newsId, enabled }: NewsCommentsProps) {
           <div className="text-center py-8 text-gray-500">Loading comments...</div>
         ) : comments.length === 0 ? (
           <div className="text-center py-8">
-            <p className="text-gray-500 mb-4">No comments yet. Be the first to comment!</p>
-            {!showForm && (
+            <p className="text-gray-500 mb-4">
+              {canComment ? 'No comments yet. Be the first to comment!' : 'No comments yet.'}
+            </p>
+            {canComment && !showForm && (
               <button
                 onClick={() => setShowForm(true)}
                 className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors font-medium"
@@ -366,7 +414,13 @@ export default function NewsComments({ newsId, enabled }: NewsCommentsProps) {
         ) : (
           <div id="comment-container" className="space-y-4">
             {comments.map((comment) => (
-              <CommentItem key={comment.id} comment={comment} newsId={newsId} onReply={() => fetchComments()} />
+              <CommentItem
+                key={comment.id}
+                comment={comment}
+                newsId={newsId}
+                canReply={canComment}
+                onReply={() => fetchComments()}
+              />
             ))}
           </div>
         )}
@@ -426,7 +480,18 @@ function CommentAvatar({ user, size = 'md' }: { user?: { image?: string | null; 
   );
 }
 
-function CommentItem({ comment, newsId, onReply }: { comment: Comment; newsId: string; onReply: () => void }) {
+function CommentItem({
+  comment,
+  newsId,
+  onReply,
+  canReply = true,
+}: {
+  comment: Comment;
+  newsId: string;
+  onReply: () => void;
+  /** False when the user is blocked from commenting (PCU / club member profile). */
+  canReply?: boolean;
+}) {
   const [showReplyForm, setShowReplyForm] = useState(false);
   const [replyText, setReplyText] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -557,14 +622,16 @@ function CommentItem({ comment, newsId, onReply }: { comment: Comment; newsId: s
             {comment.comment}
           </div>
 
-          <button
-            onClick={() => setShowReplyForm(!showReplyForm)}
-            className="text-sm text-blue-600 hover:text-blue-700 hover:underline font-medium"
-          >
-            Reply
-          </button>
+          {canReply && (
+            <button
+              onClick={() => setShowReplyForm(!showReplyForm)}
+              className="text-sm text-blue-600 hover:text-blue-700 hover:underline font-medium"
+            >
+              Reply
+            </button>
+          )}
 
-          {showReplyForm && (
+          {canReply && showReplyForm && (
             <form ref={replyFormRef} onSubmit={handleReply} className="mt-4 bg-gray-50 rounded-lg p-4 border border-gray-200">
               <div className="mb-4">
                 <label className="block text-sm font-medium text-gray-700 mb-2">

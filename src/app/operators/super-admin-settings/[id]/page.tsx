@@ -74,7 +74,8 @@ const INITIAL_OTHER_PERMS: Record<string, boolean> = {
 };
 
 const INITIAL_POST_PERMS: Record<string, boolean> = {
-  'Allow operator to publish articles': false,
+  // ON by default: News "Editable by the Movesbook operators" needs it (lib/news/writerPolicy).
+  'Allow operator to publish articles': true,
   'Allow the operator to publish posts': false,
   'Allow operator to operate the blog of movesbook': false,
   'Allow the operator to publish reviews': false,

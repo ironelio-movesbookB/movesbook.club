@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { verifyToken, verifyPassword } from '@/lib/auth';
+import { getNewsCommentPermission } from '@/lib/news/commentPermission';
 
 export async function POST(
   request: NextRequest,
@@ -149,6 +150,12 @@ export async function POST(
 
       replyUserId = verifiedEntity.id;
       replyUsername = verifiedEntity.username;
+    }
+
+    // PCU (Movesbook staff) AND every club/team member profile must allow comments.
+    const permission = await getNewsCommentPermission(replyUserId);
+    if (!permission.allowed) {
+      return NextResponse.json({ error: permission.error }, { status: 403 });
     }
 
     const reply = await prisma.newsComment.create({

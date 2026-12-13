@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma';
+import { matchesLanguageOrSport } from '@/lib/ogpAudienceMatch';
 
 /** Event sport keys (Exercise Data Bank) that correspond to a different SportType of the user. */
 const SPORT_ALIASES: Record<string, string[]> = {
@@ -59,7 +60,8 @@ export async function loadEventViewer(
   };
 }
 
-/** Same rules as OGP News for normal users (admins and the creator always see it). */
+/** Same rules as OGP News for normal users (admins and the creator always see it).
+ *  Users Type AND Country AND (Language OR Users Sports). */
 export function isEventVisibleTo(row: EventVisibilityRow, viewer: EventViewer): boolean {
   if (viewer.isAdmin || row.userId === viewer.userId) return true;
   if (row.expiresAt && row.expiresAt < new Date()) return false;
@@ -69,8 +71,8 @@ export function isEventVisibleTo(row: EventVisibilityRow, viewer: EventViewer): 
   const sports = parseJsonStringArray(row.visibilitySports);
   if (types.length > 0 && !types.includes(viewer.userType)) return false;
   if (countries.length > 0 && !countries.includes(viewer.country ?? '')) return false;
-  if (languages.length > 0 && !languages.some((l) => l.slice(0, 2).toLowerCase() === viewer.language)) return false;
-  if (sports.length > 0 && !sports.some((s) => viewer.sports.has(s))) return false;
+  // Language OR Users Sports (Users Type and Country above are AND).
+  if (!matchesLanguageOrSport(languages, sports, viewer.language, viewer.sports)) return false;
   return true;
 }
 

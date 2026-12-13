@@ -87,6 +87,31 @@ export default function NewsDetail({ newsId }: NewsDetailProps) {
   const [postToMovesbookModalOpen, setPostToMovesbookModalOpen] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
   const [isSuperAdmin, setIsSuperAdmin] = useState(false);
+  /** Editable Options: true when the logged-in account may edit this article (or its translations). */
+  const [canEditArticle, setCanEditArticle] = useState(false);
+
+  useEffect(() => {
+    if (!newsId || typeof window === 'undefined') return;
+    const token = localStorage.getItem('token') || localStorage.getItem('adminToken');
+    if (!token) {
+      setCanEditArticle(false);
+      return;
+    }
+    let cancelled = false;
+    fetch(`/api/news/${encodeURIComponent(newsId)}/edit-access`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { access?: string } | null) => {
+        if (!cancelled) setCanEditArticle(data?.access === 'full' || data?.access === 'translations');
+      })
+      .catch(() => {
+        if (!cancelled) setCanEditArticle(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [newsId]);
 
   const hasFetchedLanguagesRef = useRef(false);
   const hasFetchedNewsRef = useRef(false);
@@ -223,7 +248,17 @@ export default function NewsDetail({ newsId }: NewsDetailProps) {
 
   const getNewsTitle = () => {
     if (!news) return '';
-    
+
+    // In the article's own language the "Original Title" is the title: it is what the
+    // News Archive list shows, so the reading page must never show something else.
+    if (
+      news.originalLanguage?.code === selectedLanguage &&
+      news.title &&
+      news.title.trim() !== ''
+    ) {
+      return news.title;
+    }
+
     if (news.languageTitles && news.languageTitles.length > 0) {
       const langTitle = news.languageTitles.find(
         (lt) => lt.language.code === selectedLanguage
@@ -318,7 +353,7 @@ export default function NewsDetail({ newsId }: NewsDetailProps) {
               </div>
             )}
 
-            {isSuperAdmin && (
+            {(isSuperAdmin || canEditArticle) && (
               <Link
                 href={`/news-by-movesbook/edit/${news.id}`}
                 className="flex items-center justify-center px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded transition-colors w-full sm:w-auto"

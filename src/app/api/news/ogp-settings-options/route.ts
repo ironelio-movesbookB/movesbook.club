@@ -11,6 +11,11 @@ const USER_TYPE_LABELS: Record<string, string> = {
   TEAM_MANAGER: 'Team Manager',
   CLUB: 'Club',
   CLUB_TRAINER: 'Club Trainer',
+  // Club staff accounts (users_new.userType). Labels only: the stored value stays the enum,
+  // which is what the visibility filters compare against the viewer's userType.
+  CLUB_COADMIN: 'Club Coadmin',
+  CLUB_OPERATOR: 'Club Operator',
+  CLUB_COLLABORATOR: 'Club Collaborator',
   GROUP: 'Group',
   GROUP_ADMIN: 'Group Admin',
   ADMIN: 'Admin',

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
+import { matchesLanguageOrSport } from '@/lib/ogpAudienceMatch';
 
 export const dynamic = 'force-dynamic';
 
@@ -50,13 +51,8 @@ function ogpVisibleToViewer(
   if (hasNoVisibilitySet) return true;
   if (vUserTypes.length > 0 && !vUserTypes.includes(viewer.userType)) return false;
   if (vCountries.length > 0 && !vCountries.includes(viewer.country ?? '')) return false;
-  if (vLanguages.length > 0) {
-    const lang = viewer.languageCode.slice(0, 2).toLowerCase();
-    if (!vLanguages.some((l: string) => l.toLowerCase() === lang)) return false;
-  }
-  if (vSports.length > 0 && !vSports.some((s: string) => viewer.userSports.includes(s))) {
-    return false;
-  }
+  // Language OR Users Sports (Users Type and Country above are AND).
+  if (!matchesLanguageOrSport(vLanguages, vSports, viewer.languageCode, viewer.userSports)) return false;
   return true;
 }
 

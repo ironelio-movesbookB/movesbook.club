@@ -2,7 +2,7 @@
 
 import { useState, useMemo, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import Image from 'next/image';
-import { Search, ArrowDownAZ, Clock, Plus, Pencil, Eye, EyeOff, Link, User, Settings, Trash2, X, Tag, ThumbsUp, Share2, List, Music2, Disc3, Heart, Globe, Megaphone, ImagePlus, Library, type LucideIcon } from 'lucide-react';
+import { Search, ArrowDownAZ, Clock, Plus, Pencil, Eye, EyeOff, Link, User, Settings, Trash2, X, Tag, ThumbsUp, Share2, List, Music2, Disc3, Heart, Globe, Megaphone, ImagePlus, Library, RotateCcw, type LucideIcon } from 'lucide-react';
 import { isClubAccountUserType } from '@/utils/dashboardRouting';
 import type { OGPData } from './OGPForm';
 import type { NewsTopic } from './NewsTopicBar';
@@ -17,6 +17,7 @@ import OgpShareModal from './OgpShareModal';
 import CreateOgpNewsGroupModal from './CreateOgpNewsGroupModal';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { getOgpGroupShareUrl } from '@/lib/ogpGroupShareUrl';
+import { matchesOgpAudience } from '@/lib/ogpAudienceMatch';
 import OgpRichDescription, {
   ogpDescriptionPlainText,
 } from '@/components/shared/OgpRichDescription';
@@ -277,42 +278,26 @@ export type OgpSimulationViewer = {
 };
 
 /**
- * Whether an OGP would be visible to a simulated audience (sports / type / language / country).
- * Simulation uses OR across categories: show if at least one selected viewer field
- * overlaps the exercise’s restriction for that field. Within a category, any overlap matches.
- * (Real user API visibility remains AND across categories.)
+ * Whether an OGP would be visible to a simulated viewer (type / country / language / sports).
+ * Same rule as real users (see ogpAudienceMatch.ts):
+ *   Users Type AND Country AND (Language OR Users Sports).
+ * Within a field, any overlap matches. A field left empty in the simulation means the
+ * simulated user has no value for it, so an OGP restricted on that field fails it.
  */
 function isVisibleToSimulatedViewer(a: ArticlePasted, viewer: OgpSimulationViewer): boolean {
   if (a.deletedAt) return false;
   if (!isNotExpired(a)) return false;
 
   const v = a.visibility;
-  const vUserTypes = v?.userTypes ?? [];
-  const vCountries = v?.countries ?? [];
-  const vLanguages = v?.languages ?? [];
-  const vSports = v?.sports ?? [];
-  const hasAudienceRestriction =
-    vUserTypes.length > 0 ||
-    vCountries.length > 0 ||
-    vLanguages.length > 0 ||
-    vSports.length > 0;
-  // No audience filters (public / expiration-only) → always visible in simulation.
-  if (!hasAudienceRestriction) return true;
-
-  if (viewer.userTypes.length > 0 && vUserTypes.length > 0) {
-    if (viewer.userTypes.some((t) => vUserTypes.includes(t))) return true;
-  }
-  if (viewer.countries.length > 0 && vCountries.length > 0) {
-    if (viewer.countries.some((c) => vCountries.includes(c))) return true;
-  }
-  if (viewer.languages.length > 0 && vLanguages.length > 0) {
-    const wanted = new Set(viewer.languages.map((l) => l.slice(0, 2).toLowerCase()));
-    if (vLanguages.some((l) => wanted.has(l.slice(0, 2).toLowerCase()))) return true;
-  }
-  if (viewer.sports.length > 0 && vSports.length > 0) {
-    if (viewer.sports.some((s) => vSports.includes(s))) return true;
-  }
-  return false;
+  return matchesOgpAudience(
+    {
+      userTypes: v?.userTypes ?? [],
+      countries: v?.countries ?? [],
+      languages: v?.languages ?? [],
+      sports: v?.sports ?? [],
+    },
+    viewer,
+  );
 }
 
 function groupToFeedItem(g: OgpNewsGroupCard): ArticlePasted {
@@ -485,6 +470,11 @@ interface NewsArticlesListProps {
   hideCreatorUsernameInHeading?: boolean;
   /** When true, OGP card actions (edit, share, link, …) and the add (+) button are disabled. */
   superAdminReadOnlyOgpActions?: boolean;
+  /**
+   * Super Admin: a deleted OGP item / group was restored (Restore button on deleted cards).
+   * The parent should reload its list. Without it the Restore button is not shown.
+   */
+  onOgpRestored?: (id: string, isGroup: boolean) => void;
   /** When set, checkbox reads “Show only posted by {name}” instead of “posted by me”. */
   showOnlyMyOgNewsLabelUsername?: string | null;
   /** When true, `pasted` is already limited to what a viewer may see (e.g. super admin view-as-user API); do not apply extra client visibility filtering. */
@@ -605,6 +595,7 @@ export default function NewsArticlesList({
   onSuperAdminViewAsUser,
   hideCreatorUsernameInHeading = false,
   superAdminReadOnlyOgpActions = false,
+  onOgpRestored,
   showOnlyMyOgNewsLabelUsername = null,
   viewerScopedOgpList = false,
   apiBase = '/api/news',
@@ -815,6 +806,14 @@ export default function NewsArticlesList({
   const editTopicCoverInputRef = useRef<HTMLInputElement>(null);
   const [expandedArticleIds, setExpandedArticleIds] = useState<Set<string>>(new Set());
   const [removeConfirmArticleId, setRemoveConfirmArticleId] = useState<string | null>(null);
+  /** Super Admin: OGP item (deleted by its creator) waiting for "Restore" confirmation. */
+  const [restoreConfirm, setRestoreConfirm] = useState<{
+    id: string;
+    isGroup: boolean;
+    title: string;
+  } | null>(null);
+  const [restoringOgp, setRestoringOgp] = useState(false);
+  const [restoreError, setRestoreError] = useState<string | null>(null);
   const [previewArticleId, setPreviewArticleId] = useState<string | null>(null);
   /** Creator username for the article currently shown in the preview modal ("by <username>"). */
   const [previewCreatorUsername, setPreviewCreatorUsername] = useState<string | null>(null);
@@ -1001,6 +1000,38 @@ export default function NewsArticlesList({
     const t = setTimeout(() => setCopiedArticleId(null), 1500);
     return () => clearTimeout(t);
   }, [copiedArticleId]);
+
+  /** Super Admin: bring back an OGP item / group its creator deleted. */
+  const confirmRestoreOgp = useCallback(async () => {
+    if (!restoreConfirm) return;
+    setRestoringOgp(true);
+    setRestoreError(null);
+    try {
+      const token = typeof window !== 'undefined'
+        ? (adminContext
+            ? localStorage.getItem('adminToken') || localStorage.getItem('token')
+            : localStorage.getItem('token'))
+        : null;
+      const path = restoreConfirm.isGroup
+        ? `${apiBase}/ogp-groups/${encodeURIComponent(restoreConfirm.id)}/restore`
+        : `${apiBase}/ogp/${encodeURIComponent(restoreConfirm.id)}/restore`;
+      const res = await fetch(path, {
+        method: 'POST',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setRestoreError(data.error || 'Failed to restore.');
+        return;
+      }
+      setRestoreConfirm(null);
+      onOgpRestored?.(restoreConfirm.id, restoreConfirm.isGroup);
+    } catch {
+      setRestoreError('Could not restore. Try again.');
+    } finally {
+      setRestoringOgp(false);
+    }
+  }, [restoreConfirm, adminContext, apiBase, onOgpRestored]);
 
   const fetchCreator = useCallback(async (entityId: string, isGroup: boolean) => {
     setCreatorLoading(true);
@@ -3575,6 +3606,28 @@ export default function NewsArticlesList({
                         {a.deletedByName ? ` by ${a.deletedByName}` : ' by creator'}
                       </p>
                     )}
+                    {a.deletedAt && isSuperAdmin && onOgpRestored && !superAdminReadOnlyOgpActions && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setRestoreError(null);
+                          setRestoreConfirm({
+                            id: a.id,
+                            isGroup: a.isOgpGroup === true,
+                            title:
+                              (a.isOgpGroup ? (a.groupName ?? a.title) : (a.title ?? a.customDescription)) ||
+                              'this item',
+                          });
+                        }}
+                        className="relative z-20 pointer-events-auto mt-1.5 inline-flex items-center gap-1 self-start rounded-md border border-green-600 bg-green-50 px-2 py-1 text-xs font-semibold text-green-800 hover:bg-green-100"
+                        title="Super Admin: restore the item deleted by its creator"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        Restore
+                      </button>
+                    )}
                     {!a.deletedAt && isPastExpired(a) && (
                       <p className="relative z-10 pointer-events-none text-xs text-amber-800 mt-1 font-medium">
                         Expired on {formatDate(a.visibility?.expiresAt ?? undefined)}
@@ -4199,6 +4252,50 @@ export default function NewsArticlesList({
                 className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white font-medium"
               >
                 Remove
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {restoreConfirm != null && (
+        <div
+          className="fixed inset-0 bg-black/50 flex items-center justify-center z-[60] p-4"
+          onClick={() => {
+            if (!restoringOgp) setRestoreConfirm(null);
+          }}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="restore-confirm-modal-title"
+        >
+          <div
+            className="bg-white rounded-xl shadow-xl max-w-sm w-full p-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 id="restore-confirm-modal-title" className="text-lg font-semibold text-gray-900 mb-3">
+              {restoreConfirm.isGroup ? `Restore ${ogpLabel} group` : `Restore ${ogpLabel}`}
+            </h2>
+            <p className="text-sm text-gray-600 mb-4">
+              Restore <span className="font-medium">&quot;{restoreConfirm.title}&quot;</span>? It was deleted by its
+              creator; once restored it is active again and visible as before.
+            </p>
+            {restoreError ? <p className="text-sm text-red-600 mb-3">{restoreError}</p> : null}
+            <div className="flex gap-2 justify-end">
+              <button
+                type="button"
+                disabled={restoringOgp}
+                onClick={() => setRestoreConfirm(null)}
+                className="px-4 py-2 rounded-lg border border-gray-300 bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={restoringOgp}
+                onClick={() => void confirmRestoreOgp()}
+                className="px-4 py-2 rounded-lg bg-green-600 hover:bg-green-700 text-white font-medium disabled:opacity-60"
+              >
+                {restoringOgp ? 'Restoring…' : 'Restore'}
               </button>
             </div>
           </div>

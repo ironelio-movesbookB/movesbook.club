@@ -4,6 +4,9 @@ import { LanguageStrings } from './i18n';
 // Chinese (Simplified) translations
 export function getChineseStrings(): LanguageStrings {
   return {
+    // News detail disclaimer (NewsDetail.tsx)
+    'news_disclaimer_title': '免责声明',
+    'news_disclaimer_body': '本网站所含信息仅供参考；Movesbook 在任何情况下均不对文章内容承担任何责任。医学类文章不构成诊断或治疗处方，无意也不应以任何方式取代医患之间的直接沟通或专科医生的诊疗。',
     'nav_home': '首页',
     'nav_my_page': '我的页面',
     'nav_my_club': '我的俱乐部',
@@ -359,6 +362,9 @@ export function getChineseStrings(): LanguageStrings {
 // Japanese translations
 export function getJapaneseStrings(): LanguageStrings {
   return {
+    // News detail disclaimer (NewsDetail.tsx)
+    'news_disclaimer_title': '免責事項',
+    'news_disclaimer_body': '本サイトに掲載されている情報は、情報提供のみを目的としています。Movesbook は、いかなる場合も記事の内容について一切の責任を負いません。医療関連の記事は診断や治療の処方に代わるものではなく、医師と患者の直接の関係や専門医の診察に代わることを意図したものではなく、決してその代わりとなるものではありません。',
     'nav_home': 'ホーム',
     'nav_my_page': 'マイページ',
     'nav_my_club': 'マイクラブ',
@@ -475,6 +481,9 @@ export function getJapaneseStrings(): LanguageStrings {
 // Indonesian translations
 export function getIndonesianStrings(): LanguageStrings {
   return {
+    // News detail disclaimer (NewsDetail.tsx)
+    'news_disclaimer_title': 'Penafian tanggung jawab',
+    'news_disclaimer_body': 'Informasi yang terdapat di situs ini disajikan hanya untuk tujuan informasi; dalam keadaan apa pun Movesbook tidak bertanggung jawab atas isi artikel. Artikel medis tidak dapat dianggap sebagai diagnosis atau resep pengobatan, dan tidak dimaksudkan serta sama sekali tidak boleh menggantikan hubungan langsung antara dokter dan pasien atau kunjungan ke dokter spesialis.',
     'nav_home': 'Beranda',
     'nav_my_page': 'Halaman Saya',
     'nav_my_club': 'Klub Saya',
@@ -536,6 +545,9 @@ export function getIndonesianStrings(): LanguageStrings {
 // Hindi translations
 export function getHindiStrings(): LanguageStrings {
   return {
+    // News detail disclaimer (NewsDetail.tsx)
+    'news_disclaimer_title': 'दायित्व अस्वीकरण',
+    'news_disclaimer_body': 'इस साइट पर दी गई जानकारी केवल सूचना के उद्देश्य से प्रस्तुत की गई है; किसी भी परिस्थिति में Movesbook लेखों की सामग्री के लिए कोई दायित्व नहीं लेता है। चिकित्सा संबंधी लेख निदान या उपचार का पर्चा नहीं हो सकते, और इनका उद्देश्य डॉक्टर और मरीज़ के सीधे संबंध या किसी विशेषज्ञ से परामर्श का स्थान लेना नहीं है, और इन्हें किसी भी रूप में उसका विकल्प नहीं माना जाना चाहिए।',
     'nav_home': 'होम',
     'nav_my_page': 'मेरा पेज',
     'nav_my_club': 'मेरा क्लब',
@@ -843,6 +855,9 @@ export function getHindiStrings(): LanguageStrings {
 // Arabic translations  
 export function getArabicStrings(): LanguageStrings {
   return {
+    // News detail disclaimer (NewsDetail.tsx)
+    'news_disclaimer_title': 'إخلاء المسؤولية',
+    'news_disclaimer_body': 'المعلومات الواردة في هذا الموقع مقدَّمة لأغراض إعلامية فقط؛ ولا تتحمل Movesbook بأي حال من الأحوال أي مسؤولية عن محتوى المقالات. لا يمكن أن تشكّل المقالات الطبية تشخيصًا أو وصفًا لعلاج، وليس المقصود منها، ولا ينبغي بأي حال من الأحوال، أن تحل محل العلاقة المباشرة بين الطبيب والمريض أو زيارة الطبيب المختص.',
     'nav_home': 'الرئيسية',
     'nav_my_page': 'صفحتي',
     'nav_my_club': 'نادي',
@@ -1101,6 +1116,9 @@ export function getArabicStrings(): LanguageStrings {
 // Portuguese translations
 export function getPortugueseStrings(): LanguageStrings {
   return {
+    // News detail disclaimer (NewsDetail.tsx)
+    'news_disclaimer_title': 'Isenção de responsabilidade',
+    'news_disclaimer_body': 'As informações contidas neste site são apresentadas apenas para fins informativos; em nenhuma circunstância a Movesbook assume qualquer responsabilidade pelo conteúdo dos artigos. Os artigos médicos não podem constituir um diagnóstico nem a prescrição de um tratamento, e não se destinam nem devem, de forma alguma, substituir a relação direta entre médico e paciente ou uma consulta com um especialista.',
     'nav_home': 'Início',
     'nav_my_page': 'Minha Página',
     'nav_my_club': 'Meu Clube',
@@ -1359,6 +1377,9 @@ export function getPortugueseStrings(): LanguageStrings {
 // Italian translations
 export function getItalianStrings(): LanguageStrings {
   return {
+    // News detail disclaimer (NewsDetail.tsx)
+    'news_disclaimer_title': 'Esclusione di responsabilità',
+    'news_disclaimer_body': 'Le informazioni contenute in questo sito sono presentate a solo scopo informativo; in nessun caso Movesbook si assume alcuna responsabilità per il contenuto degli articoli. Gli articoli medici non possono costituire una diagnosi o la prescrizione di un trattamento, e non intendono né devono in alcun modo sostituire un rapporto diretto medico-paziente o una visita specialistica.',
     'nav_home': 'Home',
     'nav_my_page': 'La Mia Pagina',
     'nav_my_club': 'Il Mio Club',
@@ -1739,6 +1760,9 @@ export function getItalianStrings(): LanguageStrings {
 // Russian translations
 export function getRussianStrings(): LanguageStrings {
   return {
+    // News detail disclaimer (NewsDetail.tsx)
+    'news_disclaimer_title': 'Отказ от ответственности',
+    'news_disclaimer_body': 'Информация, размещённая на этом сайте, предоставляется исключительно в ознакомительных целях; Movesbook ни при каких обстоятельствах не несёт ответственности за содержание статей. Медицинские статьи не являются диагнозом или назначением лечения и не предназначены и ни в коем случае не должны заменять непосредственное общение врача с пациентом или консультацию специалиста.',
     'nav_home': 'Главная',
     'nav_my_page': 'Моя Страница',
     'nav_my_club': 'Мой Клуб',
@@ -1997,6 +2021,9 @@ export function getRussianStrings(): LanguageStrings {
 // French translations
 export function getFrenchStrings(): LanguageStrings {
   return {
+    // News detail disclaimer (NewsDetail.tsx)
+    'news_disclaimer_title': 'Clause de non-responsabilité',
+    'news_disclaimer_body': 'Les informations contenues sur ce site sont présentées à titre purement informatif ; en aucun cas Movesbook n’assume de responsabilité quant au contenu des articles. Les articles médicaux ne peuvent constituer un diagnostic ni la prescription d’un traitement, et ne sont pas destinés à remplacer, et ne doivent en aucun cas remplacer, une relation directe entre médecin et patient ou la consultation d’un spécialiste.',
     'nav_home': 'Accueil',
     'nav_my_page': 'Ma Page',
     'nav_my_club': 'Mon Club',
@@ -2377,6 +2404,9 @@ export function getFrenchStrings(): LanguageStrings {
 // German translations
 export function getGermanStrings(): LanguageStrings {
   return {
+    // News detail disclaimer (NewsDetail.tsx)
+    'news_disclaimer_title': 'Haftungsausschluss',
+    'news_disclaimer_body': 'Die auf dieser Website enthaltenen Informationen dienen ausschließlich Informationszwecken; Movesbook übernimmt unter keinen Umständen eine Haftung für den Inhalt der Artikel. Medizinische Artikel stellen keine Diagnose oder Verschreibung einer Behandlung dar und sollen und dürfen in keiner Weise ein direktes Arzt-Patienten-Verhältnis oder den Besuch bei einem Facharzt ersetzen.',
     'nav_home': 'Startseite',
     'nav_my_page': 'Meine Seite',
     'nav_my_club': 'Mein Verein',

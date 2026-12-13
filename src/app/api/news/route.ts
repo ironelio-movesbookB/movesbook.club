@@ -1,10 +1,20 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { SportType } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { verifyToken, verifyPassword } from '@/lib/auth';
+import { verifyToken } from '@/lib/auth';
 import { verifyClubOwnership } from '@/lib/clubNewsShareAuth';
 import { isClubOgpAudienceMode } from '@/lib/clubOgpAudience';
 import { isValidSportType } from '@/lib/profileSports';
+import {
+  findWriterByCredentials,
+  getCreatorContext,
+  isWriterAllowed,
+  parseEditableOptions,
+  WRITER_NOT_ALLOWED_ERROR,
+  findAccountById,
+} from '@/lib/news/writerPolicy';
+import { newsEditAccessFor } from '@/lib/news/newsEditPolicy';
+import { syncOriginalLanguageTitle } from '@/lib/news/originalLanguageTitle';
 import * as serialize from 'php-serialize';
 
 export async function GET(request: NextRequest) {
@@ -97,8 +107,21 @@ export async function GET(request: NextRequest) {
       },
     });
 
+    // Per-article edit right (Editable Options), so lists only show the edit button when allowed.
+    const editor = await findAccountById(decoded.userId);
+    const clubAdminCache = new Map<string, string[]>();
+    const newsWithAccess = [];
+    for (const item of news) {
+      const editAccess = await newsEditAccessFor(
+        editor,
+        { ...item, userId: item.userId ?? '' },
+        clubAdminCache,
+      );
+      newsWithAccess.push({ ...item, editAccess, canEdit: editAccess !== 'none' });
+    }
+
     return NextResponse.json({
-      news,
+      news: newsWithAccess,
       pagination: {
         page,
         limit,
@@ -183,42 +206,18 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    let verifiedUser: any = null;
-
-    const superAdmin = await prisma.superAdmin.findFirst({
-      where: {
-        OR: [
-          { email: username },
-          { username: username },
-          { email: username.toLowerCase() },
-          { username: username.toLowerCase() },
-        ],
-        isActive: true,
-      },
-    });
-
-    if (superAdmin && await verifyPassword(password, superAdmin.password)) {
-      verifiedUser = { id: superAdmin.id, username: superAdmin.username, type: 'Admin' };
-    } else {
-      const user = await prisma.user.findFirst({
-        where: {
-          OR: [
-            { username: username.toLowerCase() },
-            { email: username.toLowerCase() },
-          ],
-        },
-      });
-
-      if (user && await verifyPassword(password, user.password)) {
-        verifiedUser = { id: user.id, username: user.username };
-      }
-    }
-
+    // Writer = the creator by default; the ONLY other valid writers are the creator's Club Admin
+    // and the subjects ticked in Editable Options (see src/lib/news/writerPolicy.ts).
+    const verifiedUser = await findWriterByCredentials(username, password);
     if (!verifiedUser) {
       return NextResponse.json(
         { error: 'Invalid writer credentials' },
         { status: 401 }
       );
+    }
+    const writerCreator = await getCreatorContext(decoded.userId);
+    if (!writerCreator || !isWriterAllowed(verifiedUser, writerCreator, parseEditableOptions(body))) {
+      return NextResponse.json({ error: WRITER_NOT_ALLOWED_ERROR }, { status: 403 });
     }
 
     const clubIdToShare =
@@ -322,6 +321,9 @@ export async function POST(request: NextRequest) {
         data: languageTitleData,
       });
     }
+
+    // The title in the article's own language is always the Original Title.
+    await syncOriginalLanguageTitle(news.id, actualLangValueId, title);
 
     if (settings) {
       const functionsJson = settings.functions && typeof settings.functions === 'object' 
