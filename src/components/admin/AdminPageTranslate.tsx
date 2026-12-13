@@ -6,9 +6,14 @@ import { Check, ChevronDown, Languages, Loader2, X } from 'lucide-react';
 import { PAGE_TRANSLATE_LANGUAGES } from '@/constants/pageTranslateLanguages';
 import {
   ADMIN_PAGE_TRANSLATE_OPEN_EVENT,
+  ADMIN_PAGE_TRANSLATE_RESET_EVENT,
   ADMIN_PAGE_TRANSLATE_STATUS_EVENT,
   emitAdminPageTranslateStatus,
+  getLastAdminPageTranslateStatus,
+  getStoredPageTranslateLanguage,
   openAdminPageTranslatePanel,
+  resetAdminPageTranslate,
+  setStoredPageTranslateLanguage,
 } from '@/lib/adminPageTranslateEvents';
 import {
   createPageTranslateController,
@@ -59,11 +64,17 @@ export default function AdminPageTranslate() {
   const activeCodeRef = useRef<string | null>(null);
   activeCodeRef.current = activeCode;
 
-  // Route changes replace a lot of DOM; re-apply the active page translation.
+  // On mount (e.g. after navigating to a page with a different navbar) and on route
+  // changes, re-apply the saved language so the page stays translated.
   useEffect(() => {
     const controller = controllerRef.current;
-    const code = activeCodeRef.current;
+    const code = activeCodeRef.current ?? getStoredPageTranslateLanguage();
     if (!controller || !code) return;
+    if (activeCodeRef.current !== code) {
+      activeCodeRef.current = code;
+      setActiveCode(code);
+      setSelectedCode(code);
+    }
     let cancelled = false;
     (async () => {
       setBusy(true);
@@ -127,6 +138,7 @@ export default function AdminPageTranslate() {
 
   const handleShowOriginal = useCallback(() => {
     controllerRef.current?.showOriginal();
+    setStoredPageTranslateLanguage(null);
     setActiveCode(null);
     setSelectedCode('en');
     setError(null);
@@ -148,6 +160,7 @@ export default function AdminPageTranslate() {
       setBusy(true);
       try {
         await controller.translateTo(code, 'en');
+        setStoredPageTranslateLanguage(code);
         setActiveCode(code);
         closePanel();
       } catch (e) {
@@ -158,6 +171,13 @@ export default function AdminPageTranslate() {
     },
     [closePanel, handleShowOriginal],
   );
+
+  // Header button clicked while a translation is active → back to the original language.
+  useEffect(() => {
+    const onReset = () => handleShowOriginal();
+    window.addEventListener(ADMIN_PAGE_TRANSLATE_RESET_EVENT, onReset);
+    return () => window.removeEventListener(ADMIN_PAGE_TRANSLATE_RESET_EVENT, onReset);
+  }, [handleShowOriginal]);
 
   if (!panelOpen) return null;
 
@@ -263,6 +283,11 @@ export function AdminPageTranslateButton({ className = '' }: { className?: strin
   const [activeName, setActiveName] = useState<string | null>(null);
 
   useEffect(() => {
+    const last = getLastAdminPageTranslateStatus();
+    if (last) {
+      setBusy(last.busy);
+      setActiveName(last.activeName);
+    }
     const onStatus = (event: Event) => {
       const detail = (event as CustomEvent<{ busy: boolean; activeName: string | null }>).detail;
       setBusy(Boolean(detail?.busy));
@@ -272,12 +297,20 @@ export function AdminPageTranslateButton({ className = '' }: { className?: strin
     return () => window.removeEventListener(ADMIN_PAGE_TRANSLATE_STATUS_EVENT, onStatus);
   }, []);
 
+  const active = Boolean(activeName);
+
   return (
     <button
       type="button"
-      onClick={openAdminPageTranslatePanel}
-      className={`inline-flex items-center gap-2 rounded-md border border-white/30 bg-black/20 px-3 py-1.5 text-sm font-medium text-white hover:bg-black/30 transition ${className}`}
-      title="Translate page"
+      onClick={() => {
+        if (active) resetAdminPageTranslate();
+        else openAdminPageTranslatePanel();
+      }}
+      aria-pressed={active}
+      className={`inline-flex items-center gap-2 rounded-md border border-white/30 bg-black/20 px-3 py-1.5 text-sm font-medium text-white hover:bg-black/30 transition ${className} ${
+        active ? '!border-green-500 !bg-green-600 hover:!bg-green-700' : ''
+      }`}
+      title={active ? 'Show original language' : 'Translate page'}
       data-no-translate="page-translate-ui"
       translate="no"
     >
