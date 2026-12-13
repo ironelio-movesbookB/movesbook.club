@@ -576,8 +576,11 @@ export function createPageTranslateController(root: HTMLElement): PageTranslateC
         if (gen !== generation) return;
         markMissingAsNegative(cores, translations);
         mergeTranslations(translations);
-        walk(root);
+        // Observer first so this walk queues text that appeared while we were fetching
+        // (pages that load their content right after a navigation).
         startObserver();
+        walk(root);
+        schedulePendingFetch();
       } finally {
         if (gen === generation) busy = false;
       }
