@@ -641,7 +641,20 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
       const headers = getHeaders();
       const res = await fetch(`${apiBase}/ogp/${id}`, { method: 'DELETE', headers });
       if (!res.ok) throw new Error('Failed to remove article');
-      setPastedArticles((prev) => prev.filter((a) => a.id !== id));
+      const data = (await res.json().catch(() => null)) as { deletedAt?: string } | null;
+      if (data?.deletedAt) {
+        // Creator soft delete: keep it in state so "Show deleted by me" can display it.
+        const deletedAt = data.deletedAt;
+        setPastedArticles((prev) =>
+          prev.map((a) =>
+            a.id === id
+              ? { ...a, deletedAt, deletedByUserId: effectiveUserId, deletedByName: undefined }
+              : a
+          )
+        );
+      } else {
+        setPastedArticles((prev) => prev.filter((a) => a.id !== id));
+      }
     },
     [effectiveUserId, getHeaders, apiBase]
   );
@@ -858,7 +871,14 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
       const headers = getHeaders();
       const res = await fetch(`${apiBase}/ogp-groups/${id}`, { method: 'DELETE', headers });
       if (!res.ok) throw new Error('Failed to delete group');
-      setOgpNewsGroups((prev) => prev.filter((g) => g.id !== id));
+      const data = (await res.json().catch(() => null)) as { deletedAt?: string } | null;
+      if (data?.deletedAt) {
+        // Creator soft delete: keep it in state so "Show deleted by me" can display it.
+        const deletedAt = data.deletedAt;
+        setOgpNewsGroups((prev) => prev.map((g) => (g.id === id ? { ...g, deletedAt } : g)));
+      } else {
+        setOgpNewsGroups((prev) => prev.filter((g) => g.id !== id));
+      }
     },
     [effectiveUserId, getHeaders, apiBase]
   );

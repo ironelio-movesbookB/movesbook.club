@@ -27,6 +27,20 @@ function destinationLabels(kind: ShareInMyClubsKind): { club: string; global: st
   return { club: 'OGP News', global: 'Global News' };
 }
 
+/** Current share of this item in one of my clubs (from /api/clubs/shared-news/club-status). */
+type ClubShareState = {
+  /** Item actually shared (an OGP copy with the same link can have another id). */
+  sharedItemId: string;
+  /** null = unknown (status not loaded; only the parent's sharedClubIds said "shared"). */
+  inClubGlobalNews: boolean | null;
+};
+
+function shareEndpointFor(kind: ShareInMyClubsKind, id: string): string {
+  if (kind === 'ogp-group') return `/api/clubs/shared-news/ogp-group/${id}`;
+  if (kind === 'ogp') return `/api/clubs/shared-news/ogp/${id}`;
+  return `/api/clubs/shared-news/news/${id}`;
+}
+
 type MyClubOption = {
   id: string;
   name: string;
@@ -44,6 +58,8 @@ type ShareInMyClubsModalProps = {
   sharedClubIds?: string[];
   onShared?: (clubId: string) => void;
   onUnshared?: (clubId: string) => void;
+  /** Global News flag changed on an existing club share ("Global News shared · Remove" / "Add"). */
+  onGlobalChanged?: (clubId: string, inClubGlobalNews: boolean) => void;
   /** Pre-select club when opening (e.g. current club on Movesbook Global News). */
   preferredClubId?: string | null;
   /** Override default destinations when opening (club feed / Club Global News). */
@@ -60,6 +76,7 @@ export default function ShareInMyClubsModal({
   sharedClubIds = [],
   onShared,
   onUnshared,
+  onGlobalChanged,
   preferredClubId = null,
   initialDestinations,
 }: ShareInMyClubsModalProps) {
@@ -73,25 +90,44 @@ export default function ShareInMyClubsModal({
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [removingClubId, setRemovingClubId] = useState<string | null>(null);
+  /** Action in progress on a shared club row: `${clubId}:feed` (remove share) or `${clubId}:global`. */
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  /** Share state per club, loaded from the server when the dialog opens (null = not loaded). */
+  const [clubShares, setClubShares] = useState<Record<string, ClubShareState> | null>(null);
 
   const loadClubs = useCallback(async () => {
     const token = localStorage.getItem('token');
     if (!token) return;
     setLoadingClubs(true);
+    setClubShares(null);
+    const headers = { Authorization: `Bearer ${token}` };
     try {
-      const res = await fetch('/api/clubs/my-clubs', {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const [res, statusRes] = await Promise.all([
+        fetch('/api/clubs/my-clubs', { headers }),
+        fetch(
+          `/api/clubs/shared-news/club-status?kind=${encodeURIComponent(kind)}&id=${encodeURIComponent(itemId)}`,
+          { headers, cache: 'no-store' },
+        ).catch(() => null),
+      ]);
       if (!res.ok) throw new Error('Failed to load clubs');
       const data = (await res.json()) as { clubs?: MyClubOption[] };
       setClubs(data.clubs ?? []);
+      if (statusRes?.ok) {
+        const status = (await statusRes.json()) as {
+          clubs?: Array<{ clubId: string; sharedItemId: string; inClubGlobalNews: boolean }>;
+        };
+        const next: Record<string, ClubShareState> = {};
+        for (const row of status.clubs ?? []) {
+          next[row.clubId] = { sharedItemId: row.sharedItemId, inClubGlobalNews: row.inClubGlobalNews };
+        }
+        setClubShares(next);
+      }
     } catch {
       setError('Could not load your clubs.');
     } finally {
       setLoadingClubs(false);
     }
-  }, []);
+  }, [kind, itemId]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -105,7 +141,7 @@ export default function ShareInMyClubsModal({
     setPassword('');
     setError(null);
     setSubmitting(false);
-    setRemovingClubId(null);
+    setBusyKey(null);
     void loadClubs();
     // Reset only when the dialog opens — not when parent re-renders share state.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -143,7 +179,16 @@ export default function ShareInMyClubsModal({
   const labelForClub = (club: MyClubOption) =>
     club.sidebarLabel || formatMyClubsSidebarLabel(club);
 
-  const unsharedClubs = clubs.filter((c) => !sharedClubIds.includes(c.id));
+  /**
+   * Share state of a club: from the server once loaded (also catches shares made by others
+   * or of another copy of the same OGP link); until then, the parent's sharedClubIds.
+   */
+  const getClubShare = (clubId: string): ClubShareState | null => {
+    if (clubShares) return clubShares[clubId] ?? null;
+    return sharedClubIds.includes(clubId) ? { sharedItemId: itemId, inClubGlobalNews: null } : null;
+  };
+
+  const unsharedClubs = clubs.filter((c) => !getClubShare(c.id));
   /** Clubs that will receive the item on Continue. */
   const pendingClubs = unsharedClubs.filter((c) => hasAnyDestination(getClubDestinations(c.id)));
   /** Clubs explicitly left out (nothing ticked). */
@@ -154,12 +199,7 @@ export default function ShareInMyClubsModal({
       .filter(Boolean)
       .join(' + ');
 
-  const shareEndpoint =
-    kind === 'ogp-group'
-      ? `/api/clubs/shared-news/ogp-group/${itemId}`
-      : kind === 'ogp'
-        ? `/api/clubs/shared-news/ogp/${itemId}`
-        : `/api/clubs/shared-news/news/${itemId}`;
+  const shareEndpoint = shareEndpointFor(kind, itemId);
 
   const handleShare = async () => {
     if (pendingClubs.length === 0) {
@@ -224,6 +264,12 @@ export default function ShareInMyClubsModal({
     }
 
     if (succeeded.length > 0) {
+      // Show the new shares right away as "… shared · Remove".
+      const sharedNow: Record<string, ClubShareState> = {};
+      for (const id of succeeded) {
+        sharedNow[id] = { sharedItemId: itemId, inClubGlobalNews: getClubDestinations(id).global };
+      }
+      setClubShares((prev) => ({ ...(prev ?? {}), ...sharedNow }));
       setClubDestinations((prev) => {
         const next = { ...prev };
         for (const id of succeeded) delete next[id];
@@ -239,27 +285,65 @@ export default function ShareInMyClubsModal({
     for (const id of succeeded) onShared?.(id);
   };
 
+  /** "OGP News shared · Remove": take the item out of the club (also drops its Global News flag). */
   const handleUnshare = async (clubId: string) => {
     const token = localStorage.getItem('token');
-    if (!token) return;
+    const share = getClubShare(clubId);
+    if (!token || !share) return;
 
-    setRemovingClubId(clubId);
+    setBusyKey(`${clubId}:feed`);
     setError(null);
     try {
-      const res = await fetch(`${shareEndpoint}?clubId=${encodeURIComponent(clubId)}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const res = await fetch(
+        `${shareEndpointFor(kind, share.sharedItemId)}?clubId=${encodeURIComponent(clubId)}`,
+        { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } },
+      );
       if (!res.ok) {
         const data = (await res.json().catch(() => ({}))) as { error?: string };
         setError(data.error || 'Failed to remove from club.');
         return;
       }
+      setClubShares((prev) => {
+        const next = { ...(prev ?? {}) };
+        delete next[clubId];
+        return next;
+      });
       onUnshared?.(clubId);
     } catch {
       setError('Could not remove from club.');
     } finally {
-      setRemovingClubId(null);
+      setBusyKey(null);
+    }
+  };
+
+  /** "Global News shared · Remove" / "Add": toggle the club's Global News flag on the existing share. */
+  const handleSetClubGlobal = async (clubId: string, inClubGlobalNews: boolean) => {
+    const token = localStorage.getItem('token');
+    const share = getClubShare(clubId);
+    if (!token || !share) return;
+
+    setBusyKey(`${clubId}:global`);
+    setError(null);
+    try {
+      const res = await fetch(shareEndpointFor(kind, share.sharedItemId), {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clubId, inClubGlobalNews }),
+      });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        setError(data.error || `Failed to update ${destLabels.global}.`);
+        return;
+      }
+      setClubShares((prev) => ({
+        ...(prev ?? {}),
+        [clubId]: { sharedItemId: share.sharedItemId, inClubGlobalNews },
+      }));
+      onGlobalChanged?.(clubId, inClubGlobalNews);
+    } catch {
+      setError(`Could not update ${destLabels.global}.`);
+    } finally {
+      setBusyKey(null);
     }
   };
 
@@ -322,7 +406,8 @@ export default function ShareInMyClubsModal({
           ) : (
             <div className="max-h-56 overflow-y-auto rounded border border-gray-300 bg-white">
               {clubs.map((club) => {
-                const isShared = sharedClubIds.includes(club.id);
+                const share = getClubShare(club.id);
+                const isShared = Boolean(share);
                 const destinations = getClubDestinations(club.id);
                 const isSelected = !isShared && hasAnyDestination(destinations);
                 return (
@@ -343,21 +428,58 @@ export default function ShareInMyClubsModal({
                       <Building2 className="h-4 w-4 shrink-0 text-teal-700" />
                       <span className="truncate text-sm text-gray-900">{labelForClub(club)}</span>
                     </button>
-                    {isShared ? (
-                      <>
-                        <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-teal-700">
-                          <Check className="h-3.5 w-3.5" />
-                          Shared
+                    {share ? (
+                      <div
+                        className="flex shrink-0 flex-col items-end gap-1 text-xs"
+                        title={
+                          share.sharedItemId !== itemId
+                            ? 'Shared as another copy of the same link'
+                            : undefined
+                        }
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          <span className="inline-flex items-center gap-1 font-medium text-teal-700">
+                            <Check className="h-3.5 w-3.5" />
+                            {destLabels.club} shared
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void handleUnshare(club.id)}
+                            disabled={busyKey !== null || submitting}
+                            className="text-red-600 hover:text-red-800 disabled:opacity-50"
+                          >
+                            {busyKey === `${club.id}:feed` ? 'Removing…' : 'Remove'}
+                          </button>
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => void handleUnshare(club.id)}
-                          disabled={removingClubId === club.id}
-                          className="shrink-0 text-xs text-red-600 hover:text-red-800 disabled:opacity-50"
-                        >
-                          {removingClubId === club.id ? 'Removing…' : 'Remove'}
-                        </button>
-                      </>
+                        {share.inClubGlobalNews === true ? (
+                          <span className="inline-flex items-center gap-2">
+                            <span className="inline-flex items-center gap-1 font-medium text-teal-700">
+                              <Check className="h-3.5 w-3.5" />
+                              {destLabels.global} shared
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => void handleSetClubGlobal(club.id, false)}
+                              disabled={busyKey !== null || submitting}
+                              className="text-red-600 hover:text-red-800 disabled:opacity-50"
+                            >
+                              {busyKey === `${club.id}:global` ? 'Removing…' : 'Remove'}
+                            </button>
+                          </span>
+                        ) : share.inClubGlobalNews === false ? (
+                          <span className="inline-flex items-center gap-2">
+                            <span className="text-gray-500">{destLabels.global} not shared</span>
+                            <button
+                              type="button"
+                              onClick={() => void handleSetClubGlobal(club.id, true)}
+                              disabled={busyKey !== null || submitting}
+                              className="font-medium text-teal-700 hover:text-teal-900 disabled:opacity-50"
+                            >
+                              {busyKey === `${club.id}:global` ? 'Adding…' : 'Add'}
+                            </button>
+                          </span>
+                        ) : null}
+                      </div>
                     ) : (
                       <fieldset
                         className="flex shrink-0 items-center gap-3 rounded border border-gray-300 bg-gray-50 px-2.5 py-1.5"

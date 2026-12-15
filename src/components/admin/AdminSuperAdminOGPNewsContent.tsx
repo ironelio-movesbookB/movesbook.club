@@ -32,6 +32,8 @@ export default function AdminSuperAdminOGPNewsContent({
   const [viewAsUsername, setViewAsUsername] = useState<string | null>(null);
   const topicBeforeViewAsRef = useRef<NewsTopic | null>(null);
   const [activeTopic, setActiveTopic] = useState<NewsTopic | null>(null);
+  /** Super admin header buttons: every OGP News, or only those put in Global (what users get). */
+  const [listView, setListView] = useState<'general' | 'global'>('general');
 
   const {
     topics,
@@ -263,6 +265,8 @@ export default function AdminSuperAdminOGPNewsContent({
             ? 'News'
             : (activeTopic ?? 'News');
         await addPastedArticle(data, targetTopic);
+        // New items are not in Global yet: go back to the list where they show.
+        setListView('general');
         setShowOgpForm(false);
       } catch (e) {
         console.error(e);
@@ -270,6 +274,21 @@ export default function AdminSuperAdminOGPNewsContent({
     },
     [activeTopic, addPastedArticle]
   );
+
+  const handleSaveOgpNewsGroup = useCallback(
+    async (payload: Parameters<typeof saveOgpNewsGroup>[0]) => {
+      const result = await saveOgpNewsGroup(payload);
+      setListView('general');
+      return result;
+    },
+    [saveOgpNewsGroup]
+  );
+
+  /** Both views start from all topics; the topic bar can then narrow them. */
+  const handleSelectListView = useCallback((view: 'general' | 'global') => {
+    setListView(view);
+    setActiveTopic(ALL_TOPICS);
+  }, []);
 
   const handleSaveTyped = useCallback(
     async (description: string) => {
@@ -305,15 +324,45 @@ export default function AdminSuperAdminOGPNewsContent({
               </button>
             </>
           ) : (
-            <h1 className="text-lg font-semibold text-gray-900">OGP News</h1>
+            <>
+              <h1 className="text-lg font-semibold text-gray-900 flex-1 min-w-0">OGP News</h1>
+              {isSuperAdmin && (
+                <div className="flex items-center gap-2 shrink-0" role="group" aria-label="OGP News list">
+                  {(
+                    [
+                      ['general', 'General List', 'All OGP News, including those put in Global'],
+                      ['global', 'Put in Global', 'Only the OGP News put in Global and displayed to users'],
+                    ] as const
+                  ).map(([view, label, hint]) => (
+                    <button
+                      key={view}
+                      type="button"
+                      onClick={() => handleSelectListView(view)}
+                      aria-pressed={listView === view}
+                      title={hint}
+                      className={`px-4 py-1.5 rounded-lg border text-sm font-medium transition-colors ${
+                        listView === view
+                          ? 'border-teal-600 bg-teal-600 text-white'
+                          : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-100'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </>
           )}
-          <a
-            href={closeHref}
-            className="p-1.5 rounded-lg text-gray-500 hover:bg-gray-200 hover:text-gray-700 transition-colors shrink-0 ml-auto"
-            aria-label="Close"
-          >
-            <X className="w-5 h-5" />
-          </a>
+          {/* Same flex-1 as the title, so the list buttons stay centered. */}
+          <div className={`flex justify-end ${viewAsUsername ? 'shrink-0' : 'flex-1'}`}>
+            <a
+              href={closeHref}
+              className="p-1.5 rounded-lg text-gray-500 hover:bg-gray-200 hover:text-gray-700 transition-colors shrink-0"
+              aria-label="Close"
+            >
+              <X className="w-5 h-5" />
+            </a>
+          </div>
         </div>
 
         <div className="p-4 min-w-0">
@@ -434,7 +483,7 @@ export default function AdminSuperAdminOGPNewsContent({
             showOnlyMyOgNewsLabelUsername={viewAsUsername}
             viewerScopedOgpList={!!viewAsUsername}
             ogpNewsGroups={ogpNewsGroups}
-            onSaveOgpNewsGroup={viewAsUsername ? undefined : saveOgpNewsGroup}
+            onSaveOgpNewsGroup={viewAsUsername ? undefined : handleSaveOgpNewsGroup}
             onCreateTopic={viewAsUsername ? undefined : addTopic}
             onRemoveOgpNewsGroup={viewAsUsername ? undefined : removeOgpNewsGroup}
             onUpdateOgpNewsGroup={viewAsUsername ? undefined : updateOgpNewsGroup}
@@ -443,6 +492,7 @@ export default function AdminSuperAdminOGPNewsContent({
             onOgpRestored={viewAsUsername ? undefined : () => void refresh()}
             showGlobalNewsButton={isSuperAdmin && !viewAsUsername}
             onToggleGlobalNews={isSuperAdmin && !viewAsUsername ? toggleOgpGlobalNews : undefined}
+            globalNewsOnly={isSuperAdmin && !viewAsUsername && listView === 'global'}
             showFeaturedControls={isSuperAdmin && !viewAsUsername}
             onToggleOgpFeatured={isSuperAdmin && !viewAsUsername ? toggleOgpFeatured : undefined}
           />

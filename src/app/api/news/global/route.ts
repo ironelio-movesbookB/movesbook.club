@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { verifyToken } from '@/lib/auth';
 import { fetchGlobalNewsFeedItems } from '@/lib/globalNewsAuth';
 import { prisma } from '@/lib/prisma';
-import { getSuperAdminCreatorIds } from '@/app/api/news/auth';
+import { getMovesbookPosterIdentity } from '@/app/api/news/auth';
 
 export const dynamic = 'force-dynamic';
 
@@ -36,7 +36,7 @@ export async function GET(request: NextRequest) {
         currentUserId: decoded.userId,
         adminStaffUserIds: [] as string[],
         memberUserIds: [] as string[],
-        movesbookUserIds: await getSuperAdminCreatorIds(),
+        movesbookUserIds: (await getMovesbookPosterIdentity()).ids,
       });
     }
 
@@ -53,7 +53,7 @@ export async function GET(request: NextRequest) {
         where: { clubId },
         select: { memberId: true },
       }),
-      getSuperAdminCreatorIds(),
+      getMovesbookPosterIdentity().then((m) => m.ids),
     ]);
 
     const adminStaffUserIds = [

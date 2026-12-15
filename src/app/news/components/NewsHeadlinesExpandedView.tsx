@@ -22,7 +22,7 @@ interface NewsHeadlinesExpandedViewProps {
   displayPicture: boolean;
   onDisplayPictureChange: (next: boolean) => void;
   /** Same OGP News icon buttons as grid cards (Like, Share, Pencil, Eye, …). */
-  renderActions: (article: ArticlePasted) => ReactNode;
+  renderActions: (article: ArticlePasted, opts?: { singleRow?: boolean }) => ReactNode;
   /** When true for an article, show description under the title (Eye expand). */
   isArticleExpanded?: (articleId: string) => boolean;
   /** 1-based page for the list below Top Stories (toolbar pagination). */
@@ -256,8 +256,8 @@ export default function NewsHeadlinesExpandedView({
                       </>
                     )}
                   </button>
-                  <div className="px-2.5 py-2 bg-white border-t border-gray-100">
-                    {renderActions(a)}
+                  <div className="flex items-center justify-center px-2.5 py-2 bg-white border-t border-gray-100">
+                    {renderActions(a, { singleRow: true })}
                   </div>
                 </article>
               );

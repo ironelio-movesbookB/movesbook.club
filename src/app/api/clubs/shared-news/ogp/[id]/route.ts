@@ -101,8 +101,9 @@ export async function DELETE(request: NextRequest, context: RouteContext) {
       return NextResponse.json({ error: 'Club not found or access denied' }, { status: 403 });
     }
 
+    // The club owner (verified above) may remove any share in their club, whoever shared it.
     await prisma.clubSharedOgpArticle.deleteMany({
-      where: { clubId, ogpArticleId, sharedById: auth.userId },
+      where: { clubId, ogpArticleId },
     });
 
     return NextResponse.json({ ok: true });

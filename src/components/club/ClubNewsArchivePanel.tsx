@@ -14,9 +14,10 @@ import { isClubAccountUserType } from '@/utils/dashboardRouting';
 /** Posted-by radio filter (empty = show all). */
 type PostedByFilter = '' | 'me' | 'admin-staff' | 'members' | 'movesbook';
 
-const POSTED_BY_OPTIONS: { value: Exclude<PostedByFilter, ''>; label: string }[] = [
-  { value: 'me', label: 'posted by me' },
+const POSTED_BY_OPTIONS: { value: PostedByFilter; label: string }[] = [
+  { value: '', label: 'all articles' },
   { value: 'admin-staff', label: 'posted by admin & staff' },
+  { value: 'me', label: 'posted by me' },
   { value: 'members', label: 'posted by members' },
   { value: 'movesbook', label: 'posted by movesbook' },
 ];
@@ -132,6 +133,12 @@ export default function ClubNewsArchivePanel({
     members: string[];
     movesbook: string[];
   }>({ adminStaff: [], members: [], movesbook: [] });
+  /** Admin & staff ids; a club admin viewer counts too (their own posts show under "posted by admin & staff"). */
+  const adminStaffIdsWithViewer = (): string[] => {
+    const ids = roleIdsRef.current.adminStaff;
+    const viewerIsClubAdmin = Boolean(user?.userType && isClubAccountUserType(user.userType));
+    return viewerIsClubAdmin && user?.id && !ids.includes(user.id) ? [...ids, user.id] : ids;
+  };
 
   useEffect(() => {
     if (hasFetchedDropdownDataRef.current) return;
@@ -225,7 +232,7 @@ export default function ClubNewsArchivePanel({
         if (postedByFilter === 'me') {
           items = items.filter((item) => Boolean(user?.id && item.user?.id === user.id));
         } else if (postedByFilter === 'admin-staff') {
-          const ids = new Set(roleIdsRef.current.adminStaff);
+          const ids = new Set(adminStaffIdsWithViewer());
           items = items.filter((item) => Boolean(item.user?.id && ids.has(item.user.id)));
         } else if (postedByFilter === 'members') {
           const ids = new Set(roleIdsRef.current.members);
@@ -283,7 +290,7 @@ export default function ClubNewsArchivePanel({
         }
         params.append('userIds', ids.join(','));
       } else if (postedByFilter === 'admin-staff') {
-        const ids = roleIdsRef.current.adminStaff;
+        const ids = adminStaffIdsWithViewer();
         if (ids.length === 0) {
           setNews([]);
           setPagination((prev) => ({ ...prev, page: 1, total: 0, totalPages: 1 }));
@@ -364,6 +371,7 @@ export default function ClubNewsArchivePanel({
     fetchKey,
     postedByFilter,
     user?.id,
+    user?.userType,
   ]);
 
   useEffect(() => {
@@ -552,20 +560,21 @@ export default function ClubNewsArchivePanel({
                 <legend className="sr-only">Filter by poster</legend>
                 {POSTED_BY_OPTIONS.map((opt) => (
                   <label
-                    key={opt.value}
+                    key={opt.value || 'all'}
                     className="inline-flex cursor-pointer items-center gap-1.5 select-none"
                   >
                     <input
                       type="radio"
                       name="my-news-posted-by"
-                      value={opt.value}
+                      value={opt.value || 'all'}
                       checked={postedByFilter === opt.value}
                       onChange={() => {
                         setPostedByFilter(opt.value);
                         setPagination((prev) => ({ ...prev, page: 1 }));
                       }}
                       onClick={() => {
-                        if (postedByFilter === opt.value) {
+                        // Click the selected filter again = back to all articles.
+                        if (opt.value && postedByFilter === opt.value) {
                           setPostedByFilter('');
                           setPagination((prev) => ({ ...prev, page: 1 }));
                         }

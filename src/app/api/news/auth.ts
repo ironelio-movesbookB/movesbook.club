@@ -54,6 +54,32 @@ export async function getSuperAdminCreatorIds(): Promise<string[]> {
   return Array.from(set);
 }
 
+/**
+ * Everyone who counts as "Movesbook" for the "posted by movesbook" filters:
+ * super admins (users_new links + super_admins rows, active or not), Movesbook staff accounts
+ * (co-admins / operators) and users_new accounts of type ADMIN.
+ * Returns their ids and lowercase usernames (for rows without a matching creator id).
+ */
+export async function getMovesbookPosterIdentity(): Promise<{ ids: string[]; usernames: string[] }> {
+  const [creatorIds, superAdmins, staff, adminUsers] = await Promise.all([
+    getSuperAdminCreatorIds(),
+    prisma.superAdmin.findMany({ select: { id: true, username: true } }),
+    prisma.staffAccount.findMany({ select: { id: true, username: true } }),
+    prisma.user.findMany({
+      where: { OR: [{ userType: 'ADMIN' }, { superAdminId: { not: null } }] },
+      select: { id: true, username: true },
+    }),
+  ]);
+  const ids = new Set<string>(creatorIds);
+  const usernames = new Set<string>();
+  for (const row of [...superAdmins, ...staff, ...adminUsers]) {
+    ids.add(row.id);
+    const name = row.username?.trim().toLowerCase();
+    if (name) usernames.add(name);
+  }
+  return { ids: Array.from(ids), usernames: Array.from(usernames) };
+}
+
 /** Get or create a User in users_new for the given SuperAdmin so topics/OGP are attributed to the super admin. */
 export async function getOrCreateUserForSuperAdmin(superAdminId: string): Promise<string> {
   const existing = await prisma.user.findUnique({

@@ -43,8 +43,8 @@ type SortMode = 'date-desc' | 'date-asc' | 'alpha-asc' | 'alpha-desc';
 type PostedByFilter = '' | 'me' | 'admin-staff' | 'members' | 'movesbook' | 'my-country';
 
 const POSTED_BY_OPTIONS: { value: Exclude<PostedByFilter, ''>; label: string }[] = [
-  { value: 'me', label: 'posted by me' },
   { value: 'admin-staff', label: 'posted by admin & staff' },
+  { value: 'me', label: 'posted by me' },
   { value: 'members', label: 'posted by members' },
   { value: 'movesbook', label: 'posted by movesbook' },
   { value: 'my-country', label: 'posted by my country' },
@@ -185,7 +185,12 @@ export default function ClubMovesbookNewsPanel({
   const [showExpired, setShowExpired] = useState(false);
   const [showDeleted, setShowDeleted] = useState(false);
 
-  const adminStaffIdSet = useMemo(() => new Set(adminStaffUserIds), [adminStaffUserIds]);
+  // A club admin is admin & staff too: their own posts also show under "posted by admin & staff".
+  const adminStaffIdSet = useMemo(() => {
+    const ids = new Set(adminStaffUserIds);
+    if (isClubAdmin && currentUserId) ids.add(currentUserId);
+    return ids;
+  }, [adminStaffUserIds, isClubAdmin, currentUserId]);
   const memberIdSet = useMemo(() => new Set(memberUserIds), [memberUserIds]);
   const movesbookIdSet = useMemo(() => new Set(movesbookUserIds), [movesbookUserIds]);
   const currentUserCountry = (user?.country ?? '').trim().toLowerCase();
@@ -354,7 +359,7 @@ export default function ClubMovesbookNewsPanel({
     } else if (postedByFilter === 'movesbook') {
       result = result.filter((item) => {
         const id = itemPosterUserId(item);
-        return Boolean(id && movesbookIdSet.has(id));
+        return item.postedByMovesbook === true || Boolean(id && movesbookIdSet.has(id));
       });
     } else if (postedByFilter === 'my-country') {
       result = result.filter((item) => {
@@ -366,16 +371,13 @@ export default function ClubMovesbookNewsPanel({
     // Mirror Global News (NewsArticlesList) expired/deleted filter behavior.
     if (excludeExpiredAndDeleted) {
       result = result.filter((item) => !item.deletedAt && isNotExpired(item));
-    } else {
-      if (showExpired) {
-        result = result.filter(isPastExpired);
-        if (!showDeleted) {
-          result = result.filter((item) => !item.deletedAt);
-        }
-      }
-      if (showDeleted) {
-        result = result.filter((item) => Boolean(item.deletedAt));
-      }
+    } else if (showExpired || showDeleted) {
+      // Each checked box adds its items: Show expired + Show deleted = expired OR deleted.
+      result = result.filter(
+        (item) =>
+          (showExpired && isPastExpired(item) && !item.deletedAt) ||
+          (showDeleted && Boolean(item.deletedAt)),
+      );
     }
 
     const sorted = [...result];
@@ -446,6 +448,20 @@ export default function ClubMovesbookNewsPanel({
       },
     }));
   }, [clubId]);
+
+  /** Global News flag changed in Share in My Clubs: keep this club's Global News icon in step. */
+  const handleClubGlobalChanged = useCallback(
+    (item: GlobalNewsFeedItem, changedClubId: string, inClubGlobalNews: boolean) => {
+      if (!clubId || changedClubId !== clubId) return;
+      const key = itemKey(item);
+      setShareFlags((prev) => {
+        // Only items shared by id here: a copy of the same link is a different share row.
+        if (!prev[key]?.sharedClubIds.includes(clubId)) return prev;
+        return { ...prev, [key]: { ...prev[key], inClubGlobalNews } };
+      });
+    },
+    [clubId],
+  );
 
   const handleGlobalShared = useCallback(
     (item: GlobalNewsFeedItem, sharedClubId: string) => {
@@ -833,6 +849,9 @@ export default function ClubMovesbookNewsPanel({
                               adminUsername={user?.username ?? undefined}
                               sharedClubIds={sharedClubIds}
                               onSharedChange={(clubIds) => updateSharedClubIds(item, clubIds)}
+                              onGlobalChanged={(changedClubId, next) =>
+                                handleClubGlobalChanged(item, changedClubId, next)
+                              }
                             />
 
                             {/*
@@ -904,6 +923,9 @@ export default function ClubMovesbookNewsPanel({
           preferredClubId={clubId}
           initialDestinations={globalShareDestinations}
           onShared={(sharedClubId) => handleGlobalShared(globalShareItem, sharedClubId)}
+          onGlobalChanged={(changedClubId, next) =>
+            handleClubGlobalChanged(globalShareItem, changedClubId, next)
+          }
           onUnshared={(unsharedClubId) => {
             const key = itemKey(globalShareItem);
             setShareFlags((prev) => ({

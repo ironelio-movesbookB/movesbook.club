@@ -75,10 +75,13 @@ export async function DELETE(
     if (isAdmin) {
       await prisma.exerciseOgpArticle.delete({ where: { id } });
     } else {
+      const softDeletedAt = new Date();
       await prisma.exerciseOgpArticle.update({
         where: { id },
-        data: { deletedAt: new Date(), deletedByUserId: userId },
+        data: { deletedAt: softDeletedAt, deletedByUserId: userId },
       });
+      // Creator soft delete: return deletedAt so the client keeps the item for "Show deleted by me".
+      return NextResponse.json({ ok: true, deletedAt: softDeletedAt.toISOString() });
     }
     return NextResponse.json({ ok: true });
   } catch (e) {

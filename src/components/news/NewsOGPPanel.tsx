@@ -634,7 +634,6 @@ export default function NewsOGPPanel({
           onUpdateOgpNewsGroupSettings={
             filterToClubShared && !isClubAdmin ? undefined : updateOgpNewsGroupSettings
           }
-          preferSingleNewsDefault={filterToClubShared}
           showShareInMyClubsButton={isClubAdmin}
           showClubGlobalNewsButton={Boolean(isClubAdmin && filterToClubShared && clubId)}
           clubGlobalNewsClubId={filterToClubShared ? clubId : null}

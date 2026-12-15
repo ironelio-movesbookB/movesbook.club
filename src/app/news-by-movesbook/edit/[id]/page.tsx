@@ -1087,9 +1087,19 @@ export default function EditNewsPage() {
             <h1 className="text-3xl font-bold text-gray-900">Edit News Article</h1>
             <p className="text-gray-600 mt-1">Update your news article</p>
           </div>
+          {/* Top shortcut: same submit as the bottom button (header sits outside the form). */}
+          <button
+            type="submit"
+            form="edit-news-article-form"
+            disabled={saving}
+            className="ml-auto flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            <Save className="w-4 h-4" />
+            {saving ? 'Saving...' : 'Update Article'}
+          </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="bg-white rounded-xl shadow-md border border-gray-200 p-6 space-y-8">
+        <form id="edit-news-article-form" onSubmit={handleSubmit} className="bg-white rounded-xl shadow-md border border-gray-200 p-6 space-y-8">
           {translationsOnly && (
             <div className="flex items-start gap-2 p-4 bg-blue-50 border border-blue-300 rounded-lg text-sm text-blue-900">
               <AlertCircle className="w-5 h-5 text-blue-600 shrink-0" />

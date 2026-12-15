@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -27,6 +27,9 @@ const POSTED_BY_OPTIONS: { value: Exclude<PostedByFilter, ''>; label: string }[]
   { value: 'movesbook', label: 'posted by movesbook' },
   { value: 'my-country', label: 'posted by my country' },
 ];
+
+/** Items per page (same as Movesbook Global News). */
+const ROWS_PER_PAGE = 10;
 
 const KIND_FILTER_OPTIONS: { value: GlobalKindFilter; label: string }[] = [
   { value: 'all', label: 'Select' },
@@ -137,8 +140,8 @@ export default function AdminGlobalNewsContent({
   const [kindFilter, setKindFilter] = useState<GlobalKindFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [highlightMatches, setHighlightMatches] = useState(false);
-  /** Search match currently selected with next / prev (-1 = none). */
-  const [matchIndex, setMatchIndex] = useState(-1);
+  /** Page shown in the list (next / prev), same as Movesbook Global News. */
+  const [currentPage, setCurrentPage] = useState(1);
   const [sortMode, setSortMode] = useState<SortMode>('date-desc');
   const [postedByFilter, setPostedByFilter] = useState<PostedByFilter>('');
   const [excludeExpiredAndDeleted, setExcludeExpiredAndDeleted] = useState(false);
@@ -209,12 +212,12 @@ export default function AdminGlobalNewsContent({
       // Non-Movesbook creators (mirrors Global OGP “users” audience scope).
       result = result.filter((item) => {
         const id = itemPosterUserId(item);
-        return !id || !movesbookIdSet.has(id);
+        return item.postedByMovesbook !== true && (!id || !movesbookIdSet.has(id));
       });
     } else if (postedByFilter === 'movesbook') {
       result = result.filter((item) => {
         const id = itemPosterUserId(item);
-        return Boolean(id && movesbookIdSet.has(id));
+        return item.postedByMovesbook === true || Boolean(id && movesbookIdSet.has(id));
       });
     } else if (postedByFilter === 'my-country') {
       result = result.filter((item) => {
@@ -225,16 +228,13 @@ export default function AdminGlobalNewsContent({
 
     if (excludeExpiredAndDeleted) {
       result = result.filter((item) => !item.deletedAt && isNotExpired(item));
-    } else {
-      if (showExpired) {
-        result = result.filter(isPastExpired);
-        if (!showDeleted) {
-          result = result.filter((item) => !item.deletedAt);
-        }
-      }
-      if (showDeleted) {
-        result = result.filter((item) => Boolean(item.deletedAt));
-      }
+    } else if (showExpired || showDeleted) {
+      // Each checked box adds its items: Show expired + Show deleted = expired OR deleted.
+      result = result.filter(
+        (item) =>
+          (showExpired && isPastExpired(item) && !item.deletedAt) ||
+          (showDeleted && Boolean(item.deletedAt)),
+      );
     }
 
     const sorted = [...result];
@@ -264,39 +264,36 @@ export default function AdminGlobalNewsContent({
   ]);
 
   /**
-   * All items are shown in one scrolling list. "next" / "prev" step through the items that
-   * match the typed word (the search keeps only matching items): the current match is
-   * outlined, highlighted and scrolled into view.
+   * Same as Movesbook Global News (ClubMovesbookNewsPanel): the list is paged,
+   * ROWS_PER_PAGE items at a time, and "next" / "prev" move between pages.
    */
-  const hasSearch = searchQuery.trim() !== '';
-  const matchCount = hasSearch ? filteredItems.length : 0;
+  const totalPages = Math.max(1, Math.ceil(filteredItems.length / ROWS_PER_PAGE));
 
-  /** Scrollable list box: back to the top (and no current match) when the list changes. */
-  const listScrollRef = useRef<HTMLDivElement>(null);
+  // Back to the first page whenever the search or a filter changes.
   useEffect(() => {
-    setMatchIndex(-1);
-    listScrollRef.current?.scrollTo({ top: 0 });
-  }, [filteredItems]);
+    setCurrentPage(1);
+  }, [
+    searchQuery,
+    kindFilter,
+    sortMode,
+    postedByFilter,
+    excludeExpiredAndDeleted,
+    showExpired,
+    showDeleted,
+  ]);
 
-  // Bring the current match into view inside the list box.
+  // Stay on a valid page when items are removed.
   useEffect(() => {
-    if (matchIndex < 0) return;
-    const box = listScrollRef.current;
-    const el = box?.querySelector<HTMLElement>(`[data-match-index="${matchIndex}"]`);
-    if (box && el) box.scrollTo({ top: Math.max(0, el.offsetTop - 8), behavior: 'smooth' });
-  }, [matchIndex]);
+    if (currentPage > totalPages) setCurrentPage(totalPages);
+  }, [currentPage, totalPages]);
 
-  const goToMatch = useCallback(
-    (step: 1 | -1) => {
-      if (matchCount === 0) return;
-      setMatchIndex((i) => (i < 0 ? (step === 1 ? 0 : matchCount - 1) : (i + step + matchCount) % matchCount));
-    },
-    [matchCount],
-  );
+  const pageItems = useMemo(() => {
+    const start = (currentPage - 1) * ROWS_PER_PAGE;
+    return filteredItems.slice(start, start + ROWS_PER_PAGE);
+  }, [filteredItems, currentPage]);
 
   const applyShow = useCallback(() => {
-    setMatchIndex(-1);
-    listScrollRef.current?.scrollTo({ top: 0 });
+    setCurrentPage(1);
   }, []);
 
   const handleRemove = useCallback(async (item: GlobalNewsFeedItem) => {
@@ -337,8 +334,7 @@ export default function AdminGlobalNewsContent({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             onKeyDown={(e) => {
-              // Enter = next match, Shift+Enter = previous match.
-              if (e.key === 'Enter') goToMatch(e.shiftKey ? -1 : 1);
+              if (e.key === 'Enter') applyShow();
             }}
             className="w-full bg-transparent px-2 py-1.5 text-sm text-white outline-none placeholder:text-gray-400"
             aria-label="Search news"
@@ -359,29 +355,20 @@ export default function AdminGlobalNewsContent({
         </button>
         <button
           type="button"
-          onClick={() => goToMatch(1)}
-          disabled={matchCount === 0}
+          onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+          disabled={currentPage >= totalPages}
           className="rounded bg-white px-3 py-1.5 text-sm font-medium text-gray-800 hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-50"
-          title={hasSearch ? 'Next match' : 'Type a word in Search first'}
         >
           next
         </button>
         <button
           type="button"
-          onClick={() => goToMatch(-1)}
-          disabled={matchCount === 0}
+          onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+          disabled={currentPage <= 1}
           className="rounded bg-white px-3 py-1.5 text-sm font-medium text-gray-800 hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-50"
-          title={hasSearch ? 'Previous match' : 'Type a word in Search first'}
         >
           prev
         </button>
-        {hasSearch ? (
-          <span className="text-sm font-medium tabular-nums text-white" aria-live="polite">
-            {matchCount === 0
-              ? 'No matches'
-              : `${matchIndex >= 0 ? matchIndex + 1 : 0} / ${matchCount}`}
-          </span>
-        ) : null}
         <select
           value={kindFilter}
           onChange={(e) => setKindFilter(e.target.value as GlobalKindFilter)}
@@ -552,20 +539,10 @@ export default function AdminGlobalNewsContent({
             </p>
           </div>
         ) : (
-          // Own scroll area: many Global News items scroll here while the filter bars stay visible.
-          <div
-            ref={listScrollRef}
-            className="relative max-h-[calc(100vh-20rem)] min-h-[16rem] overflow-y-auto overscroll-contain pr-2"
-            role="region"
-            aria-label="Global News items"
-            tabIndex={0}
-          >
           <ul className="space-y-3">
-            {filteredItems.map((item, index) => {
+            {pageItems.map((item) => {
               const title = itemTitle(item);
-              const isCurrentMatch = hasSearch && index === matchIndex;
-              // The current match (next / prev) is always highlighted.
-              const showHighlight = hasSearch && (highlightMatches || isCurrentMatch);
+              const showHighlight = highlightMatches && Boolean(searchQuery.trim());
               const viewHref =
                 item.kind === 'news'
                   ? `/news-by-movesbook/${item.id}`
@@ -576,11 +553,7 @@ export default function AdminGlobalNewsContent({
               return (
                 <li
                   key={`${item.kind}-${item.id}`}
-                  data-match-index={hasSearch ? index : undefined}
-                  aria-current={isCurrentMatch ? 'true' : undefined}
-                  className={`flex gap-4 rounded-xl border bg-white p-4 shadow-sm transition-shadow hover:shadow-md ${
-                    isCurrentMatch ? 'border-amber-400 ring-2 ring-amber-400' : 'border-gray-200'
-                  }`}
+                  className="flex gap-4 rounded-xl border border-gray-200 bg-white p-4 shadow-sm transition-shadow hover:shadow-md"
                 >
                   <div className="h-20 w-20 shrink-0 overflow-hidden rounded-lg border border-gray-200 bg-gray-100">
                     {item.image ? (
@@ -680,7 +653,6 @@ export default function AdminGlobalNewsContent({
               );
             })}
           </ul>
-          </div>
         )}
       </div>
     </div>
