@@ -255,6 +255,37 @@ export function clampToLastAvailableRow(localRow: number, actualRowsOnPage: numb
   return Math.min(Math.max(1, localRow), actualRowsOnPage);
 }
 
+/**
+ * Minimum distance between two sponsor rows on a page: 2 = never the same row and never
+ * adjacent rows (at least one row without any sponsor between them).
+ */
+export const SPONSOR_MIN_ROW_GAP = 2;
+
+/**
+ * Give each sponsor slot its own row, at least SPONSOR_MIN_ROW_GAP apart from the others.
+ * Slots keep their wanted row when possible; otherwise they move to the nearest free row
+ * further down, then up. A slot with no free row left on the page is skipped there
+ * (its group still shows on other pages).
+ */
+export function resolveSponsorRows<S extends { row: number }>(slots: S[], lastRow: number): S[] {
+  const maxRow = Math.max(1, lastRow);
+  // Stable sort: wanted row first; groups keep their order on ties.
+  const ordered = slots
+    .map((slot, index) => ({ slot, index }))
+    .sort((a, b) => a.slot.row - b.slot.row || a.index - b.index);
+  const placed: S[] = [];
+  const isFree = (row: number) =>
+    placed.every((p) => Math.abs(p.row - row) >= SPONSOR_MIN_ROW_GAP);
+  for (const { slot } of ordered) {
+    const wanted = Math.min(Math.max(1, slot.row), maxRow);
+    let chosen: number | null = null;
+    for (let r = wanted; r <= maxRow && chosen === null; r++) if (isFree(r)) chosen = r;
+    for (let r = wanted - 1; r >= 1 && chosen === null; r--) if (isFree(r)) chosen = r;
+    if (chosen !== null) placed.push({ ...slot, row: chosen });
+  }
+  return placed.sort((a, b) => a.row - b.row);
+}
+
 export type SponsorPlacementInput = {
   groupId: string;
   startRow: number;
@@ -262,43 +293,110 @@ export type SponsorPlacementInput = {
   sponsorCols: OgpSponsorColSpan;
 };
 
+/** Grid row (1-based) of every sponsor cell, simulating CSS grid row auto-placement. */
+function sponsorGridRows<T>(
+  cells: SponsoredPageCell<T>[],
+  colsPerRow: number,
+  leadingCols: number,
+  spanOf: (groupId: string) => number,
+): { index: number; row: number }[] {
+  const out: { index: number; row: number }[] = [];
+  let row = 1;
+  let used = Math.min(leadingCols, colsPerRow);
+  if (used >= colsPerRow) {
+    row += 1;
+    used = 0;
+  }
+  cells.forEach((cell, index) => {
+    const span = cell.kind === 'sponsor' ? Math.min(colsPerRow, spanOf(cell.groupId)) : 1;
+    if (used + span > colsPerRow) {
+      row += 1;
+      used = 0;
+    }
+    if (cell.kind === 'sponsor') out.push({ index, row });
+    used += span;
+    if (used >= colsPerRow) {
+      row += 1;
+      used = 0;
+    }
+  });
+  return out;
+}
+
+/**
+ * Last safety net: in the real grid flow (short last page, leading panels…) drop any sponsor
+ * that would sit on the same row as, or the row next to, an earlier sponsor.
+ */
+function enforceSponsorRowGap<T>(
+  cells: SponsoredPageCell<T>[],
+  colsPerRow: number,
+  leadingCols: number,
+  spanOf: (groupId: string) => number,
+): SponsoredPageCell<T>[] {
+  let current = cells;
+  for (let guard = 0; guard < 1000; guard++) {
+    const rows = sponsorGridRows(current, colsPerRow, leadingCols, spanOf);
+    let clash = -1;
+    for (let k = 1; k < rows.length; k++) {
+      if (rows[k].row - rows[k - 1].row < SPONSOR_MIN_ROW_GAP) {
+        clash = rows[k].index;
+        break;
+      }
+    }
+    if (clash < 0) return current;
+    current = current.filter((_, i) => i !== clash);
+  }
+  return current;
+}
+
 /**
  * Split items into pages, inserting sponsor slots for each active group at its rows.
- * If a selected row does not exist on a page, that group’s slot is shown on the last available row.
+ * Sponsors never share a row and are never on adjacent rows (at least one row without a
+ * sponsor between them); a slot that cannot keep that distance moves to the nearest free row,
+ * or is skipped on that page. If a selected row does not exist on a page, the slot is shown
+ * on the last available row (with the same distance rule).
+ * `leadingCols`: grid cells taken at the start of each page by other blocks (Featured News,
+ * News Headlines) so rows are counted as the user sees them.
  */
 export function paginateWithSponsors<T>(
   items: T[],
   rowsPerPage: number,
   colsPerRow: number,
   placements: SponsorPlacementInput[],
+  leadingCols = 0,
 ): SponsoredPageCell<T>[][] {
   const R = Math.max(1, rowsPerPage);
   const C = Math.max(1, colsPerRow);
+  const lead = Math.min(Math.max(0, leadingCols), C);
   const groups = placements.filter((p) => !!p.groupId);
   if (groups.length === 0) {
+    const perPage = Math.max(1, R * C - lead);
     const pages: SponsoredPageCell<T>[][] = [];
-    for (let i = 0; i < items.length; i += R * C) {
-      pages.push(items.slice(i, i + R * C).map((item) => ({ kind: 'news' as const, item })));
+    for (let i = 0; i < items.length; i += perPage) {
+      pages.push(items.slice(i, i + perPage).map((item) => ({ kind: 'news' as const, item })));
     }
     return pages.length > 0 ? pages : [];
   }
 
-  const maxSpan = groups.reduce(
-    (m, g) => Math.max(m, Math.min(C, Math.max(1, g.sponsorCols))),
-    1,
-  ) as OgpSponsorColSpan;
-
-  if (items.length === 0) {
-    const locals = groups.flatMap((g) =>
-      sponsorLocalRowsOnPage(1, g.startRow, g.intervalRows, R).map((row) => ({
+  const spanByGroup = new Map(groups.map((g) => [g.groupId, Math.min(C, Math.max(1, g.sponsorCols))]));
+  const spanOf = (groupId: string) => spanByGroup.get(groupId) ?? 1;
+  const intendedSlots = (page: number) =>
+    groups.flatMap((g) =>
+      sponsorLocalRowsOnPage(page, g.startRow, g.intervalRows, R).map((row) => ({
         row,
         groupId: g.groupId,
+        span: spanOf(g.groupId),
       })),
     );
-    if (locals.length === 0) return [];
-    return [
-      locals.map(({ groupId }) => ({ kind: 'sponsor' as const, groupId })),
-    ];
+  const spanSum = (slots: { span: number }[]) => slots.reduce((sum, s) => sum + s.span, 0);
+  // Row 1 has `lead` cells taken: a sponsor wider than what is left starts on row 2.
+  const firstRowFor = <S extends { row: number; span: number }>(slot: S): S =>
+    slot.row === 1 && lead + slot.span > C ? { ...slot, row: 2 } : slot;
+
+  if (items.length === 0) {
+    // No news rows to separate sponsors: show a single sponsor slot.
+    const first = resolveSponsorRows(intendedSlots(1).map(firstRowFor), R)[0];
+    return first ? [[{ kind: 'sponsor' as const, groupId: first.groupId }]] : [];
   }
 
   const pages: SponsoredPageCell<T>[][] = [];
@@ -306,46 +404,39 @@ export function paginateWithSponsors<T>(
   let page = 1;
 
   while (i < items.length) {
-    const intended = groups.flatMap((g) => {
-      const span = Math.min(C, Math.max(1, g.sponsorCols));
-      return sponsorLocalRowsOnPage(page, g.startRow, g.intervalRows, R).map((row) => ({
-        row,
-        groupId: g.groupId,
-        span,
-      }));
-    });
-    const slotCount = intended.length;
-    const capacityNews = Math.max(0, R * C - slotCount * maxSpan);
+    const intended = intendedSlots(page).map(firstRowFor);
+    // Full page: one sponsor per row, never on the same or adjacent rows.
+    const fullPageSlots = resolveSponsorRows(intended, R);
+    const capacityNews = Math.max(0, R * C - lead - spanSum(fullPageSlots));
     const take = Math.min(items.length - i, capacityNews);
     if (take === 0) {
-      if (slotCount > 0) {
-        pages.push(intended.map(({ groupId }) => ({ kind: 'sponsor' as const, groupId })));
+      if (fullPageSlots.length > 0) {
+        pages.push([{ kind: 'sponsor' as const, groupId: fullPageSlots[0].groupId }]);
       }
       break;
     }
     const slice = items.slice(i, i + take);
     i += take;
 
-    const rowsWithoutSponsor = Math.max(1, Math.ceil(Math.max(slice.length, 1) / C));
-    const byRow = new Map<number, { groupId: string; span: number }[]>();
-    for (const slot of intended) {
-      const row = clampToLastAvailableRow(slot.row, rowsWithoutSponsor);
-      const list = byRow.get(row) ?? [];
-      list.push({ groupId: slot.groupId, span: slot.span });
-      byRow.set(row, list);
+    // A short (last) page has fewer rows: wanted rows past the end move to the last row,
+    // then the same distance rule is applied within those rows.
+    let slots = fullPageSlots;
+    if (take < capacityNews) {
+      const lastRow = Math.max(1, Math.ceil((lead + slice.length + spanSum(fullPageSlots)) / C));
+      slots = resolveSponsorRows(
+        intended.map((s) => firstRowFor({ ...s, row: clampToLastAvailableRow(s.row, lastRow) })),
+        lastRow,
+      );
     }
+    const slotByRow = new Map(slots.map((s) => [s.row, s]));
+    const maxSlotRow = slots.length > 0 ? slots[slots.length - 1].row : 0;
 
     const cells: SponsoredPageCell<T>[] = [];
     let n = 0;
-    let r = 1;
-    const maxRows = Math.max(
-      rowsWithoutSponsor,
-      byRow.size > 0 ? Math.max(...byRow.keys()) : 0,
-    );
-    while (n < slice.length || r <= maxRows) {
-      let used = 0;
-      const rowSlots = byRow.get(r) ?? [];
-      for (const slot of rowSlots) {
+    for (let r = 1; r <= 10_000 && (n < slice.length || r <= maxSlotRow); r++) {
+      let used = r === 1 ? lead : 0;
+      const slot = slotByRow.get(r);
+      if (slot && used + slot.span <= C) {
         cells.push({ kind: 'sponsor', groupId: slot.groupId });
         used += slot.span;
       }
@@ -353,12 +444,9 @@ export function paginateWithSponsors<T>(
         cells.push({ kind: 'news', item: slice[n++] });
         used += 1;
       }
-      r += 1;
-      if (r > maxRows && n >= slice.length) break;
-      if (r > 10_000) break;
     }
 
-    pages.push(cells);
+    pages.push(enforceSponsorRowGap(cells, C, lead, spanOf));
     page += 1;
     if (page > 100_000) break;
   }

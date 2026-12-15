@@ -69,7 +69,8 @@ function resolveNewsLogoSrc(image: string | null | undefined): string | null {
   return `/img/news/${value}`;
 }
 
-const SHOW_LOGO_STORAGE_KEY = 'newsArchiveShowLogo';
+// v2: "Display picture" now defaults to checked; a new key drops older saved "false" values.
+const SHOW_LOGO_STORAGE_KEY = 'newsArchiveShowLogo_v2';
 
 export default function NewsIndexAllPage() {
   const router = useRouter();
@@ -90,7 +91,7 @@ export default function NewsIndexAllPage() {
   const [sections, setSections] = useState<string[]>([]);
   const [showLangDropdown, setShowLangDropdown] = useState(false);
   const langDropdownRef = useRef<HTMLDivElement>(null);
-  const [showLogo, setShowLogo] = useState(false);
+  const [showLogo, setShowLogo] = useState(true);
 
   const getDocumentTypeLabel = (value: string | null): string => {
     if (!value) return '-';
@@ -132,8 +133,8 @@ export default function NewsIndexAllPage() {
 
   useEffect(() => {
     try {
-      if (localStorage.getItem(SHOW_LOGO_STORAGE_KEY) === 'true') {
-        setShowLogo(true);
+      if (localStorage.getItem(SHOW_LOGO_STORAGE_KEY) === 'false') {
+        setShowLogo(false);
       }
     } catch {
       /* ignore */

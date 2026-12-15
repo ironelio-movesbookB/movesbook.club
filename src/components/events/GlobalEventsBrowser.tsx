@@ -239,12 +239,11 @@ export default function GlobalEventsBrowser({
 
     if (excludeExpiredAndDeleted) {
       result = result.filter((i) => !i.deletedAt && !isPastExpired(i));
-    } else {
-      if (showExpired) {
-        result = result.filter(isPastExpired);
-        if (!showDeleted) result = result.filter((i) => !i.deletedAt);
-      }
-      if (showDeleted) result = result.filter((i) => Boolean(i.deletedAt));
+    } else if (showExpired || showDeleted) {
+      // Each checked box adds its items: Show expired + Show deleted = expired OR deleted.
+      result = result.filter(
+        (i) => (showExpired && isPastExpired(i) && !i.deletedAt) || (showDeleted && Boolean(i.deletedAt)),
+      );
     }
 
     const sorted = [...result];

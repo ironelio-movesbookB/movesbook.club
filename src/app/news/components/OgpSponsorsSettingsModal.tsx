@@ -52,11 +52,15 @@ function newClientKey(): string {
 function toDrafts(sponsors: OgpSponsor[], ogpArticles: OgpSponsorSourceArticle[]): DraftSponsor[] {
   return sponsors.map((s) => {
     const matched = findOgpArticleForSponsor({ ogpArticleId: null, linkUrl: s.linkUrl }, ogpArticles);
+    // Saving stores the OGP News picture as the sponsor picture. When it is that picture,
+    // treat it as "using the OGP News picture" so choosing another OGP News replaces it.
+    const usesOgpPicture = !!matched?.image && matched.image.trim() === s.image.trim();
+    const image = usesOgpPicture ? '' : s.image;
     return {
       clientKey: s.id,
       id: s.id,
-      image: s.image,
-      previewUrl: s.image,
+      image,
+      previewUrl: image || null,
       file: null,
       ogpArticleId: matched?.id ?? '',
       size: s.size,
@@ -181,6 +185,48 @@ export default function OgpSponsorsSettingsModal({
 
   const updateDraft = (clientKey: string, patch: Partial<DraftSponsor>) => {
     setDrafts((prev) => prev.map((d) => (d.clientKey === clientKey ? { ...d, ...patch } : d)));
+  };
+
+  /** Remove the sponsor's own picture (the OGP News picture, if any, is used instead). */
+  const clearPicture = (clientKey: string) => {
+    setDrafts((prev) =>
+      prev.map((d) => {
+        if (d.clientKey !== clientKey) return d;
+        if (d.previewUrl?.startsWith('blob:')) URL.revokeObjectURL(d.previewUrl);
+        return { ...d, image: '', file: null, previewUrl: null };
+      }),
+    );
+  };
+
+  /**
+   * Choosing an OGP News: its picture replaces the current one. Link and hover title follow too,
+   * unless they were typed by hand (empty or still the previous OGP News values are replaced).
+   */
+  const selectOgpArticle = (clientKey: string, ogpArticleId: string) => {
+    setDrafts((prev) =>
+      prev.map((d) => {
+        if (d.clientKey !== clientKey) return d;
+        const prevArticle = findOgpArticleForSponsor(
+          { ogpArticleId: d.ogpArticleId || null, linkUrl: d.linkUrl },
+          ogpArticles,
+        );
+        const article = ogpArticles.find((a) => a.id === ogpArticleId);
+        const link = d.linkUrl.trim();
+        const title = d.hoverTitle.trim();
+        const linkFromOgp = !link || (!!prevArticle && link === prevArticle.url.trim());
+        const titleFromOgp = !title || (!!prevArticle && title === (prevArticle.title ?? '').trim());
+        if (d.previewUrl?.startsWith('blob:')) URL.revokeObjectURL(d.previewUrl);
+        return {
+          ...d,
+          ogpArticleId,
+          image: '',
+          file: null,
+          previewUrl: null,
+          linkUrl: linkFromOgp ? article?.url ?? '' : d.linkUrl,
+          hoverTitle: titleFromOgp ? article?.title ?? '' : d.hoverTitle,
+        };
+      }),
+    );
   };
 
   const handleFile = (clientKey: string, file: File | null) => {
@@ -675,15 +721,7 @@ export default function OgpSponsorsSettingsModal({
                           <span className="font-medium text-gray-700">OGP News</span>
                           <select
                             value={draft.ogpArticleId}
-                            onChange={(e) => {
-                              const id = e.target.value;
-                              const article = ogpArticles.find((a) => a.id === id);
-                              updateDraft(draft.clientKey, {
-                                ogpArticleId: id,
-                                linkUrl: draft.linkUrl.trim() || article?.url || '',
-                                hoverTitle: draft.hoverTitle.trim() || article?.title || '',
-                              });
-                            }}
+                            onChange={(e) => selectOgpArticle(draft.clientKey, e.target.value)}
                             className="mt-1 w-full px-3 py-1.5 border border-gray-300 rounded-lg bg-white"
                           >
                             <option value="">Select OGP News (optional)</option>
@@ -709,25 +747,40 @@ export default function OgpSponsorsSettingsModal({
                                 e.target.value = '';
                               }}
                             />
-                            <button
-                              type="button"
-                              onClick={() => fileInputRefs.current[draft.clientKey]?.click()}
-                              className="relative w-36 h-24 rounded-lg overflow-hidden border border-dashed border-gray-400 bg-white hover:bg-gray-100"
-                            >
-                              {previewSrc ? (
-                                // eslint-disable-next-line @next/next/no-img-element
-                                <img
-                                  src={previewSrc}
-                                  alt=""
-                                  className="absolute inset-0 w-full h-full object-cover"
-                                />
-                              ) : (
-                                <span className="absolute inset-0 flex flex-col items-center justify-center text-xs text-gray-500 gap-1">
-                                  <ImagePlus className="w-5 h-5" />
-                                  Picture
-                                </span>
-                              )}
-                            </button>
+                            <div className="relative w-36 h-24">
+                              <button
+                                type="button"
+                                onClick={() => fileInputRefs.current[draft.clientKey]?.click()}
+                                className="relative w-36 h-24 rounded-lg overflow-hidden border border-dashed border-gray-400 bg-white hover:bg-gray-100"
+                                title="Choose a picture"
+                              >
+                                {previewSrc ? (
+                                  // eslint-disable-next-line @next/next/no-img-element
+                                  <img
+                                    src={previewSrc}
+                                    alt=""
+                                    className="absolute inset-0 w-full h-full object-cover"
+                                  />
+                                ) : (
+                                  <span className="absolute inset-0 flex flex-col items-center justify-center text-xs text-gray-500 gap-1">
+                                    <ImagePlus className="w-5 h-5" />
+                                    Picture
+                                  </span>
+                                )}
+                              </button>
+                              {/* Delete the sponsor's own picture (then the OGP News picture is used, if any). */}
+                              {draft.file || draft.image ? (
+                                <button
+                                  type="button"
+                                  onClick={() => clearPicture(draft.clientKey)}
+                                  className="absolute top-1 right-1 flex h-6 w-6 items-center justify-center rounded-full bg-white/90 text-red-600 shadow ring-1 ring-gray-300 hover:bg-red-50"
+                                  title="Delete picture"
+                                  aria-label={`Delete picture of sponsor ${index + 1}`}
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              ) : null}
+                            </div>
                             <p className="mt-1 text-[11px] text-gray-500 w-36 leading-snug">
                               {usingOgpPicture
                                 ? 'Using OGP News picture'

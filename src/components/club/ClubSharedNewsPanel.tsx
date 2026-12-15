@@ -33,8 +33,8 @@ type SortMode = 'date-desc' | 'date-asc' | 'alpha-asc' | 'alpha-desc';
 type PostedByFilter = '' | 'me' | 'admin-staff' | 'members' | 'movesbook' | 'my-country';
 
 const POSTED_BY_OPTIONS: { value: Exclude<PostedByFilter, ''>; label: string }[] = [
-  { value: 'me', label: 'posted by me' },
   { value: 'admin-staff', label: 'posted by admin & staff' },
+  { value: 'me', label: 'posted by me' },
   { value: 'members', label: 'posted by members' },
   { value: 'movesbook', label: 'posted by movesbook' },
   { value: 'my-country', label: 'posted by my country' },
@@ -170,7 +170,12 @@ export default function ClubSharedNewsPanel({
 
   const isGlobalFeed = type === 'all';
 
-  const adminStaffIdSet = useMemo(() => new Set(adminStaffUserIds), [adminStaffUserIds]);
+  // A club admin is admin & staff too: their own posts also show under "posted by admin & staff".
+  const adminStaffIdSet = useMemo(() => {
+    const ids = new Set(adminStaffUserIds);
+    if (isClubAdmin && currentUserId) ids.add(currentUserId);
+    return ids;
+  }, [adminStaffUserIds, isClubAdmin, currentUserId]);
   const memberIdSet = useMemo(() => new Set(memberUserIds), [memberUserIds]);
   const movesbookIdSet = useMemo(() => new Set(movesbookUserIds), [movesbookUserIds]);
   const currentUserCountry = (user?.country ?? '').trim().toLowerCase();
@@ -227,16 +232,13 @@ export default function ClubSharedNewsPanel({
     if (isGlobalFeed) {
       if (excludeExpiredAndDeleted) {
         result = result.filter((item) => !item.deletedAt && isNotExpired(item));
-      } else {
-        if (showExpired) {
-          result = result.filter(isPastExpired);
-          if (!showDeleted) {
-            result = result.filter((item) => !item.deletedAt);
-          }
-        }
-        if (showDeleted) {
-          result = result.filter((item) => Boolean(item.deletedAt));
-        }
+      } else if (showExpired || showDeleted) {
+        // Each checked box adds its items: Show expired + Show deleted = expired OR deleted.
+        result = result.filter(
+          (item) =>
+            (showExpired && isPastExpired(item) && !item.deletedAt) ||
+            (showDeleted && Boolean(item.deletedAt)),
+        );
       }
     }
 

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireTableSuperAdmin, fetchGlobalNewsFeedItems } from '@/lib/globalNewsAuth';
-import { getSuperAdminCreatorIds } from '@/app/api/news/auth';
+import { getMovesbookPosterIdentity } from '@/app/api/news/auth';
 import { prisma } from '@/lib/prisma';
 
 export const dynamic = 'force-dynamic';
@@ -17,7 +17,7 @@ export async function GET(request: NextRequest) {
     const items = await fetchGlobalNewsFeedItems({ includeDeleted });
 
     const [movesbookUserIds, linkedUser] = await Promise.all([
-      getSuperAdminCreatorIds(),
+      getMovesbookPosterIdentity().then((m) => m.ids),
       prisma.user.findUnique({
         where: { superAdminId: auth.superAdminId },
         select: { id: true, country: true },

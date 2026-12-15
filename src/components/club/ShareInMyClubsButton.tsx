@@ -15,6 +15,8 @@ type ShareInMyClubsButtonProps = {
   className?: string;
   sharedClubIds?: string[];
   onSharedChange?: (clubIds: string[]) => void;
+  /** Club Global News flag changed from the dialog (club id, new value). */
+  onGlobalChanged?: (clubId: string, inClubGlobalNews: boolean) => void;
 };
 
 export default function ShareInMyClubsButton({
@@ -26,6 +28,7 @@ export default function ShareInMyClubsButton({
   className = '',
   sharedClubIds: sharedClubIdsProp,
   onSharedChange,
+  onGlobalChanged,
 }: ShareInMyClubsButtonProps) {
   const [modalOpen, setModalOpen] = useState(false);
   const [sharedClubIds, setSharedClubIds] = useState<string[]>(sharedClubIdsProp ?? []);
@@ -121,6 +124,7 @@ export default function ShareInMyClubsButton({
         sharedClubIds={sharedClubIds}
         onShared={handleShared}
         onUnshared={handleUnshared}
+        onGlobalChanged={onGlobalChanged}
       />
     </>
   );

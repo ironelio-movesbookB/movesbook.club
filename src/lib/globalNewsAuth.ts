@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { verifyToken } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { getMovesbookPosterIdentity } from '@/app/api/news/auth';
 
 /** Bearer token must belong to an active super_admins row (Admin Management login). */
 export async function requireTableSuperAdmin(
@@ -39,6 +40,8 @@ export type GlobalNewsFeedItem =
       internetLink: string | null;
       /** Creator user id for posted-by filters. */
       posterUserId: string | null;
+      /** True when posted by Movesbook (super admin, Movesbook staff or admin). */
+      postedByMovesbook: boolean;
       creatorCountry: string | null;
       expiresAt: string | null;
       deletedAt: string | null;
@@ -57,6 +60,8 @@ export type GlobalNewsFeedItem =
       customDescription: string | null;
       /** Creator user id for posted-by filters. */
       posterUserId: string | null;
+      /** True when posted by Movesbook (super admin, Movesbook staff or admin). */
+      postedByMovesbook: boolean;
       creatorCountry: string | null;
       expiresAt: string | null;
       deletedAt: string | null;
@@ -76,6 +81,8 @@ export type GlobalNewsFeedItem =
       memberCount: number;
       /** Creator user id for posted-by filters. */
       posterUserId: string | null;
+      /** True when posted by Movesbook (super admin, Movesbook staff or admin). */
+      postedByMovesbook: boolean;
       creatorCountry: string | null;
       expiresAt: string | null;
       deletedAt: string | null;
@@ -181,6 +188,7 @@ export async function fetchGlobalNewsFeedItems(
       briefDesc: n.briefDesc,
       internetLink: n.internetLink,
       posterUserId: n.userId ?? null,
+      postedByMovesbook: false,
       creatorCountry: n.userId ? (newsCountryByUserId.get(n.userId) ?? null) : null,
       expiresAt: null,
       deletedAt: null,
@@ -198,6 +206,7 @@ export async function fetchGlobalNewsFeedItems(
       description: a.description,
       customDescription: a.customDescription,
       posterUserId: a.userId ?? null,
+      postedByMovesbook: false,
       creatorCountry: a.user?.country ?? null,
       expiresAt: a.expiresAt ? a.expiresAt.toISOString() : null,
       deletedAt: a.deletedAt ? a.deletedAt.toISOString() : null,
@@ -218,6 +227,7 @@ export async function fetchGlobalNewsFeedItems(
         customDescription: g.customDescription ?? first?.customDescription ?? null,
         memberCount: g._count.items,
         posterUserId: g.userId ?? null,
+        postedByMovesbook: false,
         creatorCountry: g.user?.country ?? null,
         expiresAt: g.expiresAt ? g.expiresAt.toISOString() : null,
         deletedAt: g.deletedAt ? g.deletedAt.toISOString() : null,
@@ -225,6 +235,24 @@ export async function fetchGlobalNewsFeedItems(
       };
     }),
   ];
+
+  // "Posted by movesbook": the creator id is a Movesbook account (super admin = Movesbook staff),
+  // or, when the id does not match, the writer/creator username belongs to one.
+  const movesbook = await getMovesbookPosterIdentity();
+  const movesbookIds = new Set(movesbook.ids);
+  const movesbookUsernames = new Set(movesbook.usernames);
+  const newsWriterById = new Map(
+    newsRows.map((n) => [n.id, (n.writerUsername ?? n.author ?? '').trim().toLowerCase()] as const),
+  );
+  for (const item of items) {
+    const posterName =
+      item.kind === 'news'
+        ? newsWriterById.get(item.id) ?? ''
+        : (item.creatorUsername ?? '').trim().toLowerCase();
+    item.postedByMovesbook =
+      (!!item.posterUserId && movesbookIds.has(item.posterUserId)) ||
+      (!!posterName && movesbookUsernames.has(posterName));
+  }
 
   items.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
   return items;

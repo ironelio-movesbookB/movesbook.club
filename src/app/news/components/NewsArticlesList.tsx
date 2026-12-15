@@ -514,6 +514,8 @@ interface NewsArticlesListProps {
   showGlobalNewsButton?: boolean;
   /** Super admin: toggle Global News flag for an OGP article. */
   onToggleGlobalNews?: (id: string, inGlobalNews: boolean) => void | Promise<void>;
+  /** Super admin “Put in Global” view: list only items in the global feed, as users get it. */
+  globalNewsOnly?: boolean;
   /** Without the toggle: show a read-only globe on items already in the global feed (e.g. club Events Archive). */
   showGlobalNewsStatus?: boolean;
   /** Club admin creator: toggle Share in Movesbook library on an OGP exercise. */
@@ -549,8 +551,6 @@ interface NewsArticlesListProps {
   ) => void;
   /** Club shared OGP News: force single articles only; hide Groups UI. */
   hideOgpGroups?: boolean;
-  /** Start with Single News checked so the default feed is singles only. */
-  preferSingleNewsDefault?: boolean;
   /** Normal user / club member: checkbox reads "Show deleted by me" (own deleted only). */
   showDeletedByMeLabel?: boolean;
   /**
@@ -610,6 +610,7 @@ export default function NewsArticlesList({
   onUpdateOgpNewsGroupSettings,
   showGlobalNewsButton = false,
   onToggleGlobalNews,
+  globalNewsOnly = false,
   showGlobalNewsStatus = false,
   onToggleSharedInMovesbookLibrary,
   showFeaturedControls = false,
@@ -623,7 +624,6 @@ export default function NewsArticlesList({
   onArticleSharedClubIdsChange,
   onArticleClubAudienceModeChange,
   hideOgpGroups = false,
-  preferSingleNewsDefault = false,
   showDeletedByMeLabel = false,
   enableClubGlobalAndOtherClubsToggle = false,
   hideVisibleByThisUserControl = false,
@@ -731,11 +731,13 @@ export default function NewsArticlesList({
   const [showDeletedTemporarily, setShowDeletedTemporarily] = useState(false);
   const [showClubGlobalAndOtherClubs, setShowClubGlobalAndOtherClubs] = useState(false);
   const [showOnlyLiked, setShowOnlyLiked] = useState(false);
-  const [showSingleNews, setShowSingleNews] = useState(
-    () => hideOgpGroups || preferSingleNewsDefault,
-  );
-  /** Exercise OGP: filter to Typology = "Playlist of exercises". */
-  const [showPlaylistExercises, setShowPlaylistExercises] = useState(false);
+  /**
+   * Show / hide checkboxes for each item type: checked = shown, unchecked = hidden.
+   * All start checked, so by default Single News and Groups of News are both displayed.
+   */
+  const [showSingleNews, setShowSingleNews] = useState(true);
+  /** Exercise OGP: show / hide Typology = "Playlist of exercises". */
+  const [showPlaylistExercises, setShowPlaylistExercises] = useState(true);
   /**
    * Super admin (News / Music / Exercises): when on, hide poster filters
    * (View selected / posted by Movesbook / country / me). Also forced on in view-as-user mode.
@@ -746,7 +748,7 @@ export default function NewsArticlesList({
   const [simulationViewer, setSimulationViewer] = useState<OgpSimulationViewer | null>(null);
   /** Skip cancel-clear in simulation onClose when closing right after Apply (onSave → onClose). */
   const simulationJustAppliedRef = useRef(false);
-  const [showGroupsOfNews, setShowGroupsOfNews] = useState(false);
+  const [showGroupsOfNews, setShowGroupsOfNews] = useState(true);
   const [isAddingToGroup, setIsAddingToGroup] = useState(false);
   const [viewSelectedOnly, setViewSelectedOnly] = useState(false);
   const [selectedForGroupIds, setSelectedForGroupIds] = useState<string[]>([]);
@@ -1198,7 +1200,7 @@ export default function NewsArticlesList({
     }
     // Only reset library nav when the selected topic changes, not when topic lists refresh.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- topicNames*/userInsertedTopics used as snapshot for the new activeTopic
-  }, [activeTopic, activeMusicalGenre, isMusic]);
+  }, [activeTopic, activeMusicalGenre, isMusic, globalNewsOnly]);
 
   /** Keep group session in sync when groups are refreshed from the API. */
   useEffect(() => {
@@ -1276,6 +1278,7 @@ export default function NewsArticlesList({
     } else {
       base = pasted.filter((a) => (a.topic ?? 'News') === activeTopic);
     }
+    if (globalNewsOnly) base = base.filter((a) => a.inGlobalNews === true);
 
     const isAllOrDefaultTopic =
       !activeTopic ||
@@ -1324,6 +1327,7 @@ export default function NewsArticlesList({
     isExercise,
     viewerScopedOgpList,
     canEditAsCreator,
+    globalNewsOnly,
   ]);
 
   /**
@@ -1445,16 +1449,16 @@ export default function NewsArticlesList({
         if (excludeExpiredAndDeleted) {
           // Hide soft-deleted and past-expiry OGPs (items with no expiry stay visible).
           list = list.filter((a) => !a.deletedAt && isNotExpired(a));
-        } else {
-          if (showExpired) {
-            list = list.filter(isPastExpired);
-            if (!showDeletedTemporarily) {
-              list = list.filter((a) => !a.deletedAt);
-            }
-          }
-          if (showDeletedTemporarily) {
-            list = list.filter((a) => !!a.deletedAt);
-          }
+        } else if (showExpired || showDeletedTemporarily) {
+          // Each checked box adds its items: Show expired + Show deleted = expired OR deleted.
+          list = list.filter(
+            (a) =>
+              (showExpired && isPastExpired(a) && !a.deletedAt) ||
+              (showDeletedTemporarily && !!a.deletedAt)
+          );
+        } else if (globalNewsOnly) {
+          // Users never get deleted items in the global feed.
+          list = list.filter((a) => !a.deletedAt);
         }
       } else {
         list = list.filter((a) => {
@@ -1560,30 +1564,22 @@ export default function NewsArticlesList({
       return applyArticleFilters(byTopic.filter((a) => !a.isOgpGroup));
     }
 
-    // Both off (or both on) → show all; only Single → singles; only Groups → groups.
-    // Club shared OGP News: always singles only (never groups).
-    // Exercises: Single / Playlist / Groups — Playlist filters typology.
-    const wantSingleArticles = showSingleNews;
-    const wantPlaylistArticles = isExercise && showPlaylistExercises;
-    const wantAnyArticleType = isExercise
-      ? wantSingleArticles || wantPlaylistArticles
-      : wantSingleArticles;
-    const showArticles = hideOgpGroups
-      ? true
-      : wantAnyArticleType || !showGroupsOfNews;
-    const showGroups = hideOgpGroups
-      ? false
-      : showGroupsOfNews || !wantAnyArticleType;
+    // Show / hide: each checked box shows its type, an unchecked box hides it
+    // (Single News, Groups of News; Exercises also Playlist). All unchecked → nothing shown.
+    // hideOgpGroups (club shared OGP News): always singles only, never groups.
+    const typeTogglesActive = !hideOgpGroups;
+    const showSingles = !typeTogglesActive || showSingleNews;
+    const showPlaylists = !typeTogglesActive || !isExercise || showPlaylistExercises;
+    const showArticles = isExercise ? showSingles || showPlaylists : showSingles;
+    const showGroups = typeTogglesActive && showGroupsOfNews;
 
     let articles: ArticlePasted[] = [];
     if (showArticles) {
       let singles = articleBase.filter((a) => !a.isOgpGroup);
-      if (isExercise && (wantSingleArticles || wantPlaylistArticles)) {
-        if (wantSingleArticles && !wantPlaylistArticles) {
-          singles = singles.filter((a) => !isExerciseOgpPlaylistTypology(a.typology));
-        } else if (wantPlaylistArticles && !wantSingleArticles) {
-          singles = singles.filter((a) => isExerciseOgpPlaylistTypology(a.typology));
-        }
+      if (isExercise && !(showSingles && showPlaylists)) {
+        singles = singles.filter((a) =>
+          isExerciseOgpPlaylistTypology(a.typology) ? showPlaylists : showSingles
+        );
       }
       articles = applyArticleFilters(singles);
     }
@@ -1604,6 +1600,7 @@ export default function NewsArticlesList({
         groupSource = groupSource.filter((g) => g.topic.toLowerCase() === selectedSport.toLowerCase());
       }
       groups = groupSource.map(groupToFeedItem);
+      if (globalNewsOnly) groups = groups.filter((a) => a.inGlobalNews === true);
       if (
         enableClubGlobalAndOtherClubsToggle &&
         !showClubGlobalAndOtherClubs &&
@@ -1632,18 +1629,15 @@ export default function NewsArticlesList({
       if (isSuperAdmin) {
         if (excludeExpiredAndDeleted) {
           groups = groups.filter((a) => !a.deletedAt && isNotExpired(a));
+        } else if (showExpired || showDeletedTemporarily) {
+          // Each checked box adds its items: Show expired + Show deleted = expired OR deleted.
+          groups = groups.filter(
+            (a) =>
+              (showExpired && isPastExpired(a) && !a.deletedAt) ||
+              (showDeletedTemporarily && !!a.deletedAt)
+          );
         } else {
-          if (showExpired) {
-            groups = groups.filter(isPastExpired);
-            if (!showDeletedTemporarily) {
-              groups = groups.filter((a) => !a.deletedAt);
-            }
-          }
-          if (showDeletedTemporarily) {
-            groups = groups.filter((a) => !!a.deletedAt);
-          } else if (!showExpired) {
-            groups = groups.filter((a) => !a.deletedAt);
-          }
+          groups = groups.filter((a) => !a.deletedAt);
         }
       } else {
         groups = groups.filter((a) => {
@@ -1719,6 +1713,7 @@ export default function NewsArticlesList({
     showSharedInMovesbookLibraryOnly,
     ogpAudienceScope,
     isVisibleByThisUserActive,
+    globalNewsOnly,
   ]);
 
   const sorted = useMemo(() => {
@@ -1872,8 +1867,18 @@ export default function NewsArticlesList({
         intervalRows: g.intervalRows,
         sponsorCols: maxSponsorCols(g.sponsors),
       })),
+      // Featured News and News Headlines (2 columns each) open every page's first row.
+      (showFeaturedHero ? 2 : 0) + (showHeadlinesPanel ? 2 : 0),
     );
-  }, [showSponsors, feedSponsorGroups, gridSorted, rowsPerPage, effectiveCardsPerRow]);
+  }, [
+    showSponsors,
+    feedSponsorGroups,
+    gridSorted,
+    rowsPerPage,
+    effectiveCardsPerRow,
+    showFeaturedHero,
+    showHeadlinesPanel,
+  ]);
 
   // Headlines expanded view: Top Stories stay fixed; toolbar paginates the list below.
   const headlinesListCount = Math.max(0, headlinesArticles.length - TOP_STORIES_COUNT);
@@ -2028,7 +2033,7 @@ export default function NewsArticlesList({
     !!(adminContext ? localStorage.getItem('adminToken') : localStorage.getItem('token'));
 
   const renderArticleActions = useCallback(
-    (a: ArticlePasted, opts?: { dense?: boolean }) => {
+    (a: ArticlePasted, opts?: { dense?: boolean; singleRow?: boolean }) => {
       const canEdit = canEditAsCreator(a);
       const canManage = canDeleteOgp || canEdit;
       return (
@@ -2139,6 +2144,7 @@ export default function NewsArticlesList({
           }
           showMbInsteadOfDelete={!!a.createdBySuperAdmin && !canManage}
           dense={opts?.dense}
+          singleRow={opts?.singleRow}
         />
       );
     },
@@ -2364,6 +2370,7 @@ export default function NewsArticlesList({
                     setCurrentPage(1);
                   }}
                   className="w-4 h-4 rounded border-gray-400 accent-green-600 disabled:cursor-not-allowed"
+                  title={`Show or hide ${singleLabel}`}
                   aria-label={singleLabel}
                 />
                 <span className="text-sm text-gray-900 whitespace-nowrap">{singleLabel}</span>
@@ -2378,6 +2385,7 @@ export default function NewsArticlesList({
                       setCurrentPage(1);
                     }}
                     className="w-4 h-4 rounded border-gray-400 accent-green-600"
+                    title="Show or hide Playlist"
                     aria-label="Playlist"
                   />
                   <span className="text-sm text-gray-900 whitespace-nowrap">Playlist</span>
@@ -2393,6 +2401,7 @@ export default function NewsArticlesList({
                       setCurrentPage(1);
                     }}
                     className="w-4 h-4 rounded border-gray-400 accent-green-600"
+                    title={`Show or hide ${groupsLabel}`}
                     aria-label={groupsLabel}
                   />
                   <span className="text-sm text-gray-900 whitespace-nowrap">{groupsLabel}</span>
@@ -2535,9 +2544,9 @@ export default function NewsArticlesList({
                     <button
                       type="button"
                       onClick={() => {
+                        // Add-to-group mode lists singles on its own path; keep the user's
+                        // Single / Groups show-hide choices for when they exit.
                         setIsAddingToGroup(true);
-                        setShowSingleNews(true);
-                        setShowGroupsOfNews(false);
                         setViewSelectedOnly(false);
                         setSelectedForGroupIds([]);
                         setViewingOgpGroup(null);
@@ -3086,8 +3095,17 @@ export default function NewsArticlesList({
         <div className="p-4 min-h-0 flex flex-col">
           {filtered.length === 0 && !showFeaturedHero && !showHeadlinesPanel && !viewingHeadlines && !showSponsors ? (
             <p className="text-sm text-gray-500">
-              {viewingOgpGroup
+              {!viewingOgpGroup &&
+              !isAddingToGroup &&
+              !hideOgpGroups &&
+              !showSingleNews &&
+              !showGroupsOfNews &&
+              !(isExercise && showPlaylistExercises)
+                ? `${singleLabel} and ${groupsLabel} are hidden. Tick one of them to show it.`
+                : viewingOgpGroup
                 ? `No ${ogpLabel} in group "${viewingOgpGroup.name}".`
+                : globalNewsOnly
+                ? 'No OGP News put in Global here. Use the globe icon on a news item to add it.'
                 : activeTopic === ALL_TOPICS
                 ? t('news_no_articles_all')
                 : activeTopic === ALL_USER_SECTORS
@@ -3701,13 +3719,18 @@ export default function NewsArticlesList({
                         }}
                         disabled={superAdminReadOnlyOgpActions}
                         className="flex items-center justify-center w-6 h-6 min-w-[24px] rounded border border-gray-200 bg-gray-50 text-gray-600 hover:bg-gray-100 hover:border-gray-300 transition-colors shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
-                        title={expandedArticleIds.has(a.id) ? 'Show less (2 rows)' : 'Show full text'}
+                        title={
+                          expandedArticleIds.has(a.id)
+                            ? 'Full description shown (scroll). Click to show 2 rows'
+                            : 'Short description (2 rows). Click to show the full description'
+                        }
                         aria-label={expandedArticleIds.has(a.id) ? 'Collapse text' : 'Expand to full text'}
                       >
+                        {/* Icon shows the current state: eye-off = short (default), eye = full description. */}
                         {expandedArticleIds.has(a.id) ? (
-                          <EyeOff className="w-3.5 h-3.5" />
-                        ) : (
                           <Eye className="w-3.5 h-3.5" />
+                        ) : (
+                          <EyeOff className="w-3.5 h-3.5" />
                         )}
                       </button>
                       <button
