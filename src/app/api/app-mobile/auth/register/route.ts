@@ -55,24 +55,10 @@ export async function POST(req: Request) {
       );
     }
 
-    const result = await registerMobileUser(parsed.data);
-    return NextResponse.json({
-      token: result.token,
-      accessToken: result.token,
-      user: result.user,
-      message: 'Account created.',
-    });
+    const result = await registerMobileUser(req, parsed.data);
+    return NextResponse.json(result.body, { status: result.status });
   } catch (err) {
-    const raw = err instanceof Error ? err.message : 'Registration failed.';
-    const message =
-      /econnrefused|can't reach database|timed out/i.test(raw)
-        ? 'Database unavailable. Please try again later.'
-        : raw;
-    const status = message.includes('already exists')
-      ? 409
-      : /Database unavailable/i.test(message)
-        ? 503
-        : 500;
-    return NextResponse.json({ error: message }, { status });
+    console.error('[app-mobile register]', err);
+    return NextResponse.json({ error: 'Registration failed.' }, { status: 500 });
   }
 }

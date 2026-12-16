@@ -3,7 +3,10 @@ import { loginMobileUser } from '@/lib/app-settings/mobileAuth';
 
 export const dynamic = 'force-dynamic';
 
-/** Mobile app (FitAI Coach) end-user login: { identifier, password } → JWT. */
+/**
+ * Mobile app (FitAI Coach) login: { identifier, password } → website JWT.
+ * Same accounts as the desktop site (forwards to /api/auth/login).
+ */
 export async function POST(req: Request) {
   const body = await req.json().catch(() => ({}));
   const identifier = typeof body.identifier === 'string' ? body.identifier.trim() : '';
@@ -17,18 +20,10 @@ export async function POST(req: Request) {
   }
 
   try {
-    const result = await loginMobileUser(identifier, password);
-    return NextResponse.json({
-      token: result.token,
-      accessToken: result.token,
-      user: result.user,
-    });
+    const result = await loginMobileUser(req, identifier, password);
+    return NextResponse.json(result.body, { status: result.status });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Login failed.';
-    const isAuth = message.toLowerCase().includes('invalid');
-    return NextResponse.json(
-      { error: isAuth ? message : 'Login failed.' },
-      { status: isAuth ? 401 : 500 }
-    );
+    console.error('[app-mobile login]', err);
+    return NextResponse.json({ error: 'Login failed.' }, { status: 500 });
   }
 }

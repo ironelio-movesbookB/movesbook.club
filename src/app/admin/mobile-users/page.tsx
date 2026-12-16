@@ -8,8 +8,8 @@ import { appSettingsFetch } from '@/lib/app-settings/client';
 
 /**
  * Super Admin → Movesbook Apps → Mobile users.
- * Accounts registered in the FitAI Coach mobile app (MySQL `app_mobile_users`),
- * listed separately from the website's Registered users.
+ * Website accounts that were registered from the FitAI Coach mobile app
+ * (registrationMode "mobile"). They log in on both the app and the desktop site.
  */
 
 type MobileUser = {
@@ -32,6 +32,13 @@ type ListResponse = {
   pageSize: number;
   users: MobileUser[];
   countsByType: Record<string, number>;
+  legacyPending: number;
+};
+
+type MigrationReport = {
+  migrated: number;
+  failed: { username: string; email: string; reason: string }[];
+  remaining: number;
 };
 
 const TYPE_TABS = [
@@ -110,6 +117,32 @@ export default function AdminMobileUsersPage() {
     if (ready) void load();
   }, [ready, load]);
 
+  const [migrating, setMigrating] = useState(false);
+  const [migration, setMigration] = useState<MigrationReport | null>(null);
+
+  const migrateLegacy = async () => {
+    if (
+      !window.confirm(
+        'Move all older mobile-only accounts into website accounts? Passwords, sports and registration dates are kept.',
+      )
+    ) {
+      return;
+    }
+    setMigrating(true);
+    setError('');
+    try {
+      const res = await appSettingsFetch('/api/admin/app-mobile-users/migrate', { method: 'POST' });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || 'Migration failed');
+      setMigration(json as MigrationReport);
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Migration failed');
+    } finally {
+      setMigrating(false);
+    }
+  };
+
   if (!ready) return null;
 
   const counts = data?.countsByType || {};
@@ -125,11 +158,45 @@ export default function AdminMobileUsersPage() {
         <div>
           <h1 className="text-xl font-semibold text-gray-900">Mobile users</h1>
           <p className="text-sm text-gray-500">
-            Accounts registered in the FitAI Coach mobile app. These are separate from the
-            website&apos;s Registered users.
+            Accounts registered from the FitAI Coach mobile app. They are normal website accounts:
+            they log in on the app and on the desktop site, and also appear in Registered users
+            (Mode: mobile).
           </p>
         </div>
       </div>
+
+      {data && data.legacyPending > 0 ? (
+        <div className="mb-4 flex flex-wrap items-center gap-3 rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <span className="flex-1">
+            {data.legacyPending} older mobile-only account{data.legacyPending === 1 ? '' : 's'} not
+            yet moved into website accounts. They are moved automatically when the user logs in
+            from the app, or all at once here.
+          </span>
+          <button
+            type="button"
+            onClick={migrateLegacy}
+            disabled={migrating}
+            className="rounded-md bg-amber-600 px-3 py-1.5 font-medium text-white hover:bg-amber-700 disabled:opacity-50"
+          >
+            {migrating ? 'Moving…' : 'Move now'}
+          </button>
+        </div>
+      ) : null}
+
+      {migration ? (
+        <div className="mb-4 rounded-md border border-gray-200 bg-white px-4 py-3 text-sm text-gray-700">
+          Moved {migration.migrated} account{migration.migrated === 1 ? '' : 's'}.
+          {migration.failed.length ? (
+            <ul className="mt-2 list-disc pl-5 text-red-700">
+              {migration.failed.map((f) => (
+                <li key={f.username}>
+                  {f.username} ({f.email}): {f.reason}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
         {TYPE_TABS.map((tab) => {
