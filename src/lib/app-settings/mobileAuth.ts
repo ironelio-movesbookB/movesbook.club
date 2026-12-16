@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 
 /**
@@ -209,4 +210,75 @@ export async function loginMobileUser(identifier: string, password: string) {
     throw new Error('Invalid email/username or password.');
   }
   return { token: signMobileToken(user), user: publicUser(user) };
+}
+
+/* ------------------------------------------------------------------ */
+/* Super Admin → Movesbook Apps → Mobile users (read-only list)        */
+/* ------------------------------------------------------------------ */
+
+export const MOBILE_USER_TYPES = ALLOWED_TYPES;
+
+export type MobileUserListItem = PublicMobileUser & {
+  firstName: string | null;
+  surname: string | null;
+  gender: string | null;
+  createdAt: string;
+};
+
+export type MobileUserList = {
+  total: number;
+  page: number;
+  pageSize: number;
+  users: MobileUserListItem[];
+  /** Count per user type over the whole table (ignores the type filter, keeps search). */
+  countsByType: Record<string, number>;
+};
+
+/** Paged list of mobile accounts for the super admin. Never returns password hashes. */
+export async function listMobileUsers(opts: {
+  q?: string;
+  type?: string;
+  page?: number;
+  pageSize?: number;
+}): Promise<MobileUserList> {
+  await ensureMobileUsersTable();
+  const page = Math.max(1, Math.floor(opts.page || 1));
+  const pageSize = Math.min(100, Math.max(1, Math.floor(opts.pageSize || 25)));
+  const q = (opts.q || '').trim();
+  const type = (ALLOWED_TYPES as readonly string[]).includes(opts.type || '') ? opts.type! : '';
+
+  const searchSql = q
+    ? Prisma.sql`(name LIKE ${`%${q}%`} OR username LIKE ${`%${q}%`} OR email LIKE ${`%${q}%`})`
+    : Prisma.sql`1 = 1`;
+  const typeSql = type ? Prisma.sql`user_type = ${type}` : Prisma.sql`1 = 1`;
+
+  const [countRows, typeRows, rows] = await Promise.all([
+    prisma.$queryRaw<{ n: bigint }[]>`
+      SELECT COUNT(*) AS n FROM app_mobile_users WHERE ${searchSql} AND ${typeSql}`,
+    prisma.$queryRaw<{ user_type: string; n: bigint }[]>`
+      SELECT user_type, COUNT(*) AS n FROM app_mobile_users WHERE ${searchSql} GROUP BY user_type`,
+    prisma.$queryRaw<(MobileUserRow & { created_at: Date })[]>`
+      SELECT id, name, username, email, user_type, country, sports, first_name, surname, gender, created_at
+      FROM app_mobile_users
+      WHERE ${searchSql} AND ${typeSql}
+      ORDER BY created_at DESC
+      LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`,
+  ]);
+
+  const countsByType: Record<string, number> = Object.fromEntries(ALLOWED_TYPES.map((t) => [t, 0]));
+  for (const r of typeRows) countsByType[r.user_type] = Number(r.n);
+
+  return {
+    total: Number(countRows[0]?.n ?? 0),
+    page,
+    pageSize,
+    countsByType,
+    users: rows.map((r) => ({
+      ...publicUser(r),
+      firstName: r.first_name,
+      surname: r.surname,
+      gender: r.gender,
+      createdAt: new Date(r.created_at).toISOString(),
+    })),
+  };
 }

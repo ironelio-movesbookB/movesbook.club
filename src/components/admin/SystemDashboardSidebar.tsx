@@ -136,7 +136,7 @@ const SystemDashboardSidebarContent = ({ isOpen, onToggle }: SystemDashboardSide
     technical: false,
     general: false,
     management: false,
-    apps: !!pathname?.startsWith('/admin/app-settings'),
+    apps: !!pathname?.startsWith('/admin/app-settings') || !!pathname?.startsWith('/admin/mobile-users'),
     countries: false,
     operative: !!pathname?.startsWith('/admin/subjects'),
     passwords: false,
@@ -631,6 +631,8 @@ const SystemDashboardSidebarContent = ({ isOpen, onToggle }: SystemDashboardSide
             { label: 'Marketing', href: '/admin/app-settings/marketing' }
           ]
         },
+        // Accounts created in the FitAI Coach mobile app (app_mobile_users).
+        { label: 'Mobile users', icon: Users, href: '/admin/mobile-users' },
         { label: 'Subscription setting' },
         { label: 'Html editor for app' },
         { label: 'Terms & Conditions' },
