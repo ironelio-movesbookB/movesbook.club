@@ -1,9 +1,11 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
     Bell,
+    BookmarkPlus,
     FileText,
     Heart,
     Home,
@@ -12,6 +14,7 @@ import {
     MessageCircle,
     PlayCircle
 } from "lucide-react";
+import MubAddCurrentPageModal from "@/components/mub/MubAddCurrentPageModal";
 
 
 type HeaderBarProps = {
@@ -26,6 +29,16 @@ export default function HeaderBar({
 }: HeaderBarProps) {
     const pathname = usePathname() || '/';
     const faqHref = `/faqs/current-page?url=${encodeURIComponent(pathname)}`;
+    const [mubTarget, setMubTarget] = useState<{ url: string; name: string } | null>(null);
+
+    /** "Put in MUB": current URL (with query) and a suggested button name. */
+    const openPutInMub = () => {
+        const url = `${window.location.pathname}${window.location.search}`;
+        const heading = (document.querySelector('main h1') ?? document.querySelector('h1'))?.textContent?.trim();
+        const lastSegment = pathname.split('/').filter(Boolean).pop() ?? '';
+        const fallback = lastSegment.replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+        setMubTarget({ url, name: heading || fallback });
+    };
 
     return (
         <div className="h-[120px] w-full bg-[#eeeeee] border-b border-gray-400 flex items-center justify-between px-4 z-10">
@@ -34,11 +47,19 @@ export default function HeaderBar({
                     🕘
                 </div>
                 <div className="flex flex-col gap-2">
-                    <div
-                        className="h-[40px] w-[220px] bg-[#b8bbd2] rounded px-3 flex items-center text-blue-900 text-[14px] overflow-hidden whitespace-nowrap text-ellipsis"
-                        title={pathname}
-                    >
-                        {pathname}
+                    <div className="h-[40px] w-[220px] bg-[#b8bbd2] rounded pl-3 pr-1 flex items-center gap-1 text-blue-900 text-[14px]">
+                        <span className="min-w-0 flex-1 overflow-hidden whitespace-nowrap text-ellipsis" title={pathname}>
+                            {pathname}
+                        </span>
+                        <button
+                            type="button"
+                            onClick={openPutInMub}
+                            title="Put this page in MUB"
+                            aria-label="Put this page in MUB"
+                            className="shrink-0 rounded p-1 text-red-700 hover:bg-white/60"
+                        >
+                            <BookmarkPlus size={20} />
+                        </button>
                     </div>
                     <div className="flex gap-2">
                         <div className="h-[28px] px-3 bg-green-600 text-white rounded flex items-center text-[12px]">
@@ -92,6 +113,13 @@ export default function HeaderBar({
                 <Info size={22} className="text-blue-500" />
                 <FileText size={22} />
             </div>
+
+            <MubAddCurrentPageModal
+                open={mubTarget !== null}
+                onClose={() => setMubTarget(null)}
+                url={mubTarget?.url ?? pathname}
+                suggestedName={mubTarget?.name ?? ''}
+            />
         </div>
     );
 }
