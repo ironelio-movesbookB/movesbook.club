@@ -2,10 +2,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import {
   fetchListprice,
   fetchPackageByListprice,
+  fetchPackageSlots,
   fetchPricelistOptions,
   fetchSpecialServices,
   getAuthorizedContext,
   normalizePackageCost,
+  parsePackageSlot,
   sanitizePackageFeature,
   text,
   upsertPackage
@@ -17,6 +19,7 @@ export const dynamic = 'force-dynamic';
  * Subscription package (services + put_table + package name) and Package features (rich text)
  * of a single list price. Legacy: clubsetting_typology_subscription_package /
  * clubsetting_subscription_package_features.
+ * A list price can have up to 3 Special Packages: `slot` (query/body) = 1, 2 or 3 (default 1).
  */
 export async function GET(request: NextRequest) {
   try {
@@ -25,6 +28,7 @@ export async function GET(request: NextRequest) {
 
     const listpriceId = text(request.nextUrl.searchParams.get('listpriceId'));
     if (!listpriceId) return NextResponse.json({ error: 'Invalid list price id' }, { status: 400 });
+    const slot = parsePackageSlot(request.nextUrl.searchParams.get('slot'));
 
     const listprice = await fetchListprice(context, listpriceId);
     if (!listprice) {
@@ -34,8 +38,9 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const [pkg, services, pricelistOptions] = await Promise.all([
-      fetchPackageByListprice(context, listpriceId),
+    const [pkg, slots, services, pricelistOptions] = await Promise.all([
+      fetchPackageByListprice(context, listpriceId, slot),
+      fetchPackageSlots(context, listpriceId),
       fetchSpecialServices(context),
       fetchPricelistOptions(context)
     ]);
@@ -51,6 +56,7 @@ export async function GET(request: NextRequest) {
       listprice,
       pricelistOptions,
       package: { ...pkg, packageFeature: sanitizePackageFeature(pkg.packageFeature) },
+      slots,
       services: sortedServices
     });
   } catch (error) {
@@ -85,13 +91,18 @@ export async function PUT(request: NextRequest) {
       );
     }
 
-    await upsertPackage(context, listpriceId, {
-      package_name: text(body.packageName).slice(0, 255),
-      package_cost: packageCost,
-      put_table: body.putTable ? 'Y' : 'N',
-      service_ids: serviceIds.join(','),
-      view_order: viewOrder.map((id, index) => `${id}:${index + 1}`).join(',')
-    });
+    await upsertPackage(
+      context,
+      listpriceId,
+      {
+        package_name: text(body.packageName).slice(0, 255),
+        package_cost: packageCost,
+        put_table: body.putTable ? 'Y' : 'N',
+        service_ids: serviceIds.join(','),
+        view_order: viewOrder.map((id, index) => `${id}:${index + 1}`).join(',')
+      },
+      parsePackageSlot(body.slot)
+    );
 
     return NextResponse.json({ success: true, message: 'Updated successfully.' });
   } catch (error) {
@@ -116,15 +127,21 @@ export async function PATCH(request: NextRequest) {
 
     if (Array.isArray(body.viewOrder) && body.packageFeature === undefined) {
       const viewOrder: string[] = body.viewOrder.map((id: unknown) => text(id)).filter(Boolean);
-      await upsertPackage(context, listpriceId, {
-        view_order: viewOrder.map((id, index) => `${id}:${index + 1}`).join(',')
-      });
+      await upsertPackage(
+        context,
+        listpriceId,
+        { view_order: viewOrder.map((id, index) => `${id}:${index + 1}`).join(',') },
+        parsePackageSlot(body.slot)
+      );
       return NextResponse.json({ success: true, message: 'Order saved.' });
     }
 
-    await upsertPackage(context, listpriceId, {
-      package_feature: sanitizePackageFeature(body.packageFeature)
-    });
+    await upsertPackage(
+      context,
+      listpriceId,
+      { package_feature: sanitizePackageFeature(body.packageFeature) },
+      parsePackageSlot(body.slot)
+    );
 
     return NextResponse.json({ success: true, message: 'Package features saved successfully.' });
   } catch (error) {
