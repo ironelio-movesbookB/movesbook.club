@@ -70,6 +70,19 @@ export async function getCountryLanguageIdForUserIds(userIds: string[]): Promise
   const countriesTable = await findExistingTable(['countries', 'country']);
   if (!usersTable || !countriesTable) return null;
 
+  const [userColumns, countryColumns] = await Promise.all([
+    getTableColumns(usersTable),
+    getTableColumns(countriesTable),
+  ]);
+  if (
+    !userColumns.has('id') ||
+    !userColumns.has('country_id') ||
+    !countryColumns.has('id') ||
+    !countryColumns.has('country_lang_id')
+  ) {
+    return null;
+  }
+
   const userPlaceholders = userIds.map(() => '?').join(',');
   const rows = await prisma.$queryRawUnsafe<{ country_lang_id: number | string | null }[]>(
     `SELECT c.country_lang_id

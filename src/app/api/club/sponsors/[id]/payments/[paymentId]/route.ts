@@ -18,6 +18,9 @@ export async function PATCH(request: NextRequest, { params }: Ctx) {
     const { id, paymentId } = await params;
     const body = await request.json().catch(() => ({}));
     let sponsor;
+    let receiptNumber: string | undefined;
+    let emailSent: boolean | undefined;
+    let emailError: string | undefined;
     if (body?.settleMode === 'whole' || body?.settleMode === 'partial' || body?.settleMode === 'unpaid') {
       let operatorUsername =
         typeof body.operatorUsername === 'string' ? body.operatorUsername.trim() : '';
@@ -37,20 +40,24 @@ export async function PATCH(request: NextRequest, { params }: Ctx) {
           /* keep empty */
         }
       }
-      sponsor = await settlePayment(auth.ws, id, paymentId, {
+      const settled = await settlePayment(auth.ws, id, paymentId, {
         mode: body.settleMode,
         paidAmount: body.paidAmount,
         payMode: body.payMode,
         annotations: body.annotations,
         operatorUsername,
         paymentDate: body.paymentDate,
-      });
+      }, auth.userId);
+      sponsor = settled.sponsor;
+      receiptNumber = settled.receiptNumber;
+      emailSent = settled.emailSent;
+      emailError = settled.emailError;
     } else if (typeof body?.paid === 'boolean') {
       sponsor = await setPaymentPaid(auth.ws, id, paymentId, body.paid);
     } else {
       sponsor = await savePayment(auth.ws, id, body ?? {}, paymentId);
     }
-    return NextResponse.json({ sponsor });
+    return NextResponse.json({ sponsor, receiptNumber, emailSent, emailError });
   } catch (error) {
     return sponsorErrorResponse(error, 'PATCH /api/club/sponsors/[id]/payments/[paymentId]');
   }

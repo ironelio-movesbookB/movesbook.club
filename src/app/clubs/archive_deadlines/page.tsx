@@ -613,19 +613,21 @@ function ArchiveDeadlinesPageInner() {
             );
             return;
           }
-          // Sponsoring IN — open sponsor payment form (not a procedure payment route).
           if (row.procedureType === 'sponsor_advertising') {
             const sponsorId = String((row as { sponsorId?: string }).sponsorId || '');
             const paymentId = String(
               (row as { sponsorPaymentId?: string }).sponsorPaymentId || '',
             );
-            if (sponsorId) {
+            if (sponsorId && paymentId) {
+              router.push(
+                `/clubs/marketing/sponsors/${encodeURIComponent(sponsorId)}/payment/${encodeURIComponent(paymentId)}`,
+              );
+            } else if (sponsorId) {
               const qs = paymentId ? `?pay=${encodeURIComponent(paymentId)}` : '';
               router.push(`/clubs/marketing/sponsors/${encodeURIComponent(sponsorId)}${qs}`);
-              return;
             }
+            return;
           }
-          // ADV purchase OUT — pay from Expense Planned Advertisings branch.
           if (row.procedureType === 'adv_space_purchase') {
             router.push('/clubs/expense_dead_line');
             return;

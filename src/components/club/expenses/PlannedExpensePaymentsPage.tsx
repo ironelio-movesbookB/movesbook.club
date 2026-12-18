@@ -439,7 +439,9 @@ export default function PlannedExpensePaymentsPage() {
         chartCategories = [chartBranch];
       } else {
         const hasDirectExpenses = visibleRecords.some(
-          (record) => record.categoryId === chartBranch.id,
+          (record) =>
+            (record.expenseDirection ?? 'OUT') === 'OUT' &&
+            record.categoryId === chartBranch.id,
         );
         chartCategories = [
           ...(hasDirectExpenses ? [chartBranch] : []),
@@ -456,10 +458,12 @@ export default function PlannedExpensePaymentsPage() {
         chartSubBranchId === 'all' &&
         category.id === chartBranch.id &&
         category.children.length > 0;
-      const rows = visibleRecords.filter((record) =>
-        isDirectParentSlice
-          ? record.categoryId === category.id
-          : recordMatchesCategory(record, category),
+      const rows = visibleRecords.filter(
+        (record) =>
+          (record.expenseDirection ?? 'OUT') === 'OUT' &&
+          (isDirectParentSlice
+            ? record.categoryId === category.id
+            : recordMatchesCategory(record, category)),
       );
       if (rows.length === 0) return [];
       return [{
@@ -472,7 +476,9 @@ export default function PlannedExpensePaymentsPage() {
     });
   }, [categories, visibleRecords, chartBranch, chartSubBranches, chartSubBranchId]);
   const monthlyChartData = useMemo(() => {
-    const category = categories.find((item) => item.id === monthlyBranchId);
+    const category = flattenCategories(categories).find(
+      (item) => item.id === monthlyBranchId,
+    );
     if (!category || !appliedRange.fromDate || !appliedRange.toDate) return [];
 
     const firstMonth = appliedRange.fromDate.slice(0, 7);
@@ -497,6 +503,7 @@ export default function PlannedExpensePaymentsPage() {
       const cost = visibleRecords
         .filter(
           (record) =>
+            (record.expenseDirection ?? 'OUT') === 'OUT' &&
             record.recordDate.slice(0, 7) === key &&
             recordMatchesCategory(record, category),
         )
@@ -511,7 +518,9 @@ export default function PlannedExpensePaymentsPage() {
     }
     return months;
   }, [categories, monthlyBranchId, appliedRange, visibleRecords, expenseChartData]);
-  const monthlyBranch = categories.find((item) => item.id === monthlyBranchId);
+  const monthlyBranch = flattenCategories(categories).find(
+    (item) => item.id === monthlyBranchId,
+  );
   const displayedChartData =
     showInMonths && monthlyBranch ? monthlyChartData : expenseChartData;
   const chartIsMonthly = showInMonths && Boolean(monthlyBranch);
@@ -520,6 +529,7 @@ export default function PlannedExpensePaymentsPage() {
     return visibleRecords
       .filter(
         (record) =>
+          (record.expenseDirection ?? 'OUT') === 'OUT' &&
           record.recordDate.slice(0, 7) === selectedMonthKey &&
           recordMatchesCategory(record, monthlyBranch),
       )

@@ -1540,7 +1540,6 @@ export default function ServicePaymentForm({
                 autoComplete="off"
                 className={`h-10 min-w-0 ${procedureHighlightInputClass}`}
                 style={{ backgroundColor: "#fff984" }}
-                readOnly={isExpensePayment}
                 value={amountPaid}
                 onChange={(e) => handleAmountPaidChange(e.target.value)}
                 onBlur={(e) => handleAmountPaidBlur(e.target.value)}
@@ -1695,13 +1694,24 @@ export default function ServicePaymentForm({
                     <button
                       type="button"
                       onClick={() => {
+                        if (!description.trim()) {
+                          setMemberReceiptError("Description is required for a member or employee payment.");
+                          return;
+                        }
+                        const receiptAmount = paidAmount;
+                        if (receiptAmount <= 0) {
+                          setMemberReceiptError("Enter an amount received greater than zero.");
+                          return;
+                        }
+                        setMemberReceiptError("");
+                        setMemberReceiptError("");
                         const opened = printAcceptanceReceipt({
                           clubName: options.clubName,
                           clubAddress: options.clubAddress,
                           clubCity: options.clubCity,
                           clubVatNumber: options.clubVatNumber,
                           recipientName: purchase.memberName,
-                          amount: paidAmount || selectedTotalRest,
+                          amount: receiptAmount,
                           language: options.receiptLanguage,
                           paymentDate,
                           description,
@@ -1714,11 +1724,11 @@ export default function ServicePaymentForm({
                           totalAmount: purchase.value,
                           residualAmount: Math.max(
                             0,
-                            totalRest - (paidAmount || selectedTotalRest),
+                            totalRest - receiptAmount,
                           ),
                         });
                         if (!opened) {
-                          setMemberReceiptError("Allow pop-ups to print the receipt for signature.");
+                          setMemberReceiptError("Could not open the receipt print dialog. Please try again.");
                         }
                       }}
                       className="h-9 rounded bg-teal-700 px-3 text-sm font-medium text-white hover:bg-teal-800"
