@@ -6,6 +6,12 @@ import { prisma } from '@/lib/prisma';
 import { getServerPublicDir } from '@/lib/serverPublicDir';
 import { toMediaApiPath } from '@/lib/uploadMediaUrl';
 import { sendIonosEmail } from '@/lib/ionosEmail';
+import { findPublicOrg } from '@/lib/club/publicOrg';
+import { clubAdminLanguage } from '@/lib/club/clubAdminLanguage';
+import { fetchTaxDocumentClubSettings, updateTaxDocumentCounter } from '@/lib/club/otherSettingsReader';
+import { buildTaxDocumentDefaults } from '@/lib/procedures/taxDocumentDefaults';
+import { buildReceiptPdf, receiptPdfFilename, type ReceiptPdfData } from '@/lib/procedures/receiptPdfMail';
+import { payModeLabel } from '@/lib/procedures/payModes';
 import {
   DEFAULT_SPONSOR_HOMEPAGE,
   SPONSOR_IMAGE_EXTENSIONS,
@@ -145,6 +151,9 @@ export async function ensureSponsorTables(): Promise<void> {
   await ensureColumn('org_sponsor_payments', `operator_username VARCHAR(191) NOT NULL DEFAULT ''`);
   await ensureColumn('org_sponsor_payments', `annotations TEXT NULL`);
   await ensureColumn('org_sponsor_payments', `amount_paid DECIMAL(12,2) NOT NULL DEFAULT 0`);
+  await ensureColumn('org_sponsor_payments', `receipt_number VARCHAR(64) NULL`);
+  await ensureColumn('org_sponsor_payments', `receipt_sent_at DATETIME NULL`);
+  await ensureColumn('org_sponsor_payments', `receipt_amount DECIMAL(12,2) NULL`);
   await ensureColumn('org_sponsors', `homepage_json TEXT NULL`);
   tablesReady = true;
 }
@@ -276,6 +285,9 @@ type PaymentRow = {
   pay_mode?: string | null;
   operator_username?: string | null;
   annotations?: string | null;
+  receipt_number?: string | null;
+  receipt_amount?: unknown;
+  receipt_sent_at?: Date | string | null;
   created_at: Date;
 };
 
@@ -317,8 +329,18 @@ function toPayment(r: PaymentRow): SponsorPayment {
     payMode: r.pay_mode ?? '',
     operatorUsername: r.operator_username ?? '',
     annotations: r.annotations ?? '',
+    receiptNumber: r.receipt_number ?? null,
+    receiptSentAt: r.receipt_sent_at ? new Date(r.receipt_sent_at).toISOString() : null,
     createdAt: r.created_at.toISOString(),
   };
+}
+
+function escapeEmailHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 }
 
 function toSponsor(r: SponsorRow, contractRows: ContractRow[], paymentRows: PaymentRow[]): Sponsor {
@@ -817,8 +839,14 @@ export async function settlePayment(
   sponsorId: string,
   paymentId: string,
   input: SettlePaymentInput,
-): Promise<Sponsor> {
-  await getSponsorRow(ws, sponsorId);
+  operatorUserId?: string,
+): Promise<{
+  sponsor: Sponsor;
+  receiptNumber?: string;
+  emailSent?: boolean;
+  emailError?: string;
+}> {
+  const sponsor = await getSponsorRow(ws, sponsorId);
   const payment = await getPaymentRow(sponsorId, paymentId);
 
   if (input.mode === 'unpaid') {
@@ -828,37 +856,39 @@ export async function settlePayment(
        WHERE id = ?`,
       paymentId,
     );
-    return getSponsor(ws, sponsorId);
+    await prisma.$executeRawUnsafe(
+      `UPDATE org_sponsor_payments
+       SET receipt_number = NULL, receipt_amount = NULL, receipt_sent_at = NULL
+       WHERE id = ?`,
+      paymentId,
+    );
+    return { sponsor: await getSponsor(ws, sponsorId) };
   }
 
   const payMode = str(input.payMode, 64);
   if (!payMode) throw new SponsorError('Select the payment method', 400);
+  const recipientEmail = sponsor.email.trim();
+  if (operatorUserId && !recipientEmail) {
+    throw new SponsorError('Add an email address to the sponsor profile before recording this payment', 400);
+  }
   const annotations = str(input.annotations, 2000);
   const operatorUsername = str(input.operatorUsername, 191);
   const paymentDate = ymd(input.paymentDate) || todayYmd();
   const total = Number(payment.amount) || 0;
   const alreadyPaid = Number(payment.amount_paid) || 0;
-
-  if (input.mode === 'whole') {
-    await prisma.$executeRawUnsafe(
-      `UPDATE org_sponsor_payments
-       SET amount_paid = ?, paid_at = ?, pay_mode = ?, operator_username = ?, annotations = ?,
-           note = CASE WHEN note = '' THEN 'Sponsoring' ELSE note END
-       WHERE id = ?`,
-      total,
-      paymentDate,
-      payMode,
-      operatorUsername,
-      annotations || null,
-      paymentId,
-    );
-    return getSponsor(ws, sponsorId);
+  const remaining = Math.max(0, Math.round((total - alreadyPaid) * 100) / 100);
+  const paidAmount = input.mode === 'whole' ? remaining : money(input.paidAmount);
+  if (paidAmount <= 0) throw new SponsorError('Enter the amount paid', 400);
+  if (paidAmount > remaining) {
+    throw new SponsorError('The amount paid cannot exceed the remaining deadline balance', 400);
   }
-
-  const payMore = money(input.paidAmount);
-  if (payMore <= 0) throw new SponsorError('Enter the amount paid', 400);
-  const nextPaid = Math.min(total, Math.round((alreadyPaid + payMore) * 100) / 100);
-  const fullyPaid = nextPaid >= total - 0.001;
+  const nextPaid = Math.min(total, Math.round((alreadyPaid + paidAmount) * 100) / 100);
+  const receiptNumber = operatorUserId
+    ? buildTaxDocumentDefaults(
+        await fetchTaxDocumentClubSettings({ userId: operatorUserId, clubId: ws.id }),
+        'Invoice',
+      ).documentNumber
+    : undefined;
 
   await prisma.$executeRawUnsafe(
     `UPDATE org_sponsor_payments
@@ -872,10 +902,130 @@ export async function settlePayment(
     annotations || null,
     paymentId,
   );
-  if (!fullyPaid) {
-    /* keep paid_at set so partial payments appear in Archive of Payments */
+  if (receiptNumber && operatorUserId) {
+    await prisma.$executeRawUnsafe(
+      `UPDATE org_sponsor_payments
+       SET receipt_number = ?, receipt_amount = ?, receipt_sent_at = NULL
+       WHERE id = ?`,
+      receiptNumber,
+      paidAmount,
+      paymentId,
+    );
+    await updateTaxDocumentCounter(
+      { userId: operatorUserId, clubId: ws.id },
+      'Invoice',
+      receiptNumber,
+    ).catch((error) => console.error('sponsor payment invoice counter update failed:', error));
   }
-  return getSponsor(ws, sponsorId);
+
+  if (!operatorUserId || !receiptNumber) {
+    return { sponsor: await getSponsor(ws, sponsorId) };
+  }
+
+  let emailSent = false;
+  let emailError: string | undefined;
+  try {
+    const org = await findPublicOrg(ws.id).catch(() => null);
+    const receiptData: ReceiptPdfData = {
+      id: paymentId,
+      clubId: ws.id,
+      clubName: org?.name ?? 'Club',
+      memberId: sponsorId,
+      memberName: sponsor.name,
+      memberEmail: recipientEmail,
+      currency: 'EUR',
+      documentType: 'Invoice',
+      documentNumber: receiptNumber,
+      receiptDate: paymentDate,
+      detail: payment.note || 'Sponsoring',
+      annotations,
+      total: paidAmount,
+      paid: paidAmount,
+      residual: 0,
+      payMode: payModeLabel(payMode),
+      operatorName: operatorUsername,
+      language: await clubAdminLanguage(ws.id),
+    };
+    const attachment = {
+      filename: receiptPdfFilename(receiptData),
+      content: await buildReceiptPdf(receiptData),
+      contentType: 'application/pdf',
+    };
+    const escapedClub = escapeEmailHtml(receiptData.clubName);
+    await sendIonosEmail({
+      to: recipientEmail,
+      subject: `Invoice n. ${receiptNumber} - ${receiptData.clubName}`,
+      text: `${receiptData.clubName} sends you the receipt for your sponsorship payment. Invoice n. ${receiptNumber}: €${paidAmount.toFixed(2)}.`,
+      html: `<p>${escapedClub} sends you the receipt for your sponsorship payment.</p><p>Invoice n. ${escapeEmailHtml(receiptNumber)}: €${paidAmount.toFixed(2)}.</p>`,
+      attachments: [attachment],
+    });
+    await prisma.$executeRawUnsafe(
+      `UPDATE org_sponsor_payments SET receipt_sent_at = CURRENT_TIMESTAMP WHERE id = ?`,
+      paymentId,
+    );
+    emailSent = true;
+  } catch (error) {
+    console.error('sponsor payment receipt email failed:', paymentId, error);
+    emailError = 'Payment was recorded, but the receipt email could not be sent. Retry the receipt from the sponsor payment page.';
+  }
+
+  return { sponsor: await getSponsor(ws, sponsorId), receiptNumber, emailSent, emailError };
+}
+
+export async function resendPaymentReceipt(
+  ws: SponsorWorkspace,
+  sponsorId: string,
+  paymentId: string,
+): Promise<{ receiptNumber: string }> {
+  const sponsor = await getSponsorRow(ws, sponsorId);
+  const payment = await getPaymentRow(sponsorId, paymentId);
+  const receiptNumber = payment.receipt_number?.trim();
+  if (!receiptNumber || !payment.paid_at) {
+    throw new SponsorError('No saved receipt is available for this payment', 400);
+  }
+  if (!sponsor.email.trim()) {
+    throw new SponsorError('Add an email address to the sponsor profile before resending the receipt', 400);
+  }
+
+  const amount =
+    Number(payment.receipt_amount) || Number(payment.amount_paid) || Number(payment.amount) || 0;
+  const org = await findPublicOrg(ws.id).catch(() => null);
+  const receiptData: ReceiptPdfData = {
+    id: paymentId,
+    clubId: ws.id,
+    clubName: org?.name ?? 'Club',
+    memberId: sponsorId,
+    memberName: sponsor.name,
+    memberEmail: sponsor.email.trim(),
+    currency: 'EUR',
+    documentType: 'Invoice',
+    documentNumber: receiptNumber,
+    receiptDate: dbYmd(payment.paid_at),
+    detail: payment.note || 'Sponsoring',
+    annotations: payment.annotations ?? '',
+    total: amount,
+    paid: amount,
+    residual: 0,
+    payMode: payModeLabel(payment.pay_mode),
+    operatorName: payment.operator_username ?? '',
+    language: await clubAdminLanguage(ws.id),
+  };
+  await sendIonosEmail({
+    to: sponsor.email.trim(),
+    subject: `Invoice n. ${receiptNumber} - ${receiptData.clubName}`,
+    text: `${receiptData.clubName} sends you the receipt for your sponsorship payment. Invoice n. ${receiptNumber}: €${amount.toFixed(2)}.`,
+    html: `<p>${escapeEmailHtml(receiptData.clubName)} sends you the receipt for your sponsorship payment.</p><p>Invoice n. ${escapeEmailHtml(receiptNumber)}: €${amount.toFixed(2)}.</p>`,
+    attachments: [{
+      filename: receiptPdfFilename(receiptData),
+      content: await buildReceiptPdf(receiptData),
+      contentType: 'application/pdf',
+    }],
+  });
+  await prisma.$executeRawUnsafe(
+    `UPDATE org_sponsor_payments SET receipt_sent_at = CURRENT_TIMESTAMP WHERE id = ?`,
+    paymentId,
+  );
+  return { receiptNumber };
 }
 
 export async function deletePayment(ws: SponsorWorkspace, sponsorId: string, paymentId: string) {

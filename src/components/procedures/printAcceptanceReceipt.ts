@@ -89,6 +89,11 @@ const RECEIPT_LOCALES: Record<string, string> = {
   ru: 'ru-RU', hi: 'hi-IN', zh: 'zh-CN', ar: 'ar', ja: 'ja-JP', id: 'id-ID',
 };
 
+function receiptLanguage(value?: string | null): string {
+  const language = (value ?? 'en').trim().toLowerCase().split(/[-_]/)[0] || 'en';
+  return RECEIPT_TRANSLATIONS[language] ? language : 'en';
+}
+
 function escapeHtml(value: unknown): string {
   return String(value ?? '')
     .replace(/&/g, '&amp;')
@@ -99,9 +104,7 @@ function escapeHtml(value: unknown): string {
 }
 
 function receiptCopy(data: AcceptanceReceiptData, copyLabel: string): string {
-  const language = data.language && RECEIPT_TRANSLATIONS[data.language]
-    ? data.language
-    : 'en';
+  const language = receiptLanguage(data.language);
   const text = RECEIPT_TRANSLATIONS[language];
   const locale = RECEIPT_LOCALES[language] ?? 'en-GB';
   const club = data.clubName?.trim() || '________________';
@@ -145,19 +148,41 @@ function receiptCopy(data: AcceptanceReceiptData, copyLabel: string): string {
   </section>`;
 }
 
-/** Opens a print window with the receipt. Returns false when the popup was blocked. */
+/** Opens the browser print dialog for the receipt without opening a popup. */
 export function printAcceptanceReceipt(data: AcceptanceReceiptData): boolean {
-  const win = window.open('', '_blank', 'width=820,height=960');
-  if (!win) return false;
+  const frame = document.createElement('iframe');
+  frame.title = 'Receipt print document';
+  frame.setAttribute('aria-hidden', 'true');
+  Object.assign(frame.style, {
+    position: 'fixed',
+    right: '0',
+    bottom: '0',
+    width: '1px',
+    height: '1px',
+    border: '0',
+    opacity: '0',
+    pointerEvents: 'none',
+  });
+  document.body.appendChild(frame);
 
-  win.document.write(`<!doctype html>
-<html>
+  const win = frame.contentWindow;
+  const printDocument = frame.contentDocument;
+  if (!win || !printDocument) {
+    frame.remove();
+    return false;
+  }
+  const language = receiptLanguage(data.language);
+  const text = RECEIPT_TRANSLATIONS[language];
+
+  printDocument.open();
+  printDocument.write(`<!doctype html>
+<html lang="${language}" dir="${language === 'ar' ? 'rtl' : 'ltr'}">
 <head>
   <meta charset="utf-8" />
   <title>Receipt of payment - ${escapeHtml(data.recipientName)}</title>
   <style>
     * { box-sizing: border-box; }
-    body { font-family: Arial, Helvetica, sans-serif; color: #111; margin: 0; padding: 24px; font-size: 13px; }
+    body { font-family: Arial, Helvetica, "Noto Sans", "Noto Sans Devanagari", "Noto Naskh Arabic", "Noto Sans CJK JP", sans-serif; color: #111; margin: 0; padding: 24px; font-size: 13px; }
     .copy { border: 1px solid #333; padding: 20px 24px; page-break-inside: avoid; }
     .cut { border-top: 1px dashed #777; margin: 28px 0; text-align: center; font-size: 10px; color: #777; }
     .cut span { position: relative; top: -8px; background: #fff; padding: 0 8px; }
@@ -167,6 +192,7 @@ export function printAcceptanceReceipt(data: AcceptanceReceiptData): boolean {
     .subtitle { font-size: 12px; color: #444; }
     .meta { text-align: right; font-size: 12px; line-height: 1.6; }
     .statement { line-height: 1.8; margin: 20px 0 56px; }
+    html[lang="ar"] .statement { direction: rtl; text-align: right; }
     .receipt-footer { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; min-height: 76px; }
     .place-date { font-size: 12px; }
     .signature { width: 220px; text-align: center; font-size: 12px; }
@@ -175,12 +201,24 @@ export function printAcceptanceReceipt(data: AcceptanceReceiptData): boolean {
   </style>
 </head>
 <body>
-  ${receiptCopy(data, RECEIPT_TRANSLATIONS[data.language ?? 'en']?.copyClub ?? RECEIPT_TRANSLATIONS.en.copyClub)}
-  <div class="cut"><span>${escapeHtml(RECEIPT_TRANSLATIONS[data.language ?? 'en']?.cut ?? RECEIPT_TRANSLATIONS.en.cut)}</span></div>
-  ${receiptCopy(data, RECEIPT_TRANSLATIONS[data.language ?? 'en']?.copyRecipient ?? RECEIPT_TRANSLATIONS.en.copyRecipient)}
+  ${receiptCopy(data, text.copyClub)}
+  <div class="cut"><span>${escapeHtml(text.cut)}</span></div>
+  ${receiptCopy(data, text.copyRecipient)}
   <script>window.onload = function () { window.focus(); window.print(); };</script>
 </body>
 </html>`);
-  win.document.close();
+  printDocument.close();
+
+  let cleanupTimer = 0;
+  const cleanup = () => {
+    window.clearTimeout(cleanupTimer);
+    window.removeEventListener('focus', cleanup);
+    frame.remove();
+  };
+  win.addEventListener('afterprint', cleanup, { once: true });
+  window.addEventListener('focus', cleanup, { once: true });
+  cleanupTimer = window.setTimeout(cleanup, 60_000);
+  win.focus();
+  win.print();
   return true;
 }

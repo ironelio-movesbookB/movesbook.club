@@ -206,7 +206,7 @@ export default function PaymentForm({
               const checked = e.target.checked;
               setCreateReceipt(checked);
               // Keep the drafted tax document when unticked so re-checking restores it.
-              if (checked && sellingPayment && !taxDocument) {
+              if (checked && !taxDocument) {
                 setTaxModalOpen(true);
               }
             }}
@@ -225,6 +225,16 @@ export default function PaymentForm({
               onChange={(e) => setReceiptNumber(e.target.value)}
             />
           </label>
+        )}
+
+        {createReceipt && !sellingPayment && (
+          <button
+            type="button"
+            onClick={() => setTaxModalOpen(true)}
+            className="rounded border border-gray-300 bg-white px-3 py-2 text-sm text-gray-800 hover:bg-gray-50"
+          >
+            Open receipt form
+          </button>
         )}
 
         {sellingPayment && createReceipt && (
@@ -307,10 +317,11 @@ export default function PaymentForm({
       </form>
 
       {/* Outside the payment <form> so "SAVE RECEIPT" cannot submit it and wipe Payment IN. */}
-      {sellingPayment && (
+      {(sellingPayment || createReceipt) && (
         <TaxDocumentModal
           open={taxModalOpen}
-          memberName={sellingPayment.memberName}
+          memberName={sellingPayment?.memberName ?? 'Member'}
+          title={sellingPayment ? undefined : 'Payment receipt details'}
           defaultCausal={notes}
           defaultTotal={paidAmount}
           defaultPaid={paidAmount}
@@ -328,6 +339,7 @@ export default function PaymentForm({
           onClose={() => setTaxModalOpen(false)}
           onSave={(values) => {
             setTaxDocument(values);
+            setReceiptNumber(values.documentNumber);
             setTaxModalOpen(false);
             setCreateReceipt(true);
           }}
