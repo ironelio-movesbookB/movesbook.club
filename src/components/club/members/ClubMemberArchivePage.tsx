@@ -11,11 +11,18 @@ import {
   Printer,
   RotateCcw,
   Search,
+  Settings,
   Share2,
   Star,
   Trash2,
   Users,
 } from 'lucide-react';
+import DocumentExpirySettingsModal from '@/components/club/members/DocumentExpirySettingsModal';
+import {
+  DOCUMENT_EXPIRY_EVENT_OPTIONS,
+  type DocumentExpiryEventType,
+} from '@/lib/club/documentExpiry/types';
+import { isoDaysFromToday } from '@/lib/club/documentExpiry/eventDates';
 import ProcedureArchiveShell from '@/components/procedures/ProcedureArchiveShell';
 import ProcedureArchiveTable from '@/components/procedures/ProcedureArchiveTable';
 import ProcedurePagination from '@/components/procedures/ProcedurePagination';
@@ -72,6 +79,8 @@ type Props = {
   clubChannelMessaging?: boolean;
   /** Double-click a row (e.g. open Club Credits). */
   onRowDoubleClick?: (row: Member) => void;
+  /** When Events expirations filter is active (DATE column mode). */
+  onEventsModeChange?: (active: boolean, eventType: DocumentExpiryEventType | null) => void;
 };
 
 function memberTypeBadge(value: unknown) {
@@ -194,6 +203,7 @@ export default function ClubMemberArchivePage({
   statusChangesEnabled = true,
   clubChannelMessaging = true,
   onRowDoubleClick,
+  onEventsModeChange,
 }: Props) {
   const [viewMode, setViewMode] = useState<ViewMode>('all');
 
@@ -215,12 +225,20 @@ export default function ClubMemberArchivePage({
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [search, setSearch] = useState('');
-  const [fromDate, setFromDate] = useState('');
-  const [toDate, setToDate] = useState('');
+  const [fromDate, setFromDate] = useState(() => isoDaysFromToday(-7));
+  const [toDate, setToDate] = useState(() => isoDaysFromToday(7));
   const [orderBy, setOrderBy] = useState<'recent' | 'old'>('recent');
   const [sportFilter, setSportFilter] = useState('all');
   const [groupFilter, setGroupFilter] = useState('all');
   const [appliedFilters, setAppliedFilters] = useState<ArchiveFetchParams>({});
+  const [eventsType, setEventsType] = useState<DocumentExpiryEventType | ''>('');
+  const [eventsApplied, setEventsApplied] = useState(false);
+  const [eventsBusy, setEventsBusy] = useState(false);
+  const [eventDateByMemberId, setEventDateByMemberId] = useState<
+    Map<string, { eventDate: string; eventDateDisplay: string }>
+  >(new Map());
+  const [alertsEnabled, setAlertsEnabled] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [viewSelectedOnly, setViewSelectedOnly] = useState(false);
   const [showGroupNameModal, setShowGroupNameModal] = useState(false);
@@ -334,10 +352,12 @@ export default function ClubMemberArchivePage({
   useEffect(() => {
     if (viewMode === 'groups') {
       loadGroups();
-    } else {
-      loadMembers();
+      return;
     }
-  }, [viewMode, loadGroups, loadMembers]);
+    // Events expirations owns the list — do not overwrite with the normal archive fetch.
+    if (eventsApplied) return;
+    loadMembers();
+  }, [viewMode, loadGroups, loadMembers, eventsApplied]);
 
   // Group of training dropdown lists saved groups; load quietly so filters work before opening Groups.
   useEffect(() => {
@@ -501,9 +521,111 @@ export default function ClubMemberArchivePage({
   }, [columns, handleStatusDotClick, saving, statusChangesEnabled]);
 
   const displayedRows = useMemo(() => {
-    if (!viewSelectedOnly) return data;
-    return data.filter((row) => row.id && selectedIds.has(row.id));
-  }, [data, selectedIds, viewSelectedOnly]);
+    let rows = data;
+    if (eventsApplied && eventDateByMemberId.size > 0) {
+      rows = data
+        .map((row) => {
+          const id = String(row.memberId || row.id || '');
+          const ev = eventDateByMemberId.get(id);
+          if (!ev) return null;
+          return {
+            ...row,
+            eventDate: ev.eventDate,
+            eventDateDisplay: ev.eventDateDisplay,
+          } as Member;
+        })
+        .filter(Boolean) as Member[];
+      rows.sort((a, b) =>
+        String(b.eventDate || '').localeCompare(String(a.eventDate || '')),
+      );
+    }
+    if (viewSelectedOnly) {
+      rows = rows.filter((row) => row.id && selectedIds.has(row.id));
+    }
+    // Client-side page slice when Events expirations loaded the full filtered set.
+    if (eventsApplied) {
+      const start = (page - 1) * pageSize;
+      return rows.slice(start, start + pageSize);
+    }
+    return rows;
+  }, [
+    data,
+    selectedIds,
+    viewSelectedOnly,
+    eventsApplied,
+    eventDateByMemberId,
+    page,
+    pageSize,
+  ]);
+
+  useEffect(() => {
+    onEventsModeChange?.(eventsApplied, eventsApplied && eventsType ? eventsType : null);
+  }, [eventsApplied, eventsType, onEventsModeChange]);
+
+  useEffect(() => {
+    void clubApiFetch<{ settings: { alertsEnabled?: boolean } }>(
+      '/api/club/document-expiry/settings',
+    )
+      .then((d) => setAlertsEnabled(Boolean(d.settings?.alertsEnabled)))
+      .catch(() => undefined);
+  }, [refreshKey, settingsOpen]);
+
+  async function applyEventsExpirations() {
+    if (!eventsType) {
+      setError('Select an Events expirations type');
+      return;
+    }
+    setEventsBusy(true);
+    setError('');
+    try {
+      const from = fromDate || isoDaysFromToday(-7);
+      const to = toDate || isoDaysFromToday(7);
+      const params = new URLSearchParams({
+        type: eventsType,
+        from,
+        to,
+      });
+      const res = await clubApiFetch<{
+        items: {
+          memberId: string;
+          name: string;
+          surname: string;
+          image: string | null;
+          eventDate: string;
+          eventDateDisplay: string;
+        }[];
+      }>(`/api/club/document-expiry/events?${params}`);
+      const map = new Map<string, { eventDate: string; eventDateDisplay: string }>();
+      const rows: Member[] = [];
+      for (const item of res.items || []) {
+        map.set(item.memberId, {
+          eventDate: item.eventDate,
+          eventDateDisplay: item.eventDateDisplay,
+        });
+        rows.push({
+          id: item.memberId,
+          memberId: item.memberId,
+          name: item.name,
+          surname: item.surname,
+          image: item.image,
+          eventDate: item.eventDate,
+          eventDateDisplay: item.eventDateDisplay,
+        } as Member);
+      }
+      setEventDateByMemberId(map);
+      setData(rows);
+      setTotal(rows.length);
+      setEventsApplied(true);
+      setPage(1);
+      setActionMessage(
+        `${map.size} member(s) with ${DOCUMENT_EXPIRY_EVENT_OPTIONS.find((o) => o.key === eventsType)?.label || eventsType} in range`,
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to load events');
+    } finally {
+      setEventsBusy(false);
+    }
+  }
 
   function applyFilterForm(e: React.FormEvent) {
     e.preventDefault();
@@ -516,18 +638,43 @@ export default function ClubMemberArchivePage({
       sport: sportFilter !== 'all' ? sportFilter : undefined,
       memberGroupId: groupFilter !== 'all' ? groupFilter : undefined,
     });
+    if (eventsApplied && eventsType) {
+      void applyEventsExpirations();
+    }
   }
 
   function clearFilters() {
+    const wasEvents = eventsApplied;
     setSearch('');
-    setFromDate('');
-    setToDate('');
+    setFromDate(isoDaysFromToday(-7));
+    setToDate(isoDaysFromToday(7));
     setOrderBy('recent');
     setSportFilter('all');
     setGroupFilter('all');
     setPage(1);
     setAppliedFilters({});
     setViewSelectedOnly(false);
+    setEventsType('');
+    setEventsApplied(false);
+    setEventDateByMemberId(new Map());
+    setActionMessage('');
+    if (wasEvents) {
+      // Reload normal archive after leaving Events expirations mode.
+      void (async () => {
+        setLoading(true);
+        try {
+          const res = await fetchMemberRows(1, pageSize);
+          setTotal(res.total);
+          setData(res.items);
+        } catch (e) {
+          setError(e instanceof Error ? e.message : 'Failed to load members');
+          setData([]);
+          setTotal(0);
+        } finally {
+          setLoading(false);
+        }
+      })();
+    }
   }
 
   function toggleSelect(row: Member) {
@@ -884,30 +1031,72 @@ export default function ClubMemberArchivePage({
         activeTab=""
         tabs={[]}
         headerAction={
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => switchView(viewMode === 'groups' ? 'all' : 'groups')}
-              className={`rounded px-3 py-1.5 text-sm font-semibold ${
-                viewMode === 'groups' || viewMode === 'group-members'
-                  ? 'bg-white text-teal-800'
-                  : 'bg-teal-700 text-white hover:bg-teal-600'
-              }`}
-            >
-              Groups
-            </button>
-            <button
-              type="button"
-              onClick={() => switchView(viewMode === 'favourites' ? 'all' : 'favourites')}
-              className={`inline-flex items-center gap-1 rounded px-3 py-1.5 text-sm font-semibold ${
-                viewMode === 'favourites'
-                  ? 'bg-white text-teal-800'
-                  : 'bg-teal-700 text-white hover:bg-teal-600'
-              }`}
-            >
-              <Star className="h-4 w-4" />
-              Favourites
-            </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-end gap-2 rounded-lg border border-sky-300 bg-sky-50/90 px-2.5 py-1.5">
+              <label className="text-xs font-semibold text-sky-900">
+                Events expirations
+                <select
+                  value={eventsType}
+                  onChange={(e) =>
+                    setEventsType(e.target.value as DocumentExpiryEventType | '')
+                  }
+                  className="mt-0.5 block min-w-[10rem] rounded border border-sky-300 bg-white px-2 py-1 text-sm text-gray-900"
+                >
+                  <option value="">Dropdown list</option>
+                  {DOCUMENT_EXPIRY_EVENT_OPTIONS.map((o) => (
+                    <option key={o.key} value={o.key}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                disabled={eventsBusy || !eventsType}
+                onClick={() => void applyEventsExpirations()}
+                className="rounded bg-sky-700 px-3 py-1.5 text-sm font-semibold text-white hover:bg-sky-600 disabled:opacity-50"
+              >
+                {eventsBusy ? '…' : 'Apply'}
+              </button>
+              <label
+                className="inline-flex max-w-[11rem] items-center gap-1.5 text-xs leading-tight text-sky-950"
+                title="Alert to the users for document in expiration"
+              >
+                <input
+                  type="checkbox"
+                  checked={alertsEnabled}
+                  onChange={(e) => {
+                    const next = e.target.checked;
+                    setAlertsEnabled(next);
+                    void (async () => {
+                      try {
+                        const d = await clubApiFetch<{ settings: Record<string, unknown> }>(
+                          '/api/club/document-expiry/settings',
+                        );
+                        await clubApiFetch('/api/club/document-expiry/settings', {
+                          method: 'PUT',
+                          body: JSON.stringify({
+                            settings: { ...(d.settings || {}), alertsEnabled: next },
+                          }),
+                        });
+                      } catch {
+                        /* ignore */
+                      }
+                    })();
+                  }}
+                  className="h-3.5 w-3.5 shrink-0 rounded border-sky-400"
+                />
+                Alert for document expiration
+              </label>
+              <button
+                type="button"
+                title="Document expiration settings"
+                onClick={() => setSettingsOpen(true)}
+                className="rounded border border-sky-300 bg-white p-1.5 text-sky-800 hover:bg-sky-100"
+              >
+                <Settings className="h-4 w-4" />
+              </button>
+            </div>
             {addMemberAction}
           </div>
         }
@@ -944,7 +1133,7 @@ export default function ClubMemberArchivePage({
         {showMemberFilters && (
           <form onSubmit={applyFilterForm} className="member-archive-filters no-print mb-4 space-y-3">
             <div className="w-full overflow-x-auto">
-              <div className="grid min-w-[56rem] grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.15fr)_minmax(0,1.7fr)] items-end gap-3">
+              <div className="grid min-w-[32rem] grid-cols-[minmax(0,1fr)_minmax(0,1.7fr)] items-end gap-3">
               <label className="block min-w-0 text-sm">
                 <span className={filterLabelClass}>Order</span>
                 <select
@@ -954,46 +1143,6 @@ export default function ClubMemberArchivePage({
                 >
                   <option value="recent">Most recent</option>
                   <option value="old">Oldest first</option>
-                </select>
-              </label>
-              <label className="block min-w-0 text-sm">
-                <span className={filterLabelClass}>Sport</span>
-                <select
-                  className={filterSelectClass}
-                  value={sportFilter}
-                  onChange={(e) => setSportFilter(e.target.value)}
-                >
-                  <option value="all">All</option>
-                  {Array.from(
-                    new Set(
-                      data
-                        .map((row) => String(row.sport ?? '').trim())
-                        .filter((v) => v && v !== '-'),
-                    ),
-                  )
-                    .sort((a, b) => a.localeCompare(b))
-                    .map((sport) => (
-                      <option key={sport} value={sport}>
-                        {sport}
-                      </option>
-                    ))}
-                </select>
-              </label>
-              <label className="block min-w-0 text-sm">
-                <span className={filterLabelClass}>Group of training</span>
-                <select
-                  className={filterSelectClass}
-                  value={groupFilter}
-                  onChange={(e) => setGroupFilter(e.target.value)}
-                >
-                  <option value="all">All</option>
-                  {[...groups]
-                    .sort((a, b) => a.name.localeCompare(b.name))
-                    .map((group) => (
-                      <option key={group.id} value={group.id}>
-                        {group.name}
-                      </option>
-                    ))}
                 </select>
               </label>
               <div className="block min-w-0 text-sm">
@@ -1508,6 +1657,11 @@ export default function ClubMemberArchivePage({
           setStatusConfirm(null);
           void changeMembershipStatus(member, next);
         }}
+      />
+
+      <DocumentExpirySettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
       />
     </>
   );

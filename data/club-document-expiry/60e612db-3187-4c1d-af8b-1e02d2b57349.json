@@ -1,0 +1,68 @@
+{
+  "alertsEnabled": false,
+  "controls": {
+    "medical": {
+      "enabled": true,
+      "blockAfterDays": 0,
+      "blocks": {
+        "access": false,
+        "renewal": false,
+        "booking": false
+      }
+    },
+    "id_card": {
+      "enabled": true,
+      "blockAfterDays": 0,
+      "blocks": {
+        "access": false,
+        "renewal": false,
+        "booking": false
+      }
+    },
+    "passport": {
+      "enabled": true,
+      "blockAfterDays": 0,
+      "blocks": {
+        "access": false,
+        "renewal": false,
+        "booking": false
+      }
+    },
+    "membership": {
+      "enabled": true,
+      "blockAfterDays": 0,
+      "blocks": {
+        "access": false,
+        "renewal": false,
+        "booking": false
+      }
+    },
+    "sports_membership": {
+      "enabled": true,
+      "blockAfterDays": 0,
+      "blocks": {
+        "access": false,
+        "renewal": false,
+        "booking": false
+      }
+    },
+    "medical_staff": {
+      "enabled": false,
+      "blockAfterDays": 0,
+      "blocks": {
+        "access": false,
+        "renewal": false,
+        "booking": false
+      }
+    }
+  },
+  "channels": {
+    "mail": true,
+    "sms": false,
+    "whatsapp": false,
+    "telegram": false,
+    "facebook": false,
+    "app_notifies": true
+  },
+  "updatedAt": "2026-12-18T02:43:54.230Z"
+}
