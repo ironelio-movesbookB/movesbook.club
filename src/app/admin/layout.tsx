@@ -19,7 +19,10 @@ function AdminLayoutInner({ children }: { children: React.ReactNode }) {
   const isAccessAudioSettings = pathname?.startsWith('/admin/access-audio-settings');
   const isFaqAdmin = pathname?.startsWith('/admin/faqs');
   const isSubjectAdmin = pathname?.startsWith('/admin/subjects');
-  const useSystemSidebar = isGlobalSettings || isAccessAudioSettings || isFaqAdmin || isSubjectAdmin;
+  const isAppSettings =
+    pathname?.startsWith('/admin/app-settings') || pathname?.startsWith('/admin/mobile-users');
+  const useSystemSidebar =
+    isGlobalSettings || isAccessAudioSettings || isFaqAdmin || isSubjectAdmin || isAppSettings;
   const isChat = pathname?.startsWith('/admin/chat');
   const isStatistics = pathname?.startsWith('/admin/statistics');
   const isLogin = pathname?.startsWith('/admin/login');

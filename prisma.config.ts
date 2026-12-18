@@ -61,6 +61,10 @@ export default defineConfig({
       'subject_entry_pages',
       'subject_list_items',
       'subject_view_settings',
+      // App settings (FitAI Coach mobile CMS) — created at runtime by src/lib/app-settings.
+      'app_settings',
+      'app_mobile_users', // former mobile-only accounts, emptied by Mobile users → Move now
+      'app_mobile_user_meta', // mobile app sport ids per website account
     ]
   }
 });

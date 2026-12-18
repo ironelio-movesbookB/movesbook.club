@@ -58,6 +58,10 @@ const publicApiRoutes = [
   '/api/media',
   /** Public read APIs (editorial news, shared OGP groups, etc.) */
   '/api/public/',
+  /** FitAI Coach mobile app: live CMS config (App settings) + end-user signup/login */
+  '/api/mobile-config',
+  '/api/app-mobile/auth/login',
+  '/api/app-mobile/auth/register',
   /** Used by admin editors (Settings, subscriptions, recipes) — token is often in localStorage only */
   '/api/translate',
   /** Site texts per language (section languages) — read by every visitor, logged in or not */

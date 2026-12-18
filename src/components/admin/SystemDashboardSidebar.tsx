@@ -136,7 +136,7 @@ const SystemDashboardSidebarContent = ({ isOpen, onToggle }: SystemDashboardSide
     technical: false,
     general: false,
     management: false,
-    apps: false,
+    apps: !!pathname?.startsWith('/admin/app-settings') || !!pathname?.startsWith('/admin/mobile-users'),
     countries: false,
     operative: !!pathname?.startsWith('/admin/subjects'),
     passwords: false,
@@ -146,8 +146,12 @@ const SystemDashboardSidebarContent = ({ isOpen, onToggle }: SystemDashboardSide
   });
 
   // State for open sub-sections (nested menus)
-  const [openSubSections, setOpenSubSections] = useState<Record<string, boolean>>(() =>
-    pathname?.startsWith('/admin/subjects') ? { back_office: true } : {},
+  const [openSubSections, setOpenSubSections] = useState<Record<string, boolean>>((): Record<string, boolean> =>
+    pathname?.startsWith('/admin/subjects')
+      ? { back_office: true }
+      : pathname?.startsWith('/admin/app-settings')
+        ? { apps_app_settings: true }
+        : {},
   );
 
   useEffect(() => {
@@ -610,6 +614,25 @@ const SystemDashboardSidebarContent = ({ isOpen, onToggle }: SystemDashboardSide
       id: 'apps',
       label: 'Movesbook Apps',
       items: [
+        {
+          // CMS for the FitAI Coach mobile app (src/app/admin/app-settings).
+          label: 'App settings',
+          icon: Smartphone,
+          hasSubmenu: true,
+          id: 'apps_app_settings',
+          subItems: [
+            { label: 'Home', href: '/admin/app-settings/home' },
+            { label: 'Feature', href: '/admin/app-settings/feature' },
+            { label: 'Features titles', href: '/admin/app-settings/features-titles' },
+            { label: 'Overview', href: '/admin/app-settings/overview' },
+            { label: 'Colors', href: '/admin/app-settings/colors' },
+            { label: 'Languages', href: '/admin/app-settings/languages' },
+            { label: 'Generals', href: '/admin/app-settings/generals' },
+            { label: 'Marketing', href: '/admin/app-settings/marketing' }
+          ]
+        },
+        // Accounts created in the FitAI Coach mobile app (app_mobile_users).
+        { label: 'Mobile users', icon: Users, href: '/admin/mobile-users' },
         { label: 'Subscription setting' },
         { label: 'Html editor for app' },
         { label: 'Terms & Conditions' },
