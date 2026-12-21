@@ -137,6 +137,7 @@ function PayDeadlinesPageInner() {
           description: values.description,
           payMode: values.payMode,
           paymentType: values.paymentType,
+          creditVoucherAmount: dist.creditVoucherAmount,
           taxDoc: makeReceipt ? values.taxDoc : false,
           operatorId: values.operatorId,
           operatorPassword: values.operatorPassword,

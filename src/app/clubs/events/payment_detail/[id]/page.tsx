@@ -125,6 +125,7 @@ export default function EventSubscriptionPaymentDetailPage() {
         description: values.description,
         payMode: values.payMode,
         paymentType: values.paymentType,
+        creditVoucherAmount: values.creditVoucherAmount,
         taxDoc: values.taxDoc,
         operatorId: values.operatorId,
         operatorPassword: values.operatorPassword,

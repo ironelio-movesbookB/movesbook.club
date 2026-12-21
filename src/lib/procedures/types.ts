@@ -185,6 +185,8 @@ export type AddProcedurePaymentInput = {
   skipOperatorPassword?: boolean;
   payMode?: string | null;
   paymentType?: string | null;
+  /** Voucher amount requested by the desk form; server clamps it to availability. */
+  creditVoucherAmount?: number | null;
   taxDoc?: boolean;
   debtTotal?: number | null;
   debtExpire?: string | null;
