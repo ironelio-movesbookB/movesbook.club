@@ -90,6 +90,12 @@ export type Member = {
   // credit
   cost?: number;
   residual?: number;
+  section?: string;
+  date?: string;
+  dateIso?: string;
+  valueIn?: number;
+  currentVoucher?: number;
+  info?: string;
 
   // movement
   payMod?: string;
