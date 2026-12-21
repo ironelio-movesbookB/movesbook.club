@@ -201,11 +201,7 @@ export default function ArchiveActionsBar({
               type="button"
               disabled={!onPhotoModeChange}
               aria-pressed={photoMode === 'with'}
-              title={
-                onPhotoModeChange
-                  ? 'Show the member picture on every row'
-                  : 'Photo layout (not available yet)'
-              }
+              title={onPhotoModeChange ? 'Show the member picture on every row' : 'Photo layout (not available yet)'}
               onClick={() => onPhotoModeChange?.('with')}
               className={`rounded p-1.5 ${
                 !onPhotoModeChange
@@ -222,9 +218,7 @@ export default function ArchiveActionsBar({
               type="button"
               disabled={!onPhotoModeChange}
               aria-pressed={photoMode === 'without'}
-              title={
-                onPhotoModeChange ? 'Hide the member picture' : 'Photo layout (not available yet)'
-              }
+              title={onPhotoModeChange ? 'Hide the member picture' : 'Photo layout (not available yet)'}
               onClick={() => onPhotoModeChange?.('without')}
               className={`rounded p-1.5 ${
                 !onPhotoModeChange

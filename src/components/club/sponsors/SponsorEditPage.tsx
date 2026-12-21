@@ -272,9 +272,6 @@ function ProfileTab({
   const [loadingBanner, setLoadingBanner] = useState(false);
   const set = <K extends keyof SponsorProfile>(key: K, value: SponsorProfile[K]) =>
     setForm((f) => ({ ...f, [key]: value }));
-  const setHomepage = <K extends keyof SponsorHomepageSettings>(key: K, value: SponsorHomepageSettings[K]) =>
-    setForm((f) => ({ ...f, homepage: { ...f.homepage, [key]: value } }));
-
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
@@ -374,58 +371,6 @@ function ProfileTab({
           <Field label="Address">
             <input className={inputClass} value={form.address} onChange={(e) => set('address', e.target.value)} />
           </Field>
-        </div>
-      </Card>
-
-      <Card title="User Homepage display">
-        <p className="mb-3 text-sm text-gray-600">
-          Used when this sponsor is placed on <strong>User Homepage</strong> (athlete MY PAGE banner column and
-          right sidebar).
-        </p>
-        <div className="grid gap-4 md:grid-cols-2">
-          <Field label="Rotation delay (seconds)">
-            <input
-              type="number"
-              min={1}
-              max={120}
-              className={inputClass}
-              value={form.homepage.delaySec}
-              onChange={(e) =>
-                setHomepage('delaySec', Math.min(120, Math.max(1, Math.round(Number(e.target.value)) || 5)))
-              }
-            />
-          </Field>
-          <Field label="Click opens landing URL">
-            <select
-              className={inputClass}
-              value={form.homepage.clickOpens ? '1' : '0'}
-              onChange={(e) => setHomepage('clickOpens', e.target.value === '1')}
-            >
-              <option value="1">Yes</option>
-              <option value="0">No</option>
-            </select>
-          </Field>
-          <Field label="Media">
-            <select
-              className={inputClass}
-              value={form.homepage.media}
-              onChange={(e) => setHomepage('media', e.target.value === 'embed' ? 'embed' : 'picture')}
-            >
-              <option value="picture">Picture (logo / banner)</option>
-              <option value="embed">Embedded video / HTML</option>
-            </select>
-          </Field>
-          {form.homepage.media === 'embed' ? (
-            <div className="md:col-span-2">
-              <span className={labelClass}>Embed code</span>
-              <textarea
-                className={`${inputClass} min-h-[100px] font-mono text-xs`}
-                placeholder="<iframe …></iframe>"
-                value={form.homepage.embedCode}
-                onChange={(e) => setHomepage('embedCode', e.target.value.slice(0, 8000))}
-              />
-            </div>
-          ) : null}
         </div>
       </Card>
 
@@ -715,15 +660,15 @@ function ContractTab({ sponsor, run }: { sponsor: Sponsor; run: RunFn }) {
                     </td>
                     <td className="py-2 pr-3">
                       {c.pdfUrl ? (
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <a
                             href={c.pdfUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="text-blue-700 hover:underline"
-                            title="Open PDF"
+                            className={secondaryButton}
+                            title={c.pdfName || 'contract.pdf'}
                           >
-                            {c.pdfName || 'contract.pdf'}
+                            Open PDF
                           </a>
                           <button
                             type="button"
@@ -755,9 +700,15 @@ function ContractTab({ sponsor, run }: { sponsor: Sponsor; run: RunFn }) {
                         {c.invoiceDate ? <div>{formatYmd(c.invoiceDate)}</div> : null}
                       </div>
                       {c.invoiceUrl ? (
-                        <div className="mt-1 flex items-center gap-2">
-                          <a href={c.invoiceUrl} target="_blank" rel="noopener noreferrer" className="text-blue-700 hover:underline">
-                            {c.invoiceName || 'invoice'}
+                        <div className="mt-1 flex flex-wrap items-center gap-2">
+                          <a
+                            href={c.invoiceUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className={secondaryButton}
+                            title={c.invoiceName || 'invoice'}
+                          >
+                            Open invoice
                           </a>
                           <button
                             type="button"
@@ -1299,25 +1250,165 @@ function SmallStat({ label, value, tone }: { label: string; value: string; tone?
 // ---------- media ----------
 
 function MediaTab({ sponsor, run }: { sponsor: Sponsor; run: RunFn }) {
+  const [homepage, setHomepage] = useState<SponsorHomepageSettings>(() => ({
+    ...(sponsor.homepage ?? DEFAULT_SPONSOR_HOMEPAGE),
+  }));
+  const [savingHomepage, setSavingHomepage] = useState(false);
+
+  useEffect(() => {
+    setHomepage({ ...(sponsor.homepage ?? DEFAULT_SPONSOR_HOMEPAGE) });
+  }, [sponsor.updatedAt, sponsor.homepage]);
+
+  const setHomepageField = <K extends keyof SponsorHomepageSettings>(key: K, value: SponsorHomepageSettings[K]) =>
+    setHomepage((h) => ({ ...h, [key]: value }));
+
+  const saveHomepage = async () => {
+    setSavingHomepage(true);
+    const profile: SponsorProfile = {
+      name: sponsor.name,
+      visible: sponsor.visible,
+      landingUrl: sponsor.landingUrl,
+      businessName: sponsor.businessName,
+      vatCode: sponsor.vatCode,
+      contactName: sponsor.contactName,
+      email: sponsor.email,
+      phone: sponsor.phone,
+      address: sponsor.address,
+      homepage,
+    };
+    await run('', { method: 'PATCH', body: JSON.stringify({ profile }) }, 'User Homepage display saved');
+    setSavingHomepage(false);
+  };
+
+  const previewBody =
+    homepage.media === 'embed' && homepage.embedCode.trim() ? (
+      <div
+        className="sponsor-embed min-h-[96px] overflow-hidden text-xs"
+        dangerouslySetInnerHTML={{ __html: homepage.embedCode }}
+      />
+    ) : homepage.media === 'banner' && sponsor.bannerUrl ? (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img src={sponsor.bannerUrl} alt="" className="w-full rounded object-cover" />
+    ) : homepage.media === 'logo' && sponsor.logoUrl ? (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img src={sponsor.logoUrl} alt="" className="mx-auto h-16 max-w-full object-contain" />
+    ) : (
+      <HomepageMediaPlaceholder />
+    );
+
   return (
-    <div className="grid gap-4 md:grid-cols-2">
-      <MediaCard
-        sponsor={sponsor}
-        run={run}
-        kind="banner"
-        title="Dedicated banner"
-        hint="Wide image (recommended 1200 × 300 px). JPG, PNG, WEBP or GIF, max 5MB."
-        url={sponsor.bannerUrl}
-      />
-      <MediaCard
-        sponsor={sponsor}
-        run={run}
-        kind="logo"
-        title="Logo"
-        hint="Square image (recommended 400 × 400 px). JPG, PNG, WEBP or GIF, max 5MB."
-        url={sponsor.logoUrl}
-      />
+    <div className="space-y-5">
+      <Card
+        title="User Homepage display"
+        actions={
+          <button type="button" className={primaryButton} disabled={savingHomepage} onClick={() => void saveHomepage()}>
+            {savingHomepage ? 'Saving…' : 'Save homepage options'}
+          </button>
+        }
+      >
+        <p className="mb-3 text-sm text-gray-600">
+          Used when this sponsor is placed on <strong>User Homepage</strong> (athlete MY PAGE banner column and right
+          sidebar).
+        </p>
+        <div className="grid gap-4 lg:grid-cols-2">
+          <div className="grid gap-4 md:grid-cols-2">
+            <Field label="Rotation delay (seconds)">
+              <input
+                type="number"
+                min={1}
+                max={120}
+                className={inputClass}
+                value={homepage.delaySec}
+                onChange={(e) =>
+                  setHomepageField('delaySec', Math.min(120, Math.max(1, Math.round(Number(e.target.value)) || 5)))
+                }
+              />
+            </Field>
+            <Field label="Click opens landing URL">
+              <select
+                className={inputClass}
+                value={homepage.clickOpens ? '1' : '0'}
+                onChange={(e) => setHomepageField('clickOpens', e.target.value === '1')}
+              >
+                <option value="1">Yes</option>
+                <option value="0">No</option>
+              </select>
+            </Field>
+            <div className="md:col-span-2">
+              <span className={labelClass}>Media on User Homepage</span>
+              <div className="mt-2 flex flex-wrap gap-4 text-sm">
+                {(
+                  [
+                    { v: 'logo' as const, label: 'Logo' },
+                    { v: 'banner' as const, label: 'Banner' },
+                    { v: 'embed' as const, label: 'Embed video' },
+                  ] as const
+                ).map((opt) => (
+                  <label key={opt.v} className="flex cursor-pointer items-center gap-1.5">
+                    <input
+                      type="radio"
+                      name="homepageMedia"
+                      checked={homepage.media === opt.v}
+                      onChange={() => setHomepageField('media', opt.v)}
+                    />
+                    {opt.label}
+                  </label>
+                ))}
+              </div>
+            </div>
+            {homepage.media === 'embed' ? (
+              <div className="md:col-span-2">
+                <span className={labelClass}>Embed code</span>
+                <textarea
+                  className={`${inputClass} min-h-[100px] font-mono text-xs`}
+                  placeholder="<iframe …></iframe>"
+                  value={homepage.embedCode}
+                  onChange={(e) => setHomepageField('embedCode', e.target.value.slice(0, 8000))}
+                />
+              </div>
+            ) : null}
+          </div>
+          <div>
+            <span className={labelClass}>Homepage slot preview</span>
+            <div className="mt-2 overflow-hidden rounded-lg border border-gray-300">
+              <div className="bg-[#222] px-2 py-2 text-center text-xs font-bold tracking-widest text-white">SPONSORED</div>
+              <div className="bg-[#e8e8e8] p-3">{previewBody}</div>
+            </div>
+            {homepage.media === 'banner' && sponsor.bannerUrl ? (
+              <div className="mt-3 overflow-hidden rounded-lg border border-gray-200 bg-white p-2">
+                <span className="text-xs font-semibold text-gray-600">Banner preview</span>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={sponsor.bannerUrl} alt="Banner preview" className="mt-2 w-full rounded object-cover" />
+              </div>
+            ) : null}
+          </div>
+        </div>
+      </Card>
+      <div className="grid gap-4 md:grid-cols-2">
+        <MediaCard
+          sponsor={sponsor}
+          run={run}
+          kind="banner"
+          title="Dedicated banner"
+          hint="Wide image (recommended 1200 × 300 px). JPG, PNG, WEBP or GIF, max 5MB."
+          url={sponsor.bannerUrl}
+        />
+        <MediaCard
+          sponsor={sponsor}
+          run={run}
+          kind="logo"
+          title="Logo"
+          hint="Square image (recommended 400 × 400 px). JPG, PNG, WEBP or GIF, max 5MB."
+          url={sponsor.logoUrl}
+        />
+      </div>
     </div>
+  );
+}
+
+function HomepageMediaPlaceholder() {
+  return (
+    <div className="flex h-16 items-center justify-center text-[11px] text-gray-500">Upload logo or banner below</div>
   );
 }
 
@@ -1420,8 +1511,8 @@ function VisibilityTab({ sponsor, run }: { sponsor: Sponsor; run: RunFn }) {
     >
       <p className="mb-3 text-sm text-gray-600">
         For each section choose whether to show the sponsor logo, the banner, or nothing. User Homepage
-        options (delay, click, embed) are in the Profile tab; how many at a time and MY CLUB top/bottom
-        are in Kit and report settings.
+        options (delay, click, logo/banner/embed) are in the Banner &amp; logo tab; how many at a time and MY CLUB
+        top/bottom are in Kit and report settings.
       </p>
       {missing.length ? (
         <div className="mb-3 rounded-md bg-amber-50 p-2 text-sm text-amber-800">

@@ -56,7 +56,11 @@ export async function listSectionSponsors(
     for (const section of sections) {
       const kind = placements[section];
       if (kind !== 'logo' && kind !== 'banner') continue;
-      const path = kind === 'logo' ? r.logo_path : r.banner_path;
+      const homepageMedia =
+        section === 'user_homepage' && homepage.media !== 'embed' ? homepage.media : null;
+      const displayKind: SponsorMediaKind =
+        homepageMedia === 'logo' || homepageMedia === 'banner' ? homepageMedia : (kind as SponsorMediaKind);
+      const path = displayKind === 'logo' ? r.logo_path : r.banner_path;
       if (!path && !(section === 'user_homepage' && homepage.media === 'embed' && homepage.embedCode.trim())) {
         continue;
       }
@@ -65,7 +69,7 @@ export async function listSectionSponsors(
         id: r.id,
         name: r.name,
         section,
-        kind: kind as SponsorMediaKind,
+        kind: displayKind,
         imageUrl: path ? toMediaApiPath(path) ?? path : '',
         clickUrl: allowClick && r.landing_url ? sponsorClickUrl(r.id, section) : null,
         delaySec: homepage.delaySec,

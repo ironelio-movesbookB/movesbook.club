@@ -139,6 +139,7 @@ function MemberListPageContent() {
   const [addAvailableSlotsOpen, setAddAvailableSlotsOpen] = useState(false);
   /** Athletes toolbar → show Events-style share banner on the archive list. */
   const [showAutofillBanner, setShowAutofillBanner] = useState(false);
+  const [eventsMode, setEventsMode] = useState(false);
   const [creditLedgers, setCreditLedgers] = useState<Record<string, ClubCreditDisplayShape>>({});
 
   const entityKind = useMemo(
@@ -517,25 +518,35 @@ function MemberListPageContent() {
           );
         },
       },
-      {
-        key: 'groupIds',
-        header: 'Groups',
-        render: (_value, row) => {
-          const id = String(row.memberId || row.id || '');
-          const ids = Array.isArray(row.groupIds)
-            ? row.groupIds.map(String).filter(Boolean)
-            : [];
-          if (!id) return <span className="text-gray-400">-</span>;
-          return (
-            <MemberArchiveGroupsCell
-              memberId={id}
-              groupIds={ids}
-              disabled={busyId === id}
-              onSaved={() => setRefreshKey((k) => k + 1)}
-            />
-          );
-        },
-      },
+      eventsMode
+        ? {
+            key: 'eventDate',
+            header: 'DATE',
+            render: (_value, row) => (
+              <span className="font-medium text-slate-800">
+                {String(row.eventDateDisplay || formatDisplayDate(row.eventDate) || '—')}
+              </span>
+            ),
+          }
+        : {
+            key: 'groupIds',
+            header: 'Groups',
+            render: (_value, row) => {
+              const id = String(row.memberId || row.id || '');
+              const ids = Array.isArray(row.groupIds)
+                ? row.groupIds.map(String).filter(Boolean)
+                : [];
+              if (!id) return <span className="text-gray-400">-</span>;
+              return (
+                <MemberArchiveGroupsCell
+                  memberId={id}
+                  groupIds={ids}
+                  disabled={busyId === id}
+                  onSaved={() => setRefreshKey((k) => k + 1)}
+                />
+              );
+            },
+          },
   {
     key: 'memberType',
     header: 'Member Type',
@@ -666,8 +677,11 @@ function MemberListPageContent() {
     [
       archiveViewMode,
       busyId,
+      archiveViewMode,
+      busyId,
       clubId,
       creditLedgers,
+      eventsMode,
       isCoachWorkspace,
       isTeamWorkspace,
       openMemberCredits,
@@ -907,6 +921,7 @@ function MemberListPageContent() {
             onMembershipStatusChanged={() => setRefreshKey((k) => k + 1)}
             onViewModeChange={setArchiveViewMode}
             onSelectedGroupIdChange={setSelectedArchiveGroupId}
+            onEventsModeChange={(active) => setEventsMode(active)}
             statusChangesEnabled={!isCoachWorkspace}
             clubChannelMessaging={!isTeamWorkspace && !isCoachWorkspace}
             onRowDoubleClick={(row) => {

@@ -4574,21 +4574,7 @@ export default function DarkSidebar({
                                         className="flex w-full items-center gap-2 border-b border-gray-700/80 py-2 pl-5 pr-2 text-left text-[11px] text-white hover:bg-[#2e3c43]"
                                       >
                                         <ShoppingCart className="h-3.5 w-3.5 shrink-0 opacity-95" />
-                                        <span className="font-medium">List of hardware purchasable</span>
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          if (isClubAccountUserType(userType)) {
-                                            writeClubWorkspaceTab('my-entity');
-                                            setCurrentTab('my-entity');
-                                          }
-                                          router.push('/clubs/shop/purchase-hardware');
-                                        }}
-                                        className="flex w-full items-center gap-2 border-b border-gray-700/80 py-2 pl-5 pr-2 text-left text-[11px] text-white hover:bg-[#2e3c43]"
-                                      >
-                                        <ShoppingCart className="h-3.5 w-3.5 shrink-0 opacity-95" />
-                                        <span className="font-medium">Purchase hardware</span>
+                                        <span className="font-medium">General list of product purchased</span>
                                       </button>
                                       <button
                                         type="button"

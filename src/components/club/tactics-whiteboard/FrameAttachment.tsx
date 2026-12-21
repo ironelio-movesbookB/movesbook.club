@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ImageIcon, Link2, Paperclip } from 'lucide-react';
+import { ImageIcon, Paperclip } from 'lucide-react';
 import { isHttpUrl } from '@/lib/news/ogpSponsors';
 import { MAX_ATTACHMENT_BYTES } from '@/lib/periodizationAttachments';
 import FrameImageGallery, { useFrameImageUrl, type SharedFrameImage } from './FrameImageGallery';
@@ -8,10 +8,15 @@ import { primaryAction, secondaryAction } from './WhiteboardLayout';
 const imageTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'image/webp'];
 
 export type SavedFrameAttachment =
-  | { kind: 'images'; files: File[] }
+  | { kind: 'images'; files: File[]; linkUrl?: string }
   | { kind: 'link'; url: string };
 
-export type SharedFrameImages = { kind: 'shared-images'; images: SharedFrameImage[] };
+export type SharedFrameImages = { kind: 'shared-images'; images: SharedFrameImage[]; linkUrl?: string };
+
+export function getFrameAttachmentLink(attachment?: SavedFrameAttachment | SharedFrameImages) {
+  const url = attachment?.kind === 'link' ? attachment.url : attachment?.linkUrl;
+  return url && isHttpUrl(url) ? url : undefined;
+}
 
 export default function FrameAttachment({
   attachment, onChange,
@@ -28,6 +33,7 @@ export default function FrameAttachment({
   const images = attachment?.kind === 'images' ? attachment.files
     : attachment?.kind === 'shared-images' ? attachment.images : [];
   const firstImageUrl = useFrameImageUrl(images[0]);
+  const linkUrl = getFrameAttachmentLink(attachment);
 
   useEffect(() => () => { imageRequest.current++; }, []);
 
@@ -63,7 +69,7 @@ export default function FrameAttachment({
       }
 
       const alreadyAttached = attachment?.kind === 'images' ? attachment.files : [];
-      onChange?.({ kind: 'images', files: [...alreadyAttached, ...files] });
+      onChange?.({ kind: 'images', files: [...alreadyAttached, ...files], linkUrl });
       closeEditor();
     } catch {
       if (request === imageRequest.current) setError('One or more of these pictures could not be opened.');
@@ -79,7 +85,14 @@ export default function FrameAttachment({
       setError('Enter a valid HTTP or HTTPS URL.');
       return;
     }
-    onChange?.({ kind: 'link', url: new URL(url).href });
+    const linkUrl = new URL(url).href;
+    if (linkUrl.length > 2048) {
+      setError('Enter a URL of 2,048 characters or fewer.');
+      return;
+    }
+    onChange?.(attachment?.kind === 'images'
+      ? { ...attachment, linkUrl }
+      : { kind: 'link', url: linkUrl });
     closeEditor();
   }
 
@@ -87,13 +100,15 @@ export default function FrameAttachment({
     if (!onChange || attachment?.kind !== 'images') return;
     const files = [...attachment.files];
     [files[from], files[to]] = [files[to], files[from]];
-    onChange({ kind: 'images', files });
+    onChange({ ...attachment, files });
   }
 
   function deletePicture(index: number) {
     if (!onChange || attachment?.kind !== 'images') return;
     const files = attachment.files.filter((_, position) => position !== index);
-    onChange(files.length ? { kind: 'images', files } : undefined);
+    onChange(files.length
+      ? { ...attachment, files }
+      : linkUrl ? { kind: 'link', url: linkUrl } : undefined);
   }
 
   if (!attachment && !onChange) return null;
@@ -116,29 +131,31 @@ export default function FrameAttachment({
             {images.length} {images.length === 1 ? 'picture' : 'pictures'}
           </button>
         )}
-        {attachment?.kind === 'link' && (
-          <>
-            <a className={secondaryAction} href={attachment.url} target="_blank" rel="noopener noreferrer">
-              <Link2 size={16} /> Open link
-            </a>
-            <span className="min-w-0 break-all text-sm text-slate-600">{new URL(attachment.url).hostname}</span>
-          </>
+        {linkUrl && (
+          <span className="min-w-0 break-all text-sm text-slate-600">{new URL(linkUrl).hostname}</span>
         )}
         {onChange && !editing && (
           <button
             type="button"
             className={secondaryAction}
             onClick={() => {
-              setLink(attachment?.kind === 'link' ? attachment.url : '');
+              setLink(linkUrl ?? '');
               setEditing(true);
             }}
           >
-            <Paperclip size={16} /> {images.length ? 'Add pictures' : attachment ? 'Replace attachment' : 'Add attachment'}
+            <Paperclip size={16} /> {attachment ? 'Edit attachments' : 'Add attachment'}
           </button>
         )}
-        {onChange && attachment?.kind === 'link' && (
-          <button type="button" className={secondaryAction} onClick={() => { closeEditor(); onChange(undefined); }}>
-            Remove attachment
+        {onChange && linkUrl && (
+          <button
+            type="button"
+            className={secondaryAction}
+            onClick={() => {
+              closeEditor();
+              onChange(attachment?.kind === 'images' ? { kind: 'images', files: attachment.files } : undefined);
+            }}
+          >
+            Remove link
           </button>
         )}
       </div>
@@ -159,22 +176,20 @@ export default function FrameAttachment({
               }}
             />
           </label>
-          {!images.length && (
-            <form onSubmit={attachLink} noValidate className="flex flex-wrap items-end gap-2">
-              <label className="grid min-w-0 flex-1 basis-56 gap-1 text-sm font-medium text-slate-700">
-                Web URL
-                <input
-                  type="url"
-                  value={link}
-                  onChange={(event) => setLink(event.target.value)}
-                  placeholder="https://example.com"
-                  disabled={checking}
-                  className="w-full rounded-md border border-slate-300 bg-white px-2 py-2 text-sm font-normal"
-                />
-              </label>
-              <button type="submit" className={primaryAction} disabled={checking}>Attach link</button>
-            </form>
-          )}
+          <form onSubmit={attachLink} noValidate className="flex flex-wrap items-end gap-2">
+            <label className="grid min-w-0 flex-1 basis-56 gap-1 text-sm font-medium text-slate-700">
+              Web URL
+              <input
+                type="url"
+                value={link}
+                onChange={(event) => setLink(event.target.value)}
+                placeholder="https://example.com"
+                disabled={checking}
+                className="w-full rounded-md border border-slate-300 bg-white px-2 py-2 text-sm font-normal"
+              />
+            </label>
+            <button type="submit" className={primaryAction} disabled={checking}>{linkUrl ? 'Update link' : 'Attach link'}</button>
+          </form>
           <button type="button" className={`${secondaryAction} w-fit`} onClick={closeEditor}>Cancel</button>
           {checking && <p role="status" className="text-sm text-slate-600">Checking pictures…</p>}
           {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
@@ -183,6 +198,7 @@ export default function FrameAttachment({
       {galleryOpen && images.length > 0 && (
         <FrameImageGallery
           images={images}
+          linkUrl={linkUrl}
           onMove={onChange && attachment?.kind === 'images' ? movePicture : undefined}
           onDelete={onChange && attachment?.kind === 'images' ? deletePicture : undefined}
           onClose={() => setGalleryOpen(false)}

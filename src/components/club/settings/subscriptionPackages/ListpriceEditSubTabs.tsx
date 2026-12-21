@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { LayoutGrid } from 'lucide-react';
+import { withPackageSlot } from './PackageSlotTabs';
 
 export const PRICELIST_PATH = '/club/settings/typology_subscription/pricelist';
 export const ALL_PACKAGES_PATH = '/club/settings/typology_subscription/subscription_packages';
@@ -10,17 +11,20 @@ export const ALL_PACKAGES_PATH = '/club/settings/typology_subscription/subscript
 /** Tabs of a single list price: Type of subscription / Subscription package / Package features. */
 export default function ListpriceEditSubTabs({
   listpriceId,
+  slot = 1,
   showAllPackagesLink = false
 }: {
   listpriceId: string;
+  /** Special Package (1, 2, 3) kept when moving between "Subscription package" and "Package features". */
+  slot?: number;
   showAllPackagesLink?: boolean;
 }) {
   const pathname = usePathname() ?? '';
   const id = encodeURIComponent(listpriceId);
   const tabs = [
     { label: 'Type of subscription', href: `${PRICELIST_PATH}/edit/${id}`, match: '/pricelist/edit/' },
-    { label: 'Subscription package', href: `${PRICELIST_PATH}/package/${id}`, match: '/pricelist/package/' },
-    { label: 'Package features', href: `${PRICELIST_PATH}/features/${id}`, match: '/pricelist/features/' }
+    { label: 'Subscription package', href: withPackageSlot(`${PRICELIST_PATH}/package/${id}`, slot), match: '/pricelist/package/' },
+    { label: 'Package features', href: withPackageSlot(`${PRICELIST_PATH}/features/${id}`, slot), match: '/pricelist/features/' }
   ];
 
   return (

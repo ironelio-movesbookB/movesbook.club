@@ -1,6 +1,7 @@
 import { findPublicOrg } from '@/lib/club/publicOrg';
 import { getActiveAdvSpaceCapacity } from '@/lib/club/advSpaces/advSpaceService';
 import { getSponsorKitSettings } from '@/lib/club/sponsors/sponsorKitSettingsService';
+import { contractTermsOf } from '@/lib/club/sponsors/sponsorKitSettings';
 import {
   createSponsor,
   generateDeadlines,
@@ -29,10 +30,19 @@ export type PublicPurchaseOffer = {
   slotsAvailable: boolean;
   contractHtml1: string;
   contractHtml2: string;
+  /** @deprecated use contract1* / contract2* */
   contractDurationDays: number;
   contractMaxDeadlines: number;
   contractEveryDays: number;
   contractTotalCost: number;
+  contract1DurationDays: number;
+  contract1MaxDeadlines: number;
+  contract1EveryDays: number;
+  contract1TotalCost: number;
+  contract2DurationDays: number;
+  contract2MaxDeadlines: number;
+  contract2EveryDays: number;
+  contract2TotalCost: number;
 };
 
 export type PublicPurchaseInput = {
@@ -86,10 +96,18 @@ export async function getPublicPurchaseOffer(orgId: string): Promise<PublicPurch
     slotsAvailable: capacity > 0 && usedSlots < capacity,
     contractHtml1: settings.contractHtml1,
     contractHtml2: settings.contractHtml2,
-    contractDurationDays: settings.contractDurationDays,
-    contractMaxDeadlines: settings.contractMaxDeadlines,
-    contractEveryDays: settings.contractEveryDays,
-    contractTotalCost: settings.contractTotalCost,
+    contractDurationDays: settings.contract1DurationDays,
+    contractMaxDeadlines: settings.contract1MaxDeadlines,
+    contractEveryDays: settings.contract1EveryDays,
+    contractTotalCost: settings.contract1TotalCost,
+    contract1DurationDays: settings.contract1DurationDays,
+    contract1MaxDeadlines: settings.contract1MaxDeadlines,
+    contract1EveryDays: settings.contract1EveryDays,
+    contract1TotalCost: settings.contract1TotalCost,
+    contract2DurationDays: settings.contract2DurationDays,
+    contract2MaxDeadlines: settings.contract2MaxDeadlines,
+    contract2EveryDays: settings.contract2EveryDays,
+    contract2TotalCost: settings.contract2TotalCost,
   };
 }
 
@@ -115,20 +133,21 @@ export async function submitPublicSponsorshipPurchase(
   const name = String(input.name || '').trim();
   if (!name) throw new SponsorPurchaseError('Enter the sponsor name', 400);
   const choice = Number(input.contractChoice) === 2 ? 2 : 1;
-  const html = choice === 2 ? offer.contractHtml2 : offer.contractHtml1;
-  if (!html.trim()) throw new SponsorPurchaseError('Selected contract is empty', 400);
-
   const org = await findPublicOrg(orgId);
   if (!org) throw new SponsorPurchaseError('Club not found', 404);
   const ws: SponsorWorkspace = { kind: org.kind, id: org.id };
+  const settings = await getSponsorKitSettings(ws);
+  const terms = contractTermsOf(settings, choice);
+  const html = terms.html;
+  if (!html.trim()) throw new SponsorPurchaseError('Selected contract is empty', 400);
 
   const startDate = (input.startDate || todayYmd()).slice(0, 10);
-  const endDate = addDaysYmd(startDate, offer.contractDurationDays);
+  const endDate = addDaysYmd(startDate, terms.durationDays);
   const deadlinesCount = Math.min(
-    offer.contractMaxDeadlines,
+    terms.maxDeadlines,
     Math.max(1, Math.round(Number(input.deadlinesCount)) || 1),
   );
-  const total = offer.contractTotalCost;
+  const total = terms.totalCost;
   if (total <= 0) {
     throw new SponsorPurchaseError('The club has not set a sponsorship cost yet.', 400);
   }
@@ -157,7 +176,7 @@ export async function submitPublicSponsorshipPurchase(
     count: deadlinesCount,
     firstAmount,
     firstDate: startDate,
-    intervalDays: offer.contractEveryDays,
+    intervalDays: terms.everyDays,
   });
 
   const { getSponsor } = await import('@/lib/club/sponsors/sponsorService');

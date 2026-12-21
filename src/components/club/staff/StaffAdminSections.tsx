@@ -327,7 +327,7 @@ export function StaffCompanyRoleFields({ value, onChange, disabled }: DetailsPro
   );
 }
 
-/** Groups (Groups of work) linked to the staff member, each with a role. Saved immediately. */
+/** Archive of Members groups linked to the staff member, each with a role. Saved immediately. */
 export function StaffGroupRoles({ staffId, disabled }: { staffId?: string; disabled?: boolean }) {
   const [items, setItems] = useState<StaffGroupLink[]>([]);
   const [groups, setGroups] = useState<StaffGroupOption[]>([]);
@@ -465,7 +465,7 @@ export function StaffGroupRoles({ staffId, disabled }: { staffId?: string; disab
           <div>
             <p className="font-semibold text-gray-900">Link the staff member to a group and assign a role.</p>
             {groups.length === 0 ? (
-              <p className="mt-2 text-sm text-gray-500">There are no groups yet. Create them in Groups of work.</p>
+              <p className="mt-2 text-sm text-gray-500">There are no groups yet. Create them in Archive of Members → Groups.</p>
             ) : (
               <div className="mt-2 grid grid-cols-1 items-end gap-3 md:grid-cols-[1fr_1fr_auto]">
                 <Field label="Select a group">

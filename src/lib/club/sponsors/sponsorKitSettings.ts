@@ -2,6 +2,14 @@ import type { CSSProperties } from 'react';
 
 /** Sponsor kit / report header and report cadence settings (client-safe). */
 
+export type SponsorContractOfferTerms = {
+  html: string;
+  durationDays: number;
+  maxDeadlines: number;
+  everyDays: number;
+  totalCost: number;
+};
+
 export type SponsorKitSettings = {
   /** Use the club / team banner behind the header of the kit and the report. */
   useBanner: boolean;
@@ -17,13 +25,19 @@ export type SponsorKitSettings = {
   contractHtml1: string;
   /** HTML contract option 2 shown in the public purchase wizard. */
   contractHtml2: string;
-  /** Suggested sponsorship duration in days. */
+  /** Per-contract commercial terms (duration, deadlines, spacing, cost). */
+  contract1DurationDays: number;
+  contract1MaxDeadlines: number;
+  contract1EveryDays: number;
+  contract1TotalCost: number;
+  contract2DurationDays: number;
+  contract2MaxDeadlines: number;
+  contract2EveryDays: number;
+  contract2TotalCost: number;
+  /** @deprecated shared fallbacks — kept for older rows / callers */
   contractDurationDays: number;
-  /** Max installment deadlines a sponsor may choose. */
   contractMaxDeadlines: number;
-  /** Suggested spacing between installments (days). */
   contractEveryDays: number;
-  /** Suggested total cost (€). */
   contractTotalCost: number;
 };
 
@@ -40,11 +54,41 @@ export const DEFAULT_SPONSOR_KIT_SETTINGS: SponsorKitSettings = {
   membersAppPosition: 'bottom',
   contractHtml1: '',
   contractHtml2: '',
+  contract1DurationDays: 365,
+  contract1MaxDeadlines: 4,
+  contract1EveryDays: 90,
+  contract1TotalCost: 0,
+  contract2DurationDays: 365,
+  contract2MaxDeadlines: 4,
+  contract2EveryDays: 90,
+  contract2TotalCost: 0,
   contractDurationDays: 365,
   contractMaxDeadlines: 4,
   contractEveryDays: 90,
   contractTotalCost: 0,
 };
+
+export function contractTermsOf(
+  settings: SponsorKitSettings,
+  which: 1 | 2,
+): SponsorContractOfferTerms {
+  if (which === 2) {
+    return {
+      html: settings.contractHtml2,
+      durationDays: settings.contract2DurationDays || settings.contractDurationDays || 365,
+      maxDeadlines: settings.contract2MaxDeadlines || settings.contractMaxDeadlines || 4,
+      everyDays: settings.contract2EveryDays || settings.contractEveryDays || 90,
+      totalCost: settings.contract2TotalCost || settings.contractTotalCost || 0,
+    };
+  }
+  return {
+    html: settings.contractHtml1,
+    durationDays: settings.contract1DurationDays || settings.contractDurationDays || 365,
+    maxDeadlines: settings.contract1MaxDeadlines || settings.contractMaxDeadlines || 4,
+    everyDays: settings.contract1EveryDays || settings.contractEveryDays || 90,
+    totalCost: settings.contract1TotalCost || settings.contractTotalCost || 0,
+  };
+}
 
 /** The part of the settings the public pages need to draw their header. */
 export type SponsorHeaderStyle = Pick<SponsorKitSettings, 'useBanner' | 'gradientFrom' | 'gradientTo'>;

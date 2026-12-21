@@ -34,6 +34,16 @@ export type Member = {
   memberLabel?: string;
   expirationDate?: Date | string;
   membershipEndDate?: Date | string;
+  /** Events expirations / Checkings documents — ISO date. */
+  eventDate?: string;
+  /** Events expirations — display (DD/MM/YYYY). */
+  eventDateDisplay?: string;
+  /** Document renewal receipt grid. */
+  receivedAt?: string;
+  memberName?: string;
+  documentType?: string;
+  fileUrl?: string | null;
+  verifiedAt?: string | null;
   /** ClubMember join-table id (for remove from club). */
   clubMemberId?: string;
 

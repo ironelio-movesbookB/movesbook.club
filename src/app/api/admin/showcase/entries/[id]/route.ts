@@ -15,10 +15,18 @@ export async function PATCH(request: NextRequest, context: Ctx) {
   if (body.displayName !== undefined) data.displayName = String(body.displayName).trim();
   if (body.kind !== undefined) data.kind = String(body.kind);
   if (body.userId !== undefined) data.userId = body.userId ? String(body.userId) : null;
-  if (body.userTypeHint !== undefined) data.userTypeHint = String(body.userTypeHint);
+  if (body.userTypeHint !== undefined) {
+    data.userTypeHint = String(body.userTypeHint).slice(0, 191);
+  }
   if (body.photoUrl !== undefined) data.photoUrl = body.photoUrl ? String(body.photoUrl) : null;
   if (body.bannerUrl !== undefined) data.bannerUrl = body.bannerUrl ? String(body.bannerUrl) : null;
   if (body.country !== undefined) data.country = body.country ? String(body.country) : null;
+  if (body.locality !== undefined) {
+    data.locality = body.locality ? String(body.locality).slice(0, 120) : null;
+  }
+  if (body.linkUrl !== undefined) {
+    data.linkUrl = body.linkUrl ? String(body.linkUrl).slice(0, 500) : null;
+  }
   if (body.sport !== undefined) data.sport = body.sport ? String(body.sport) : null;
   if (body.sortOrder !== undefined) data.sortOrder = Number(body.sortOrder) || 0;
   if (body.enabled !== undefined) data.enabled = Boolean(body.enabled);

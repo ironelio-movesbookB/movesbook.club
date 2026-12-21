@@ -1,7 +1,29 @@
-import { MAIN_SPORTS } from '@/lib/club/memberProfileTypes';
+import { SPORTS_LIST, getSportDisplayName } from '@/constants/moveframe.constants';
+import { getSportIcon } from '@/utils/sportIcons';
 
-/** Shared sport options for banner filter + curated forms. */
-export const SHOWCASE_SPORT_OPTIONS = [...MAIN_SPORTS, 'Tennis'] as string[];
+/** Full Favourites sports catalog for banner / curated forms. */
+export const SHOWCASE_SPORT_OPTIONS = [...SPORTS_LIST] as string[];
+
+export function showcaseSportLabel(code: string | null | undefined): string {
+  const raw = String(code || '').trim();
+  if (!raw) return '';
+  try {
+    return getSportDisplayName(raw) || raw;
+  } catch {
+    return raw;
+  }
+}
+
+/** B&W / image icon path or emoji for a sport code. */
+export function showcaseSportIcon(code: string | null | undefined): string {
+  const raw = String(code || '').trim();
+  if (!raw) return '';
+  try {
+    return getSportIcon(raw, 'icon');
+  } catch {
+    return '';
+  }
+}
 
 /** Map SportType / free-text / MAIN_SPORTS labels onto comparable tokens. */
 export function normalizeSportToken(raw: string | null | undefined): string {
@@ -13,32 +35,34 @@ export function normalizeSportToken(raw: string | null | undefined): string {
   if (!s) return '';
   const aliases: Record<string, string> = {
     swim: 'swimming',
-    swimming: 'swimming',
+    swimming: 'swim',
     run: 'running',
-    running: 'running',
+    running: 'run',
     bike: 'cycling',
-    cycling: 'cycling',
-    soccer: 'football',
-    football: 'football',
+    cycling: 'bike',
+    soccer: 'soccer',
+    football: 'soccer',
     tennis: 'tennis',
-    bodybuilding: 'body building',
-    'body building': 'body building',
-    basket: 'basket',
-    basketball: 'basket',
-    volley: 'volley',
-    volleyball: 'volley',
-    gym: 'gym',
+    bodybuilding: 'body_building',
+    'body building': 'body_building',
+    body_building: 'body_building',
+    basket: 'basketball',
+    basketball: 'basketball',
+    volley: 'volleyball',
+    volleyball: 'volleyball',
+    gym: 'gymnastic',
     gymnastic: 'gymnastic',
     gymnastics: 'gymnastic',
-    'martial arts': 'martial arts',
-    martialarts: 'martial arts',
-    dance: 'dance',
-    dancing: 'dance',
+    'martial arts': 'martial_arts',
+    martialarts: 'martial_arts',
+    martial_arts: 'martial_arts',
+    dance: 'dancing',
+    dancing: 'dancing',
   };
   const compact = s.replace(/\s+/g, '');
   if (aliases[s]) return aliases[s];
   if (aliases[compact]) return aliases[compact];
-  return s;
+  return s.replace(/\s+/g, '_');
 }
 
 /** Exact token match after normalize (avoids Gym ⊆ Gymnastic false positives). */

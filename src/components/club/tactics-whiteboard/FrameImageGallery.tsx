@@ -20,9 +20,10 @@ export function useFrameImageUrl(image: FrameImage | undefined) {
 }
 
 export default function FrameImageGallery({
-  images, onMove, onDelete, onClose,
+  images, linkUrl, onMove, onDelete, onClose,
 }: {
   images: readonly FrameImage[];
+  linkUrl?: string;
   onMove?: (from: number, to: number) => void;
   onDelete?: (index: number) => void;
   onClose: () => void;
@@ -74,12 +75,17 @@ export default function FrameImageGallery({
       }}
       className="m-auto max-h-[92dvh] w-[min(95vw,58rem)] max-w-none rounded-xl bg-white p-3 text-slate-900 shadow-xl backdrop:bg-black/60 sm:p-5"
     >
-      <div className="mb-3 flex items-start justify-between gap-2">
+      <div className="mb-3 grid grid-cols-[minmax(0,1fr)_auto_auto] items-start gap-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
         <div className="min-w-0">
           <h3 className="break-all text-base font-semibold">{image?.name}</h3>
           <p aria-live="polite" className="text-sm text-slate-600">Picture {selectedIndex + 1} of {images.length}</p>
         </div>
-        <form method="dialog">
+        {linkUrl && (
+          <a href={linkUrl} target="_blank" rel="noopener noreferrer" className={secondaryAction}>
+            Open link
+          </a>
+        )}
+        <form method="dialog" className="col-start-3 justify-self-end">
           <button type="submit" className={secondaryAction}><X size={16} aria-hidden="true" /> Close</button>
         </form>
       </div>

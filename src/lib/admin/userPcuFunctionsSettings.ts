@@ -509,7 +509,33 @@ export function mergePcuSettingsPatch(
   if (body.vip && typeof body.vip === 'object') {
     const prevVip =
       prev.vip && typeof prev.vip === 'object' ? (prev.vip as Record<string, unknown>) : {};
-    next.vip = { ...prevVip, ...(body.vip as Record<string, unknown>) };
+    const incVip = body.vip as Record<string, unknown>;
+    const mergeRecord = (a: unknown, b: unknown): Record<string, unknown> | undefined => {
+      if (b === undefined) {
+        return a && typeof a === 'object' ? { ...(a as Record<string, unknown>) } : undefined;
+      }
+      if (b === null) return undefined;
+      if (typeof b !== 'object') return undefined;
+      const base = a && typeof a === 'object' ? (a as Record<string, unknown>) : {};
+      return { ...base, ...(b as Record<string, unknown>) };
+    };
+    next.vip = {
+      ...prevVip,
+      ...incVip,
+      types: mergeRecord(prevVip.types, incVip.types) ?? prevVip.types,
+      visibleToUserTypes:
+        mergeRecord(prevVip.visibleToUserTypes, incVip.visibleToUserTypes) ??
+        prevVip.visibleToUserTypes,
+      languagesAllowed:
+        mergeRecord(prevVip.languagesAllowed, incVip.languagesAllowed) ?? prevVip.languagesAllowed,
+      countriesAllowed:
+        mergeRecord(prevVip.countriesAllowed, incVip.countriesAllowed) ?? prevVip.countriesAllowed,
+      allowVisitors:
+        mergeRecord(prevVip.allowVisitors, incVip.allowVisitors) ?? prevVip.allowVisitors,
+      referencesHtmlByLang:
+        mergeRecord(prevVip.referencesHtmlByLang, incVip.referencesHtmlByLang) ??
+        prevVip.referencesHtmlByLang,
+    };
   }
 
   if (body.alertMsg && typeof body.alertMsg === 'object') {

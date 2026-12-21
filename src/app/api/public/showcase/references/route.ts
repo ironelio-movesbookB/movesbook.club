@@ -14,6 +14,7 @@ export async function GET(request: NextRequest) {
       q: searchParams.get('q'),
       sort: searchParams.get('sort'),
       viewerType: searchParams.get('viewerType'),
+      language: searchParams.get('language'),
     });
     return NextResponse.json({
       items: items.map((i) => ({
@@ -22,8 +23,11 @@ export async function GET(request: NextRequest) {
         userTypeHint: i.userTypeHint,
         category: i.category,
         country: i.country,
+        locality: i.locality || null,
         sport: i.sport,
         bannerUrl: i.bannerUrl,
+        photoUrl: i.photoUrl,
+        linkUrl: i.linkUrl || null,
         userId: i.userId,
       })),
     });

@@ -5,9 +5,11 @@ import { Eye, EyeOff } from 'lucide-react';
 import PaymentModeSelect from '@/components/club/PaymentModeSelect';
 import TaxDocumentModal, { type TaxDocumentFormValues } from '@/components/procedures/TaxDocumentModal';
 import { useClubDefaultPaymentMethods } from '@/hooks/useClubDefaultPaymentMethods';
-import { formatEuro } from '@/lib/club/servicePurchasesClient';
+import { useClubEnabledPaymentMethods } from '@/lib/club/useClubEnabledPaymentMethods';
+import { clubApiFetch, formatEuro } from '@/lib/club/servicePurchasesClient';
 import {
   blockedPayModesFor,
+  deskPaymentFormOptions,
   EXTERNAL_VERIFY_METHODS,
   PAY_BY_LINK_METHOD,
   PAY_LINK_METHODS,
@@ -35,6 +37,8 @@ export default function PaymentForm({
   sellingPayment,
 }: PaymentFormProps) {
   const defaultPaymentMethods = useClubDefaultPaymentMethods();
+  const enabledMethods = useClubEnabledPaymentMethods();
+  const [stripeEnabled, setStripeEnabled] = useState(false);
   const [amountPaid, setAmountPaid] = useState('');
   const [paymentDate, setPaymentDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [notes, setNotes] = useState('');
@@ -53,6 +57,27 @@ export default function PaymentForm({
       setOperatorId(sellingPayment.defaultOperatorId);
     }
   }, [operatorId, sellingPayment?.defaultOperatorId]);
+
+  useEffect(() => {
+    if (!sellingPayment) return;
+    clubApiFetch<{ settings?: { stripeEnabled?: boolean } }>(
+      '/api/club/settings/member-payment-methods',
+    )
+      .then((data) => setStripeEnabled(Boolean(data.settings?.stripeEnabled)))
+      .catch(() => setStripeEnabled(false));
+  }, [sellingPayment]);
+
+  // Desk catalog needs enabled methods; until they load only POS / voucher / pay-by-link exist.
+  useEffect(() => {
+    if (!sellingPayment || !Array.isArray(enabledMethods)) return;
+    const choices = deskPaymentFormOptions({
+      enabledMethods,
+      stripeEnabled,
+      includeCollectOnSite: false,
+    }).map((option) => option.value);
+    if (choices.includes(payMode)) return;
+    setPayMode(choices.includes('cash') ? 'cash' : choices[0] ?? 'cash');
+  }, [sellingPayment, enabledMethods, stripeEnabled, payMode]);
 
   const paidAmount = Number(amountPaid) || 0;
   const newRest = Math.max(0, maxAmount - paidAmount);
@@ -154,8 +179,10 @@ export default function PaymentForm({
               onChange={setPayMode}
               allowEmpty={false}
               defaultPaymentMethods={defaultPaymentMethods}
+              allowedMethods={enabledMethods}
               disabledMethods={blockedPayModesFor(['product_sale'])}
               deskCatalog
+              stripeEnabled={stripeEnabled}
               payByLink
             />
           </label>

@@ -195,22 +195,32 @@ export const CLUB_ADMIN_ARCHIVE_GROUPS: ClubAdminArchiveItem[][] = [
     {
       kind: 'child',
       label: 'Medical certifications of the members',
-      path: '/clubs/archive_deadlines?kind=medical-members',
+      path: '/clubs/document-expiry?kind=medical-members',
     },
     {
       kind: 'child',
       label: 'Medical certifications of the staff',
-      path: '/clubs/archive_deadlines?kind=medical-staff',
+      path: '/clubs/document-expiry?kind=medical-staff',
     },
     {
       kind: 'child',
       label: 'ID card expirations',
-      path: '/clubs/archive_deadlines?kind=id-card',
+      path: '/clubs/document-expiry?kind=id-card',
+    },
+    {
+      kind: 'child',
+      label: 'Passport expirations',
+      path: '/clubs/document-expiry?kind=passport',
     },
     {
       kind: 'child',
       label: 'Sports membership card expiration',
-      path: '/clubs/archive_deadlines?kind=sports-membership',
+      path: '/clubs/document-expiry?kind=sports-membership',
+    },
+    {
+      kind: 'child',
+      label: 'Membership to the Club',
+      path: '/clubs/document-expiry?kind=membership',
     },
   ],
   [

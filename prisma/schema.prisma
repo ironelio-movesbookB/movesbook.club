@@ -2699,10 +2699,20 @@ model OrgSponsorSettingsRow {
   contract_html_1        String?  @db.MediumText
   /// Public purchase wizard — HTML contract option 2.
   contract_html_2        String?  @db.MediumText
+  /// Legacy shared commercial terms (fallback when per-contract cols empty).
   contract_duration_days Int      @default(365)
   contract_max_deadlines Int      @default(4)
   contract_every_days    Int      @default(90)
   contract_total_cost    Decimal  @default(0) @db.Decimal(12, 2)
+  /// Per-contract commercial terms (25th: each contract has its own duration/deadlines/every/cost).
+  contract1_duration_days Int     @default(365)
+  contract1_max_deadlines Int     @default(4)
+  contract1_every_days    Int     @default(90)
+  contract1_total_cost    Decimal @default(0) @db.Decimal(12, 2)
+  contract2_duration_days Int     @default(365)
+  contract2_max_deadlines Int     @default(4)
+  contract2_every_days    Int     @default(90)
+  contract2_total_cost    Decimal @default(0) @db.Decimal(12, 2)
   updated_at             DateTime @default(now()) @db.DateTime(3)
 
   @@id([workspace_kind, workspace_id])
@@ -2712,6 +2722,7 @@ model OrgSponsorSettingsRow {
 
 /// Movesbook Team ADV package price list (2/5/10/20/30). Raw SQL in advSpaceService.ts.
 /// Separate from org_sponsors CRM — do not merge domains.
+/// packages_json rows: { spaces, enabled, days, cost, maxDeadlines (1–9) }.
 model AdvSpaceSettingsRow {
   id            Int      @id @default(1) @db.TinyInt
   purchase_html String?  @db.MediumText
@@ -4770,7 +4781,7 @@ model ShopProduct {
   hideFromShop          Boolean  @default(false)
   allowMultipleUnits    Boolean  @default(true)
   allowNonMembers       Boolean  @default(false)
-  sector                String   @default("Shop") @db.VarChar(96)
+  sector                String   @default("Shop") @db.VarChar(32)
   createdAt             DateTime @default(now())
   updatedAt             DateTime @updatedAt
 
@@ -4821,11 +4832,15 @@ model ShowcaseUserEntry {
   userId        String?
   displayName   String   @db.VarChar(191)
   /// athlete | coach | team | club | vip | testimonial | popular | user
-  userTypeHint  String   @default("athlete") @db.VarChar(32)
+  /// May be comma-separated when multi-check (e.g. "athlete,vip")
+  userTypeHint  String   @default("athlete") @db.VarChar(191)
   photoUrl      String?  @db.LongText
   bannerUrl     String?  @db.LongText
   country       String?  @db.VarChar(80)
+  locality      String?  @db.VarChar(120)
   sport         String?  @db.VarChar(80)
+  /// Public click-through URL (opens in a new window)
+  linkUrl       String?  @db.VarChar(500)
   sortOrder     Int      @default(0)
   enabled       Boolean  @default(true)
   createdAt     DateTime @default(now())

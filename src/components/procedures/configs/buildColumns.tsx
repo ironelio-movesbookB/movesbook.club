@@ -1,21 +1,9 @@
 import React from 'react';
-import type { Column, Member } from '@/types/clubTable';
+import type { Column } from '@/types/clubTable';
 import { formatDate, formatEuro } from '@/lib/club/servicePurchasesClient';
 import { payModeLabel } from '@/lib/procedures/payModes';
 import type { ProcedureDefinition } from '@/lib/procedures/registry';
 import { resolvePublicImageUrl } from '@/lib/profileImageUrl';
-
-/** OF.. = this payment amount / record total (e.g. 15.00 / 90.00). */
-function formatOfDebt(row: Member): string {
-  const paymentAmount = Number(
-    row.paid ??
-      (row.direction === 'IN' ? row.paymentIn : row.paymentOut) ??
-      row.paymentIn ??
-      row.paymentOut ??
-      0,
-  );
-  return `${paymentAmount.toFixed(2)} / ${Number(row.originalDebt ?? 0).toFixed(2)}`;
-}
 
 function MemberImageCell({ src, name }: { src?: string; name?: string }) {
   const url = resolvePublicImageUrl(src);
@@ -144,8 +132,13 @@ export function buildProcedureColumns(def: ProcedureDefinition) {
     {
       key: 'originalDebt',
       header: 'OF..',
-      sortable: false,
-      render: (_, row) => formatOfDebt(row),
+      render: (_, row) => {
+        const isOutgoing =
+          def.code === 'expense'
+            ? row.direction !== 'IN'
+            : def.metadataKeys.direction === 'OUT';
+        return `${Number(isOutgoing ? row.paid ?? 0 : row.rest ?? 0).toFixed(2)} / ${Number(row.originalDebt ?? 0).toFixed(2)}`;
+      },
     },
     { key: 'rest', header: 'Rest', render: (v) => formatEuro(v) },
     { key: 'casual', header: 'Notes' },

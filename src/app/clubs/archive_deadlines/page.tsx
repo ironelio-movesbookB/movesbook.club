@@ -8,10 +8,7 @@ import ProcedureArchiveTable from '@/components/procedures/ProcedureArchiveTable
 import ProcedurePagination from '@/components/procedures/ProcedurePagination';
 import ArchiveListToolbar from '@/components/procedures/ArchiveListToolbar';
 import { useArchiveListFilters } from '@/components/procedures/useArchiveListFilters';
-import DeadlineTypologyNav, {
-  DEADLINE_INCOMING_TYPES,
-  DEADLINE_OUTGOING_TYPES,
-} from '@/components/procedures/DeadlineTypologyNav';
+import DeadlineTypologyNav from '@/components/procedures/DeadlineTypologyNav';
 import ArchiveScopeRadios, {
   useArchiveScope,
 } from '@/components/procedures/ArchiveScopeRadios';
@@ -28,9 +25,42 @@ import { createProcedureClient, type ProcedureRecordView } from '@/lib/club/proc
 import { procedurePaymentHref } from '@/lib/procedures/registry';
 import type { ProcedureTypeCode } from '@/lib/procedures/types';
 import { formatDate, formatEuro } from '@/lib/club/servicePurchasesClient';
+import { resolvePublicImageUrl } from '@/lib/profileImageUrl';
 import type { Column, Member } from '@/types/clubTable';
 
 const PAGE_SIZE = 25;
+
+function MemberPicture({ name, src }: { name: string; src: string | null }) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-teal-100 text-sm font-semibold text-teal-800">
+      {src && !failed ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={src} alt="" className="h-full w-full object-cover" onError={() => setFailed(true)} />
+      ) : (
+        name.trim().charAt(0).toUpperCase() || '?'
+      )}
+    </span>
+  );
+}
+
+function nameColumn(photoMode: 'with' | 'without'): Column {
+  return {
+    key: 'name',
+    header: 'Full Name',
+    render: (value, row) => (
+      <span className="inline-flex items-center gap-2">
+        {photoMode === 'with' ? (
+          <MemberPicture
+            name={String(value ?? '')}
+            src={resolvePublicImageUrl(typeof row.image === 'string' ? row.image : null)}
+          />
+        ) : null}
+        <span>{String(value ?? '-')}</span>
+      </span>
+    ),
+  };
+}
 
 /** A deadline row carries the installment id, so payment/edit/delete need the record behind it. */
 function recordIdOf(row: Member): string | undefined {
@@ -52,51 +82,55 @@ function formatDeadlineWhen(
   return `${day} · ${time}`;
 }
 
-const recordColumns: Column[] = [
-  { key: 'name', header: 'Full Name' },
-  { key: 'typology', header: 'Typology' },
-  { key: 'service', header: 'Detail' },
-  { key: 'insertDate', header: 'Date', render: (v) => formatDate(v) },
-  {
-    key: 'expirationDate',
-    header: 'Expiration Date',
-    render: (v) => formatDate(v),
-  },
-  { key: 'value', header: 'Cost', render: (v) => formatEuro(v) },
-  { key: 'paid', header: 'Paid', render: (v) => formatEuro(v) },
-  { key: 'rest', header: 'Rest', render: (v) => formatEuro(v) },
-  { key: 'dateEnd', header: 'Last payment', render: (v) => formatDate(v) },
-  { key: 'casual', header: 'Notes' },
-  { key: 'operator', header: 'Operator' },
-  { key: 'edit', header: 'Edit', sortable: false },
-  { key: 'delete', header: 'Delete', sortable: false },
-];
+function buildRecordColumns(photoMode: 'with' | 'without'): Column[] {
+  return [
+    nameColumn(photoMode),
+    { key: 'typology', header: 'Typology' },
+    { key: 'service', header: 'Detail' },
+    { key: 'insertDate', header: 'Date', render: (v) => formatDate(v) },
+    {
+      key: 'expirationDate',
+      header: 'Expiration Date',
+      render: (v) => formatDate(v),
+    },
+    { key: 'value', header: 'Cost', render: (v) => formatEuro(v) },
+    { key: 'paid', header: 'Paid', render: (v) => formatEuro(v) },
+    { key: 'rest', header: 'Rest', render: (v) => formatEuro(v) },
+    { key: 'dateEnd', header: 'Last payment', render: (v) => formatDate(v) },
+    { key: 'casual', header: 'Notes' },
+    { key: 'operator', header: 'Operator' },
+    { key: 'edit', header: 'Edit', sortable: false },
+    { key: 'delete', header: 'Delete', sortable: false },
+  ];
+}
 
-const everyDeadlineColumns: Column[] = [
-  { key: 'name', header: 'Full Name' },
-  { key: 'typology', header: 'Typology' },
-  {
-    key: 'service',
-    header: 'Detail',
-    render: (v, row) =>
-      row.course ? `${row.course}-${String(v ?? '')}` : String(v ?? '-'),
-  },
-  { key: 'deadlineNo', header: 'Deadline' },
-  { key: 'insertDate', header: 'Date', render: (v) => formatDate(v) },
-  {
-    key: 'expirationDate',
-    header: 'Expiration Date',
-    render: (v, row) => formatDeadlineWhen(v, row.expireAt),
-  },
-  { key: 'value', header: 'Cost', render: (v) => formatEuro(v) },
-  { key: 'paid', header: 'Paid', render: (v) => formatEuro(v) },
-  { key: 'rest', header: 'Rest', render: (v) => formatEuro(v) },
-  { key: 'dateEnd', header: 'Last payment', render: (v) => formatDate(v) },
-  { key: 'casual', header: 'Notes' },
-  { key: 'operator', header: 'Operator' },
-  { key: 'edit', header: 'Edit', sortable: false },
-  { key: 'delete', header: 'Delete', sortable: false },
-];
+function buildEveryDeadlineColumns(photoMode: 'with' | 'without'): Column[] {
+  return [
+    nameColumn(photoMode),
+    { key: 'typology', header: 'Typology' },
+    {
+      key: 'service',
+      header: 'Detail',
+      render: (v, row) =>
+        row.course ? `${row.course}-${String(v ?? '')}` : String(v ?? '-'),
+    },
+    { key: 'deadlineNo', header: 'Deadline' },
+    { key: 'insertDate', header: 'Date', render: (v) => formatDate(v) },
+    {
+      key: 'expirationDate',
+      header: 'Expiration Date',
+      render: (v, row) => formatDeadlineWhen(v, row.expireAt),
+    },
+    { key: 'value', header: 'Cost', render: (v) => formatEuro(v) },
+    { key: 'paid', header: 'Paid', render: (v) => formatEuro(v) },
+    { key: 'rest', header: 'Rest', render: (v) => formatEuro(v) },
+    { key: 'dateEnd', header: 'Last payment', render: (v) => formatDate(v) },
+    { key: 'casual', header: 'Notes' },
+    { key: 'operator', header: 'Operator' },
+    { key: 'edit', header: 'Edit', sortable: false },
+    { key: 'delete', header: 'Delete', sortable: false },
+  ];
+}
 
 /** Same member + open rest — deadlines of different typologies can be paid together. */
 function sameMemberAndOpenRest(rows: Member[]): boolean {
@@ -169,8 +203,6 @@ function ArchiveDeadlinesPageInner() {
       return direction === 'IN' || direction === 'OUT' ? direction : null;
     },
   );
-  const [hideIncoming, setHideIncoming] = useState(false);
-  const [hideOutgoing, setHideOutgoing] = useState(false);
   const scope = useArchiveScope();
   const filters = useArchiveListFilters();
   const [data, setData] = useState<Member[]>([]);
@@ -188,7 +220,13 @@ function ArchiveDeadlinesPageInner() {
   const [total, setTotal] = useState(0);
   const [displayAlsoPaid, setDisplayAlsoPaid] = useState(false);
   const [displayEveryDeadline, setDisplayEveryDeadline] = useState(false);
+  const [photoMode, setPhotoMode] = useState<'with' | 'without'>('without');
   const [refreshKey, setRefreshKey] = useState(0);
+  const recordColumns = useMemo(() => buildRecordColumns(photoMode), [photoMode]);
+  const everyDeadlineColumns = useMemo(
+    () => buildEveryDeadlineColumns(photoMode),
+    [photoMode],
+  );
   const [editTarget, setEditTarget] = useState<{
     code: ProcedureTypeCode;
     record: ProcedureRecordView;
@@ -225,18 +263,6 @@ function ArchiveDeadlinesPageInner() {
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
-    // Hide both sides → no typology pills and no rows.
-    if (hideIncoming && hideOutgoing) {
-      setTotal(0);
-      setData([]);
-      setSelectedId(null);
-      setSelectedRows(new Map());
-      setLoading(false);
-      return;
-    }
-    const listDirection =
-      selectedDirection ??
-      (hideIncoming ? 'OUT' : hideOutgoing ? 'IN' : undefined);
     try {
       const res = await fetchClubArchive('deadlines', {
         page,
@@ -246,7 +272,7 @@ function ArchiveDeadlinesPageInner() {
         ...scope.filters,
         ...filters.applied,
         procedureType,
-        direction: listDirection,
+        direction: selectedDirection ?? undefined,
       });
       setTotal(res.total);
       setData(
@@ -282,8 +308,6 @@ function ArchiveDeadlinesPageInner() {
     filters.applied,
     procedureType,
     selectedDirection,
-    hideIncoming,
-    hideOutgoing,
     requestPassword,
     openEdit,
     performDelete,
@@ -298,25 +322,7 @@ function ArchiveDeadlinesPageInner() {
     setSelectedId(null);
     setSelectedRows(new Map());
     setSelectionError('');
-  }, [filters.applied, scope.filters, procedureType, selectedDirection, hideIncoming, hideOutgoing]);
-
-  function applyHideIncoming(hidden: boolean) {
-    setHideIncoming(hidden);
-    if (!hidden) return;
-    if (selectedDirection === 'IN') setSelectedDirection(null);
-    if (procedureType && DEADLINE_INCOMING_TYPES.has(procedureType)) {
-      setProcedureType(undefined);
-    }
-  }
-
-  function applyHideOutgoing(hidden: boolean) {
-    setHideOutgoing(hidden);
-    if (!hidden) return;
-    if (selectedDirection === 'OUT') setSelectedDirection(null);
-    if (procedureType && DEADLINE_OUTGOING_TYPES.has(procedureType)) {
-      setProcedureType(undefined);
-    }
-  }
+  }, [filters.applied, scope.filters, procedureType, selectedDirection]);
 
   const checkedIds = useMemo(
     () => new Set(selectedRows.keys()),
@@ -388,13 +394,6 @@ function ArchiveDeadlinesPageInner() {
       return;
     }
     try {
-      if (hideIncoming && hideOutgoing) {
-        setSelectedRows(new Map());
-        return;
-      }
-      const listDirection =
-        selectedDirection ??
-        (hideIncoming ? 'OUT' : hideOutgoing ? 'IN' : undefined);
       const res = await fetchClubArchive('deadlines', {
         page: 1,
         pageSize: Math.max(total, pageSize),
@@ -403,7 +402,7 @@ function ArchiveDeadlinesPageInner() {
         ...scope.filters,
         ...filters.applied,
         procedureType,
-        direction: listDirection,
+        direction: selectedDirection ?? undefined,
       });
       setSelectedRows(
         new Map(
@@ -520,10 +519,6 @@ function ArchiveDeadlinesPageInner() {
             onSelectProcedureType={selectProcedureType}
             selectedDirection={selectedDirection}
             onSelectDirection={selectDirection}
-            hideIncoming={hideIncoming}
-            hideOutgoing={hideOutgoing}
-            onHideIncomingChange={applyHideIncoming}
-            onHideOutgoingChange={applyHideOutgoing}
           />
           <div className="flex flex-wrap items-end justify-between gap-2 border-b border-gray-200">
             <ProcedureArchiveTabs tabs={tabs} activeTab="deadlines" />
@@ -586,6 +581,8 @@ function ArchiveDeadlinesPageInner() {
         dateRangeError={filters.dateRangeError}
         selectedCount={checkedIds.size}
         onDeleteSelected={() => requestPassword(deleteSelected)}
+        photoMode={photoMode}
+        onPhotoModeChange={setPhotoMode}
         pagination={
           <ProcedurePagination
             page={page}
@@ -605,8 +602,6 @@ function ArchiveDeadlinesPageInner() {
         selectedId={selectedId}
         loading={loading}
         selectable
-        // Mandatory default: newest record creation first (Date column / Most recent).
-        defaultSort={{ key: 'insertDate', dir: 'desc' }}
         selectedIds={checkedIds}
         onToggleSelect={toggleSelect}
         onToggleSelectAll={toggleSelectAll}

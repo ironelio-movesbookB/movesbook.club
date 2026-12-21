@@ -19,11 +19,13 @@ import {
   SPONSOR_SECTIONS,
   formatSponsorEuro,
   type SponsorContractStatus,
+  type Sponsor,
   type SponsorListItem,
   type SponsorListSummary,
   type SponsorPaymentsStatus,
 } from '@/lib/club/sponsors/sponsorConstants';
 import { sponsorApi, sponsorKitPath, sponsorWorkspaceId } from '@/lib/club/sponsors/sponsorClient';
+import { getAuthHeaders } from '@/lib/club/servicePurchasesClient';
 
 const SECTION_LABEL = new Map<string, string>(SPONSOR_SECTIONS.map((s) => [s.key, s.label]));
 
@@ -38,6 +40,8 @@ export default function SponsorListPage() {
   const [visibility, setVisibility] = useState<'all' | 'visible' | 'hidden'>('all');
   const [contract, setContract] = useState<'all' | SponsorContractStatus>('all');
   const [payments, setPayments] = useState<'all' | SponsorPaymentsStatus>('all');
+  const [advCapacity, setAdvCapacity] = useState<number | null>(null);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -56,7 +60,46 @@ export default function SponsorListPage() {
   useEffect(() => {
     setWorkspaceId(sponsorWorkspaceId());
     void load();
+    void fetch('/api/club/adv-spaces', { headers: getAuthHeaders() })
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && typeof data.capacity === 'number') setAdvCapacity(data.capacity);
+      })
+      .catch(() => undefined);
   }, [load]);
+
+  const visibleCount = useMemo(() => items.filter((s) => s.visible).length, [items]);
+
+  const toggleListVisible = async (s: SponsorListItem, nextVisible: boolean) => {
+    if (nextVisible && advCapacity != null && visibleCount >= advCapacity) return;
+    setTogglingId(s.id);
+    setError('');
+    try {
+      const full = await sponsorApi<{ sponsor: Sponsor }>(`/${encodeURIComponent(s.id)}`);
+      await sponsorApi(`/${encodeURIComponent(s.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          profile: {
+            name: full.sponsor.name,
+            visible: nextVisible,
+            landingUrl: full.sponsor.landingUrl,
+            businessName: full.sponsor.businessName,
+            vatCode: full.sponsor.vatCode,
+            contactName: full.sponsor.contactName,
+            email: full.sponsor.email,
+            phone: full.sponsor.phone,
+            address: full.sponsor.address,
+            homepage: full.sponsor.homepage,
+          },
+        }),
+      });
+      setItems((list) => list.map((row) => (row.id === s.id ? { ...row, visible: nextVisible } : row)));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not update visibility');
+    } finally {
+      setTogglingId(null);
+    }
+  };
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -111,6 +154,16 @@ export default function SponsorListPage() {
 
       <SponsorKitSettingsCard />
 
+      {advCapacity != null ? (
+        <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">
+          Currently there are <strong>{advCapacity}</strong> Advertising spaces available (paid and not expired). Sponsors
+          selected to display = <strong>{visibleCount}</strong>
+          {visibleCount >= advCapacity ? (
+            <span className="ml-1 font-semibold text-amber-800">(at capacity — hide a sponsor or purchase more ADV spaces)</span>
+          ) : null}
+        </div>
+      ) : null}
+
       <div className="grid gap-3 sm:grid-cols-3">
         <StatCard label="Contracts value" value={formatSponsorEuro(summary.contractsValue)} />
         <StatCard label="Collected" value={formatSponsorEuro(summary.collected)} tone="text-green-700" />
@@ -157,6 +210,7 @@ export default function SponsorListPage() {
         <table className="min-w-full text-sm">
           <thead className="bg-gray-50 text-left text-xs font-semibold uppercase tracking-wide text-gray-600">
             <tr>
+              <th className="px-4 py-3 w-10">Display</th>
               <th className="px-4 py-3">Sponsor</th>
               <th className="px-4 py-3">Contract</th>
               <th className="px-4 py-3">Active sections</th>
@@ -167,19 +221,36 @@ export default function SponsorListPage() {
           <tbody className="divide-y divide-gray-100">
             {loading ? (
               <tr>
-                <td colSpan={5} className="px-4 py-8 text-center text-gray-500">
+                <td colSpan={6} className="px-4 py-8 text-center text-gray-500">
                   Loading…
                 </td>
               </tr>
             ) : filtered.length === 0 ? (
               <tr>
-                <td colSpan={5} className="px-4 py-8 text-center text-gray-500">
+                <td colSpan={6} className="px-4 py-8 text-center text-gray-500">
                   {filtersActive ? 'No sponsor matches the filters.' : 'No sponsors yet. Add the first one.'}
                 </td>
               </tr>
             ) : (
-              filtered.map((s) => (
+              filtered.map((s) => {
+                const atCapacity = advCapacity != null && visibleCount >= advCapacity;
+                const disableCheck = !s.visible && atCapacity;
+                return (
                 <tr key={s.id} className="align-top hover:bg-gray-50">
+                  <td className="px-4 py-3">
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4 rounded border-gray-300 text-blue-700 focus:ring-blue-600"
+                      checked={s.visible}
+                      disabled={disableCheck || togglingId === s.id}
+                      title={
+                        disableCheck
+                          ? 'ADV display capacity reached — purchase more spaces or hide another sponsor'
+                          : 'Show this sponsor on club placements'
+                      }
+                      onChange={(e) => void toggleListVisible(s, e.target.checked)}
+                    />
+                  </td>
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-3">
                       {s.logoUrl ? (
@@ -236,7 +307,8 @@ export default function SponsorListPage() {
                     </Link>
                   </td>
                 </tr>
-              ))
+              );
+              })
             )}
           </tbody>
         </table>
