@@ -11,6 +11,7 @@ import { paginated, parsePagination } from "./pagination";
 import { verifyOperatorPassword } from "./operatorAuth";
 import {
   applyCardCreditPayment,
+  applyVoucherCreditPayment,
   restoreCardCreditPayment,
 } from "./insertCreditService";
 import {
@@ -600,7 +601,8 @@ export class ProcedureService {
     const procedureType = await this.getProcedureTypeByCode(procedureTypeCode);
     if (!procedureType) throw new Error("Unknown procedure type");
     const receiptAllowed =
-      procedureTypeCode !== PROCEDURE_TYPE_CODES.MEMBER_CREDIT;
+      procedureTypeCode !== PROCEDURE_TYPE_CODES.MEMBER_CREDIT &&
+      input.payMode !== "credit_voucher";
 
     const amount = roundMoney(input.amount);
     if (amount <= 0) throw new Error("Payment amount must be greater than 0");
@@ -687,6 +689,20 @@ export class ProcedureService {
 
     // Commit payment first so a receipt failure cannot roll back the tracked payment.
     const paymentResult = await prisma.$transaction(async (tx) => {
+      const requestedVoucher = Math.min(
+        amount,
+        roundMoney(input.creditVoucherAmount ?? 0),
+      );
+      if (input.payMode === "credit_voucher" && requestedVoucher > 0) {
+        await applyVoucherCreditPayment(
+          ctx.club.id,
+          record.memberId,
+          requestedVoucher,
+          operatorId,
+          tx,
+        );
+      }
+
       const payment = await tx.procedurePayment.create({
         data: buildPaymentCreateData({
           procedureRecordId: record.id,
@@ -984,6 +1000,11 @@ export class ProcedureService {
           .filter((payment) => payment.payMode === "card")
           .reduce((sum, payment) => sum + decimalToNumber(payment.amount), 0),
       );
+      const voucherPaidAmount = roundMoney(
+        originalPayments
+          .filter((payment) => payment.payMode === "credit_voucher")
+          .reduce((sum, payment) => sum + decimalToNumber(payment.amount), 0),
+      );
 
       const updated = await tx.procedureRecord.updateMany({
         where: {
@@ -1008,6 +1029,15 @@ export class ProcedureService {
           ctx.club.id,
           record.memberId,
           cardPaidAmount,
+          ctx.userId,
+          tx,
+        );
+      }
+      if (voucherPaidAmount > 0) {
+        await restoreCardCreditPayment(
+          ctx.club.id,
+          record.memberId,
+          voucherPaidAmount,
           ctx.userId,
           tx,
         );
@@ -1300,6 +1330,15 @@ export class ProcedureService {
           tx,
         );
       }
+      if (payment.payMode === "credit_voucher") {
+        await restoreCardCreditPayment(
+          ctx.club.id,
+          payment.procedureRecord.memberId,
+          amount,
+          ctx.userId,
+          tx,
+        );
+      }
     });
 
     return { success: true };
@@ -1397,6 +1436,15 @@ export class ProcedureService {
       }
       await reversePaymentOnInstallments(payment.procedureRecordId, amount, tx);
       if (payment.payMode === "card") {
+        await restoreCardCreditPayment(
+          ctx.club.id,
+          record.memberId,
+          amount,
+          ctx.userId,
+          tx,
+        );
+      }
+      if (payment.payMode === "credit_voucher") {
         await restoreCardCreditPayment(
           ctx.club.id,
           record.memberId,

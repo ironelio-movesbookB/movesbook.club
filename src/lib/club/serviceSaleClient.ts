@@ -433,6 +433,7 @@ export type AddPaymentInput = {
   notes?: string;
   payMode?: string;
   paymentType?: 'D' | 'B';
+  creditVoucherAmount?: number;
   taxDoc?: boolean;
   operatorId?: string;
   operatorPassword?: string;
@@ -456,6 +457,7 @@ export async function addPayment(recordId: string, input: AddPaymentInput): Prom
       notes: input.description ?? input.notes ?? null,
       payMode: input.payMode ?? null,
       paymentType: input.paymentType ?? null,
+      creditVoucherAmount: input.creditVoucherAmount ?? null,
       taxDoc: input.taxDoc ?? false,
       operatorId: input.operatorId ?? null,
       operatorPassword: input.operatorPassword ?? null,

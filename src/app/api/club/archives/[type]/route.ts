@@ -15,6 +15,8 @@ import {
   listTeamParentsArchive,
   listClubSubscriptionsArchive,
   listEventsArchive,
+  listCreditHistorical,
+  listCreditPayments,
   listInsertCredits,
   listMarketingContactsArchive,
   listPollsArchive,
@@ -128,6 +130,12 @@ export async function GET(request: NextRequest, { params }: RouteContext) {
         break;
       case 'credits':
         result = await listInsertCredits(auth.ctx, archiveParams);
+        break;
+      case 'credit-historical':
+        result = await listCreditHistorical(auth.ctx, archiveParams);
+        break;
+      case 'credit-payments':
+        result = await listCreditPayments(auth.ctx, archiveParams);
         break;
       case 'cash-movements':
         result = await listCashMovements(auth.ctx, direction, archiveParams);

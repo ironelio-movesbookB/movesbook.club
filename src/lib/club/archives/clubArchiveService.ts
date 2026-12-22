@@ -61,6 +61,10 @@ function metadataHasProduct(meta: Record<string, unknown>, productId: string): b
   });
 }
 
+function roundMoney(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
 function formatArchiveDate(value: Date | null | undefined): string {
   if (!value || Number.isNaN(value.getTime())) return '-';
   const dd = String(value.getDate()).padStart(2, '0');
@@ -1641,62 +1645,446 @@ export async function listCashMovements(
   return paginate(applyFilters(items, params), page, pageSize);
 }
 
+function firstExistingColumn(
+  columns: Set<string>,
+  candidates: readonly string[],
+): string | null {
+  return candidates.find((candidate) => columns.has(candidate)) ?? null;
+}
+
+function historicalColumnValue(
+  row: Record<string, unknown>,
+  candidates: readonly string[],
+): unknown {
+  for (const candidate of candidates) {
+    if (row[candidate] !== undefined && row[candidate] !== null) {
+      return row[candidate];
+    }
+  }
+  return null;
+}
+
+export async function listCreditHistorical(
+  ctx: ClubAuthContext,
+  params: ArchiveQueryParams = {},
+): Promise<PaginatedArchive<Record<string, unknown>>> {
+  const page = params.page ?? 1;
+  const pageSize = params.pageSize ?? 25;
+  const table = await findExistingTable(['insert_credit']);
+  if (!table) return paginate([], page, pageSize);
+
+  const columns = await prisma.$queryRawUnsafe<{ Field: string }[]>(
+    `SHOW COLUMNS FROM \`${table}\``,
+  );
+  const columnNames = new Set(columns.map((column) => column.Field));
+  const clubColumn = firstExistingColumn(columnNames, ['club_id', 'clubId']);
+  const dateColumn = firstExistingColumn(columnNames, [
+    'created',
+    'modified',
+    'insert_date',
+    'insertDate',
+    'date',
+  ]);
+  const where = clubColumn ? ` WHERE ${clubColumn} = ?` : '';
+  const order = dateColumn ? ` ORDER BY ${dateColumn} DESC` : ' ORDER BY id DESC';
+  const rows = await prisma.$queryRawUnsafe<Record<string, unknown>[]>(
+    `SELECT * FROM \`${table}\`${where}${order} LIMIT 500`,
+    ...(clubColumn ? [ctx.club.id] : []),
+  );
+
+  const memberIds = rows
+    .map((row) =>
+      String(historicalColumnValue(row, ['user_id', 'member_id', 'memberId']) ?? ''),
+    )
+    .filter(Boolean);
+  const users = memberIds.length
+    ? await prisma.user.findMany({
+        where: { id: { in: Array.from(new Set(memberIds)) } },
+        select: { id: true, firstName: true, surname: true, name: true, image: true },
+      })
+    : [];
+  const operatorIds = rows
+    .map((row) =>
+      String(historicalColumnValue(row, ['operator_id', 'operatorId']) ?? ''),
+    )
+    .filter(Boolean);
+  const operators = operatorIds.length
+    ? await prisma.user.findMany({
+        where: { id: { in: Array.from(new Set(operatorIds)) } },
+        select: { id: true, firstName: true, surname: true, name: true },
+      })
+    : [];
+  const userMap = new Map(users.map((user) => [user.id, user]));
+  const operatorMap = new Map(operators.map((operator) => [operator.id, operator]));
+
+  const items = rows.map((row) => {
+    const memberId = String(
+      historicalColumnValue(row, ['user_id', 'member_id', 'memberId']) ?? '',
+    );
+    const operatorId = String(
+      historicalColumnValue(row, ['operator_id', 'operatorId']) ?? '',
+    );
+    const member = userMap.get(memberId);
+    const operator = operatorMap.get(operatorId);
+    const added = historicalColumnValue(row, [
+      'value_in',
+      'valueIn',
+      'pay',
+      'value',
+    ]);
+    const currentVoucher = historicalColumnValue(row, [
+      'credit_available',
+      'creditAvailable',
+      'last_annotations',
+      'lastAnnotations',
+    ]);
+    const date = historicalColumnValue(row, [
+      'created',
+      'modified',
+      'insert_date',
+      'insertDate',
+      'date',
+    ]);
+    return {
+      id: String(row.id ?? ''),
+      memberId,
+      image: member?.image ?? null,
+      name: member ? formatName(member.firstName, member.surname, member.name) : '-',
+      typology: historicalColumnValue(row, ['typology', 'type']) ?? 'Credit voucher',
+      section: historicalColumnValue(row, [
+        'section_course',
+        'sectionCourse',
+        'section',
+        'course',
+        'sector',
+      ]) ?? 'Credit loaded',
+      operator: operator
+        ? formatName(operator.firstName, operator.surname, operator.name)
+        : '-',
+      date: date ? String(date).slice(0, 10) : '-',
+      dateIso:
+        date instanceof Date
+          ? date.toISOString().slice(0, 10)
+          : String(date ?? '').slice(0, 10),
+      insertDate: date ? String(date).slice(0, 10) : '',
+      valueIn: num(added),
+      currentVoucher: num(currentVoucher ?? added),
+      category: historicalColumnValue(row, ['category']) ?? 'Credit',
+      description: historicalColumnValue(row, [
+        'description',
+        'annotations',
+        'last_annotations',
+        'lastAnnotations',
+      ]) ?? '-',
+    };
+  });
+
+  return paginate(applyFilters(items, params), page, pageSize);
+}
+
+export async function listCreditPayments(
+  ctx: ClubAuthContext,
+  params: ArchiveQueryParams = {},
+): Promise<PaginatedArchive<Record<string, unknown>>> {
+  const page = params.page ?? 1;
+  const pageSize = params.pageSize ?? 25;
+  const items: Record<string, unknown>[] = [];
+
+  if (!params.memberId) return paginate([], page, pageSize);
+
+  const ledgers = await prisma.$queryRawUnsafe<
+    Array<{
+      registrationAssigned: number | string | null;
+      membershipAssigned: number | string | null;
+      subscriptionAssigned: number | string | null;
+    }>
+  >(
+    `SELECT registrationAssigned, membershipAssigned, subscriptionAssigned
+     FROM club_member_credit_ledgers
+     WHERE clubId = ? AND memberUserId = ?
+     LIMIT 1`,
+    ctx.club.id,
+    params.memberId,
+  ).catch(() => [] as Array<{ registrationAssigned: number | string | null; membershipAssigned: number | string | null; subscriptionAssigned: number | string | null }>);
+  const ledger = ledgers[0];
+  const currentVoucher = ledger
+    ? num(ledger.registrationAssigned) +
+      num(ledger.membershipAssigned) +
+      num(ledger.subscriptionAssigned)
+    : 0;
+
+  const member = await prisma.user.findUnique({
+    where: { id: params.memberId },
+    select: { id: true, firstName: true, surname: true, name: true, image: true },
+  });
+
+  const deskRows = await prisma.$queryRawUnsafe<
+    Array<{
+      id: string;
+      amount: number | string;
+      paymentDate: Date | string;
+      notes: string | null;
+      metadata: unknown;
+    }>
+  >(
+    `SELECT pp.id AS id, pp.amount AS amount, pp.paymentDate AS paymentDate,
+            pp.notes AS notes, pr.metadata AS metadata
+     FROM procedure_payments pp
+     INNER JOIN procedure_records pr ON pr.id = pp.procedureRecordId
+     WHERE pr.clubId = ? AND pr.memberId = ? AND pp.payMode = 'credit_voucher'
+       AND pp.cancelledAt IS NULL
+       AND (? IS NULL OR pp.paymentDate >= ?)
+       AND (? IS NULL OR pp.paymentDate <= ?)
+     ORDER BY pp.paymentDate DESC, pp.createdAt DESC
+     LIMIT 500`,
+    ctx.club.id,
+    params.memberId,
+    params.fromDate ?? null,
+    params.fromDate ?? null,
+    params.toDate ?? null,
+    params.toDate ?? null,
+  ).catch(() => [] as Array<{ id: string; amount: number | string; paymentDate: Date | string; notes: string | null; metadata: unknown }>);
+
+  for (const row of deskRows) {
+    const date = row.paymentDate instanceof Date
+      ? row.paymentDate
+      : row.paymentDate
+        ? new Date(String(row.paymentDate))
+        : null;
+    let description = row.notes ? String(row.notes) : '';
+    if (!description) {
+      try {
+        const metadata = typeof row.metadata === 'string'
+          ? JSON.parse(row.metadata)
+          : row.metadata;
+        if (metadata && typeof metadata === 'object') {
+          const data = metadata as Record<string, unknown>;
+          description = String(data.serviceName ?? data.description ?? data.notes ?? '');
+        }
+      } catch {
+        description = '';
+      }
+    }
+    items.push({
+      id: String(row.id),
+      memberId: params.memberId,
+      name: member ? formatName(member.firstName, member.surname, member.name) : params.memberId,
+      image: member?.image ?? null,
+      date: date && !Number.isNaN(date.getTime())
+        ? date.toISOString().slice(0, 10)
+        : '-',
+      dateIso: date && !Number.isNaN(date.getTime())
+        ? date.toISOString().slice(0, 10)
+        : '',
+      description: description || '-',
+      paid: num(row.amount),
+      currentVoucher,
+      info: 'Payment made with credit voucher',
+    });
+  }
+
+  try {
+    const onlineRows = await prisma.$queryRawUnsafe<
+      Array<{
+        id: string;
+        member_user_id: string;
+        member_name: string;
+        description: string;
+        paid_at: Date | string | null;
+        settlement_json: string | null;
+      }>
+    >(
+      `SELECT id, member_user_id, member_name, description, paid_at, settlement_json
+       FROM club_member_online_payments
+       WHERE entity_id = ? AND member_user_id = ? AND status = 'paid'
+         AND settlement_json IS NOT NULL
+         AND (? IS NULL OR paid_at >= ?)
+         AND (? IS NULL OR paid_at <= ?)
+       ORDER BY paid_at DESC
+       LIMIT 500`,
+      ctx.club.id,
+      params.memberId,
+      params.fromDate ?? null,
+      params.fromDate ?? null,
+      params.toDate ?? null,
+      params.toDate ?? null,
+    );
+    for (const row of onlineRows) {
+      let settlement: Record<string, unknown> | null = null;
+      try {
+        settlement = JSON.parse(String(row.settlement_json ?? '{}')) as Record<string, unknown>;
+      } catch {
+        settlement = null;
+      }
+      const credits = settlement?.credits;
+      if (!credits || typeof credits !== 'object') continue;
+      const spent = num((credits as Record<string, unknown>).spent);
+      if (spent <= 0) continue;
+      const date = row.paid_at instanceof Date
+        ? row.paid_at
+        : row.paid_at
+          ? new Date(String(row.paid_at))
+          : null;
+      items.push({
+        id: String(row.id),
+        memberId: row.member_user_id,
+        name: row.member_name,
+        image: member?.image ?? null,
+        date: date && !Number.isNaN(date.getTime())
+          ? date.toISOString().slice(0, 10)
+          : '-',
+        dateIso: date && !Number.isNaN(date.getTime())
+          ? date.toISOString().slice(0, 10)
+          : '',
+        description: row.description ? String(row.description) : '-',
+        paid: spent,
+        currentVoucher,
+        info: 'Payment made with member credit',
+      });
+    }
+  } catch {
+    // The online-payment table is optional and may not exist.
+  }
+
+  items.sort((a, b) => String(b.dateIso).localeCompare(String(a.dateIso)));
+  return paginate(applyFilters(items, params), page, pageSize);
+}
+
 export async function listInsertCredits(
   ctx: ClubAuthContext,
   params: ArchiveQueryParams = {},
 ): Promise<PaginatedArchive<Record<string, unknown>>> {
   const page = params.page ?? 1;
   const pageSize = params.pageSize ?? 25;
-  const table = await findExistingTable(['insert_credits', 'insert_credit']);
+  const historicalTable = await findExistingTable(['insert_credit']);
+  const currentTable = await findExistingTable(['insert_credits']);
   const items: Record<string, unknown>[] = [];
 
-  if (table) {
+  const currentBalances = new Map<string, number>();
+  if (currentTable) {
+    const currentRows = await prisma.$queryRawUnsafe<
+      { user_id: string | number | null; credit_available: string | number | null }[]
+    >(
+      `SELECT user_id, credit_available FROM \`${currentTable}\`
+       WHERE club_id = ?`,
+      ctx.club.id,
+    );
+    for (const row of currentRows) {
+      const memberId = String(row.user_id ?? '');
+      if (memberId) currentBalances.set(memberId, num(row.credit_available));
+    }
+  }
+
+  if (historicalTable) {
     const rows = await prisma.$queryRawUnsafe<
       {
         id: bigint | number;
-        user_id: bigint | number | null;
+        user_id: string | number | null;
+        value_in: string | number | null;
         credit_available: string | number | null;
-        last_annotations: string | number | null;
+        created: string | Date | null;
         modified: string | Date | null;
-        operator_id: bigint | number | null;
+        description: string | null;
       }[]
-    >(`SELECT id, user_id, credit_available, last_annotations, modified, operator_id
-       FROM \`${table}\` ORDER BY modified DESC LIMIT 500`);
+    >(
+      `SELECT id, user_id, value_in, credit_available, created, modified, description
+       FROM \`${historicalTable}\` WHERE club_id = ?
+       ORDER BY created DESC, modified DESC LIMIT 500`,
+      ctx.club.id,
+    );
 
-    const userIds = rows
-      .flatMap((r) => [String(r.user_id ?? ''), String(r.operator_id ?? '')])
-      .filter(Boolean);
-    const users =
-      userIds.length > 0
-        ? await prisma.user.findMany({
-            where: { id: { in: Array.from(new Set(userIds)) } },
-            select: {
-              id: true,
-              firstName: true,
-              surname: true,
-              name: true,
-              image: true,
-            },
-          })
-        : [];
-    const userMap = new Map(users.map((u) => [u.id, u]));
-
+    const grouped = new Map<
+      string,
+      {
+        id: string;
+        valueIn: number;
+        residual: number;
+        insertDate: string;
+        description: string;
+      }
+    >();
     for (const row of rows) {
-      const member = userMap.get(String(row.user_id ?? ''));
-      const operator = userMap.get(String(row.operator_id ?? ''));
+      const memberId = String(row.user_id ?? '');
+      if (!memberId) continue;
+      const date = row.created ?? row.modified;
+      const dateText = date ? String(date).slice(0, 10) : '';
+      const existing = grouped.get(memberId);
+      if (existing) {
+        existing.valueIn = roundMoney(existing.valueIn + num(row.value_in));
+        if (!existing.description && row.description) {
+          existing.description = String(row.description);
+        }
+      } else {
+        grouped.set(memberId, {
+          id: memberId,
+          valueIn: num(row.value_in),
+          residual: num(row.credit_available),
+          insertDate: dateText,
+          description: row.description ? String(row.description) : '',
+        });
+      }
+    }
+
+    const memberIds = [...grouped.keys()];
+    const users = memberIds.length
+      ? await prisma.user.findMany({
+          where: { id: { in: memberIds } },
+          select: { id: true, firstName: true, surname: true, name: true, image: true },
+        })
+      : [];
+    const userMap = new Map(users.map((user) => [user.id, user]));
+
+    for (const [memberId, summary] of grouped) {
+      const member = userMap.get(memberId);
       items.push({
-        id: String(row.id),
+        id: summary.id,
+        memberId,
         name: member
           ? formatName(member.firstName, member.surname, member.name)
           : '-',
         image: member?.image ?? null,
-        value: num(row.credit_available),
-        paid: num(row.last_annotations),
-        insertDate: row.modified ? String(row.modified).slice(0, 10) : '-',
-        operator: operator
-          ? formatName(operator.firstName, operator.surname, operator.name)
+        valueIn: summary.valueIn,
+        residual: currentBalances.get(memberId) ?? summary.residual,
+        insertDate: summary.insertDate,
+        description: summary.description || '-',
+      });
+    }
+  } else if (currentTable) {
+    const rows = await prisma.$queryRawUnsafe<
+      {
+        id: bigint | number;
+        user_id: string | number | null;
+        credit_available: string | number | null;
+        last_annotations: string | number | null;
+        modified: string | Date | null;
+      }[]
+    >(
+      `SELECT id, user_id, credit_available, last_annotations, modified
+       FROM \`${currentTable}\` WHERE club_id = ? ORDER BY modified DESC LIMIT 500`,
+      ctx.club.id,
+    );
+    const userIds = rows.map((row) => String(row.user_id ?? '')).filter(Boolean);
+    const users = userIds.length
+      ? await prisma.user.findMany({
+          where: { id: { in: Array.from(new Set(userIds)) } },
+          select: { id: true, firstName: true, surname: true, name: true, image: true },
+        })
+      : [];
+    const userMap = new Map(users.map((user) => [user.id, user]));
+    for (const row of rows) {
+      const memberId = String(row.user_id ?? '');
+      const member = userMap.get(memberId);
+      items.push({
+        id: String(row.id),
+        memberId,
+        name: member
+          ? formatName(member.firstName, member.surname, member.name)
           : '-',
-        typology: 'Credit voucher',
+        image: member?.image ?? null,
+        valueIn: num(row.last_annotations),
+        residual: num(row.credit_available),
+        insertDate: row.modified ? String(row.modified).slice(0, 10) : '',
+        description: '-',
       });
     }
   }
