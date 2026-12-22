@@ -62,6 +62,7 @@ const publicApiRoutes = [
   '/api/mobile-config',
   '/api/app-mobile/auth/login',
   '/api/app-mobile/auth/register',
+  '/api/app-mobile/fx',
   /** Used by admin editors (Settings, subscriptions, recipes) — token is often in localStorage only */
   '/api/translate',
   /** Site texts per language (section languages) — read by every visitor, logged in or not */
