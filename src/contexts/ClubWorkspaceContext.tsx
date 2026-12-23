@@ -5,8 +5,15 @@ import type { ClubWorkspaceTab } from '@/lib/club/clubWorkspaceTab';
 import type { SelectedClubMember } from '@/lib/club/selectedClubMember';
 import type { SharingNotificationsScope } from '@/components/sharing/SharingNotifications';
 
-/** My Page → My News sub-panels (stay on My Page; do not open My Club). */
-export type ClubMyPageNewsPanel = 'movesbook-news' | 'mb-news' | 'ogp-news' | null;
+/** My Page → My News / My Music sub-panels (stay on My Page; do not open My Club). */
+export type ClubMyPageNewsPanel =
+  | 'movesbook-news'
+  | 'mb-news'
+  | 'ogp-news'
+  | 'music-tracked'
+  | 'og-music'
+  | 'mood-music'
+  | null;
 
 type ClubWorkspaceContextValue = {
   activeTab: ClubWorkspaceTab;

@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuthWithUser } from '../../auth';
+import { canManageClubRow } from '@/lib/music/musicClubScope';
+import { normalizeLanguageCodeInput } from '@/lib/ogpLanguageCodes';
 
 function parseJsonArray(value: unknown): string[] {
   if (value == null) return [];
@@ -35,7 +37,9 @@ export async function DELETE(
     }
 
     const isCreator = existing.userId === userId;
-    const canDelete = isAdmin || isCreator;
+    // Music for the club: club admin / staff manage every item of their club.
+    const canDelete =
+      isAdmin || isCreator || (await canManageClubRow('music_ogp_articles', id, userId));
     if (!canDelete) {
       return NextResponse.json(
         { error: 'Only super admin, admin, or the article creator can delete OGP articles' },
@@ -80,7 +84,8 @@ export async function PATCH(
     }
 
     const isCreator = existing.userId === userId;
-    const canUpdate = isAdmin || isCreator;
+    const canUpdate =
+      isAdmin || isCreator || (await canManageClubRow('music_ogp_articles', id, userId));
     if (!canUpdate) {
       return NextResponse.json(
         { error: 'Only super admin, admin, or the article creator can update OGP settings' },
@@ -140,10 +145,8 @@ export async function PATCH(
       data.type = typeof body.type === 'string' ? body.type : null;
     }
     if (body.languageCode !== undefined) {
-      data.languageCode =
-        typeof body.languageCode === 'string' && body.languageCode.trim()
-          ? body.languageCode.trim()
-          : null;
+      // "Languages used": one or several codes, stored as "en,it".
+      data.languageCode = normalizeLanguageCodeInput(body.languageCode);
     }
     if (body.visibilityUserTypes !== undefined) {
       data.visibilityUserTypes = JSON.stringify(parseJsonArray(body.visibilityUserTypes));

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { ensureMusicClubSchema, getRowClubId } from '@/lib/music/musicClubScope';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,6 +13,7 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    await ensureMusicClubSchema();
     const { id } = await params;
     if (!id?.trim()) {
       return NextResponse.json({ error: 'Group id required' }, { status: 400 });
@@ -33,7 +35,8 @@ export async function GET(
       },
     });
 
-    if (!group || group.deletedAt) {
+    // Club music groups are for club members only — no public share page.
+    if (!group || group.deletedAt || (await getRowClubId('music_ogp_groups', id))) {
       return NextResponse.json({ error: 'Group not found' }, { status: 404 });
     }
 

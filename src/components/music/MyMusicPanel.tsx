@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import Image from 'next/image';
 import {
   Headphones,
@@ -39,6 +39,7 @@ import NewsSettingModal, {
 } from '@/app/news/components/NewsSettingModal';
 import { useAuth } from '@/hooks/useAuth';
 import { getMyMusicShareUrl } from '@/lib/myMusicShareUrl';
+import { languageCodesInclude } from '@/lib/ogpLanguageCodes';
 import OgpRichDescription from '@/components/shared/OgpRichDescription';
 import RichTextEditor from '@/components/settings/RichTextEditor';
 
@@ -185,6 +186,19 @@ const SUGGESTED_POPUP_MIN_H = 150;
 const SCROLL_STEP = TILE_SIZE + 12;
 const MUSIC_API_BASE = '/api/music';
 
+/**
+ * My Club → Music for the club: the panel shows that club's music instead of the user's own.
+ * canManage = club admin / staff (Add/edit, edit controls); members only listen.
+ */
+type MusicClubScope = { clubId: string; canManage: boolean };
+const MusicClubScopeContext = createContext<MusicClubScope | null>(null);
+
+/** Adds `?clubId=` to a music API URL when the panel is scoped to a club. */
+function withClubScope(url: string, scope: MusicClubScope | null): string {
+  if (!scope) return url;
+  return `${url}${url.includes('?') ? '&' : '?'}clubId=${encodeURIComponent(scope.clubId)}`;
+}
+
 type MusicOgpItem = {
   id: string;
   userId?: string;
@@ -258,8 +272,8 @@ function matchesSuggestedLangCountry(
   country: string
 ): boolean {
   if (language) {
-    const code = normalizeLangCode(article.languageCode);
-    if (!code || code !== normalizeLangCode(language)) return false;
+    // Music may list several languages ("en,it") — match any of them.
+    if (!languageCodesInclude(article.languageCode, normalizeLangCode(language))) return false;
   }
   if (country) {
     const c = (article.creatorCountry ?? '').trim().toLowerCase();
@@ -593,8 +607,11 @@ function MusicOgpSuggestedTile({
   } | null>(null);
   const title = article.title || article.url;
   const subtitle = article.artist || article.siteName || article.creatorUsername || '';
-  const canEditAsCreator =
-    article.userId === currentUserId || article.createdByCurrentUser === true;
+  const clubScope = useContext(MusicClubScopeContext);
+  // Club music: every track is the club's — only club admin / staff may edit it.
+  const canEditAsCreator = clubScope
+    ? clubScope.canManage
+    : article.userId === currentUserId || article.createdByCurrentUser === true;
   const canManage = canDeleteOgp || canEditAsCreator;
   const showMbCreatorBadge = isSuperAdmin && article.createdBySuperAdmin === true;
   const description =
@@ -980,6 +997,8 @@ function MusicSuggestedSection({
 }) {
   const { user } = useAuth();
   const adminUser = adminContext ? getAdminUserFromStorage() : null;
+  const clubScope = useContext(MusicClubScopeContext);
+  const scopeClubId = clubScope?.clubId ?? null;
   const scrollerRef = useRef<HTMLDivElement>(null);
   const [articles, setArticles] = useState<MusicOgpItem[]>([]);
   const [likesMap, setLikesMap] = useState<LikesMap>({});
@@ -1049,7 +1068,9 @@ function MusicSuggestedSection({
   );
   const sectionSearchActive = Boolean(sectionSearchConfig && sectionSearch.trim());
   const currentUserId = adminContext ? (adminUser?.id ?? null) : (user?.id ?? null);
-  const canDeleteOgp = !isPublicView && (adminContext || user?.userType === 'ADMIN');
+  const canDeleteOgp = clubScope
+    ? clubScope.canManage
+    : !isPublicView && (adminContext || user?.userType === 'ADMIN');
   const canLike = !isPublicView && Boolean(getAuthToken(adminContext));
   const isFilterView = filterNav != null || (memberIdsFilter != null && memberIdsFilter.length >= 0);
   const needsListenHistory = homeSection === 'listen-again' && !isPublicView;
@@ -1069,12 +1090,14 @@ function MusicSuggestedSection({
         setLikesReady(true);
       } else {
         const headers = getAuthHeaders(adminContext);
-        const res = await fetch(`${MUSIC_API_BASE}/ogp`, { headers });
+        const res = await fetch(withClubScope(`${MUSIC_API_BASE}/ogp`, clubScope), { headers });
         if (!res.ok) throw new Error('Failed to load music OGPs');
         const data = await res.json();
-        const list: MusicOgpItem[] = (Array.isArray(data) ? data : []).map((a: Record<string, unknown>) =>
-          mapMusicOgpFromApi(a)
-        );
+        const list: MusicOgpItem[] = (Array.isArray(data) ? data : []).map((a: Record<string, unknown>) => {
+          const item = mapMusicOgpFromApi(a);
+          // Club music is the club's own music (My playlist / Favourites), for members too.
+          return clubScope ? { ...item, createdByCurrentUser: true } : item;
+        });
         setArticles(list.filter(isActiveOgp));
       }
     } catch {
@@ -1083,7 +1106,8 @@ function MusicSuggestedSection({
     } finally {
       setLoading(false);
     }
-  }, [adminContext, publicUserKey]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- clubScope is keyed by scopeClubId
+  }, [adminContext, publicUserKey, scopeClubId]);
 
   useEffect(() => {
     load();
@@ -1098,7 +1122,7 @@ function MusicSuggestedSection({
     setListenReady(false);
     const headers = getAuthHeaders(adminContext);
     const controller = new AbortController();
-    fetch(`${MUSIC_API_BASE}/ogp/listen-history?limit=24`, {
+    fetch(withClubScope(`${MUSIC_API_BASE}/ogp/listen-history?limit=24`, clubScope), {
       headers,
       signal: controller.signal,
     })
@@ -1118,7 +1142,8 @@ function MusicSuggestedSection({
         setListenReady(true);
       });
     return () => controller.abort();
-  }, [needsListenHistory, adminContext]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- clubScope is keyed by scopeClubId
+  }, [needsListenHistory, adminContext, scopeClubId]);
 
   /** Keep Home carousels in sync when another section records a listen. */
   useEffect(() => {
@@ -1146,7 +1171,7 @@ function MusicSuggestedSection({
       return;
     }
     const headers = getAuthHeaders(adminContext);
-    fetch(`${MUSIC_API_BASE}/topics`, { headers })
+    fetch(withClubScope(`${MUSIC_API_BASE}/topics`, clubScope), { headers })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         const custom = Array.isArray(data?.customTopics) ? data.customTopics : [];
@@ -1166,7 +1191,8 @@ function MusicSuggestedSection({
         setTopics(Array.from(new Set(names)));
       })
       .catch(() => setTopics([]));
-  }, [adminContext, publicUserKey]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- clubScope is keyed by scopeClubId
+  }, [adminContext, publicUserKey, scopeClubId]);
 
   const articleIdsKey = useMemo(() => articles.map((a) => a.id).join(','), [articles]);
 
@@ -2245,6 +2271,8 @@ function MusicFoldersSection({
   const [loading, setLoading] = useState(true);
   const [selectedFolder, setSelectedFolder] = useState<MusicFolderItem | null>(null);
   const [folderCreatorSearch, setFolderCreatorSearch] = useState('');
+  const clubScope = useContext(MusicClubScopeContext);
+  const scopeClubId = clubScope?.clubId ?? null;
 
   useEffect(() => {
     let cancelled = false;
@@ -2266,7 +2294,9 @@ function MusicFoldersSection({
           return;
         }
         const headers = getAuthHeaders(adminContext);
-        const res = await fetch(`${MUSIC_API_BASE}/ogp-groups`, { headers });
+        const res = await fetch(withClubScope(`${MUSIC_API_BASE}/ogp-groups`, clubScope), {
+          headers,
+        });
         if (!res.ok) throw new Error('Failed to load music folders');
         const data = await res.json();
         const list: MusicFolderItem[] = (Array.isArray(data) ? data : [])
@@ -2282,7 +2312,8 @@ function MusicFoldersSection({
     return () => {
       cancelled = true;
     };
-  }, [adminContext, publicUserKey]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- clubScope is keyed by scopeClubId
+  }, [adminContext, publicUserKey, scopeClubId]);
 
   const displayedFolders = useMemo(() => {
     if (!folderCreatorSearch.trim()) return folders;
@@ -2370,20 +2401,249 @@ interface MyMusicPanelProps {
    * Hides Add/edit; loads music via `/api/public/music/[userKey]`.
    */
   publicUserKey?: string;
+  /**
+   * My Club → Music for the club → Music Tracked: show that club's music. Club admin / staff
+   * get Add/edit (the club's OG Music panel); members only listen. No Get Link / Share.
+   */
+  clubId?: string | null;
+}
+
+/**
+ * My Music tab row (Home / Recent / Songs Loaded / …). On narrow screens the tabs overflow, so the
+ * row scrolls horizontally (swipe / wheel) and shows ‹ › arrows while more tabs are hidden.
+ */
+function MusicSubNav({
+  activeNav,
+  onSelect,
+}: {
+  activeNav: MusicNavKey | null;
+  onSelect: (key: MusicNavKey) => void;
+}) {
+  const scrollerRef = useRef<HTMLElement>(null);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+
+  const updateArrows = useCallback(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    setCanScrollLeft(el.scrollLeft > 2);
+    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
+  }, []);
+
+  useEffect(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    updateArrows();
+    el.addEventListener('scroll', updateArrows, { passive: true });
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateArrows) : null;
+    ro?.observe(el);
+    window.addEventListener('resize', updateArrows);
+    return () => {
+      el.removeEventListener('scroll', updateArrows);
+      ro?.disconnect();
+      window.removeEventListener('resize', updateArrows);
+    };
+  }, [updateArrows]);
+
+  /**
+   * Mouse wheel scrolls the row sideways. Native non-passive listener so the page / panel below
+   * does not scroll at the same time (React's onWheel is passive and cannot preventDefault).
+   */
+  useEffect(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (el.scrollWidth <= el.clientWidth) return;
+      const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      if (delta === 0) return;
+      const atStart = el.scrollLeft <= 0;
+      const atEnd = el.scrollLeft + el.clientWidth >= el.scrollWidth - 1;
+      // At the edge, let the page scroll normally.
+      if ((delta < 0 && atStart) || (delta > 0 && atEnd)) return;
+      e.preventDefault();
+      el.scrollLeft += delta;
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+
+  /**
+   * Click-and-drag (mouse) / swipe (touch, pen) scrolls the row. Handled with pointer events so it
+   * works the same on desktop, phones and DevTools device mode; a drag does not trigger the tab.
+   */
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startScroll: number;
+    dragging: boolean;
+  } | null>(null);
+  const suppressClickRef = useRef(false);
+
+  const onPointerDown = useCallback((e: React.PointerEvent<HTMLElement>) => {
+    const el = scrollerRef.current;
+    if (!el || el.scrollWidth <= el.clientWidth) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    dragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startScroll: el.scrollLeft,
+      dragging: false,
+    };
+  }, []);
+
+  const onPointerMove = useCallback((e: React.PointerEvent<HTMLElement>) => {
+    const el = scrollerRef.current;
+    const drag = dragRef.current;
+    if (!el || !drag || drag.pointerId !== e.pointerId) return;
+    const dx = e.clientX - drag.startX;
+    if (!drag.dragging) {
+      if (Math.abs(dx) < 5) return;
+      drag.dragging = true;
+      // Capture only once dragging, so a plain click still reaches the tab button.
+      try {
+        el.setPointerCapture(e.pointerId);
+      } catch {
+        /* pointer already released */
+      }
+    }
+    el.scrollLeft = drag.startScroll - dx;
+  }, []);
+
+  const endDrag = useCallback((e: React.PointerEvent<HTMLElement>) => {
+    const el = scrollerRef.current;
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    if (drag.dragging) {
+      suppressClickRef.current = true;
+      window.setTimeout(() => {
+        suppressClickRef.current = false;
+      }, 0);
+      try {
+        el?.releasePointerCapture(e.pointerId);
+      } catch {
+        /* not captured */
+      }
+    }
+    dragRef.current = null;
+  }, []);
+
+  /** Swallow the click that ends a drag so it does not switch tabs. */
+  const onClickCapture = useCallback((e: React.MouseEvent<HTMLElement>) => {
+    if (suppressClickRef.current) {
+      e.preventDefault();
+      e.stopPropagation();
+      suppressClickRef.current = false;
+    }
+  }, []);
+
+  const scrollByPage = (dir: -1 | 1) => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    el.scrollBy({ left: dir * Math.max(120, el.clientWidth * 0.7), behavior: 'smooth' });
+  };
+
+  const select = (key: MusicNavKey, target: HTMLElement) => {
+    onSelect(key);
+    target.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+  };
+
+  return (
+    <div className="relative w-full min-w-0">
+      {canScrollLeft && (
+        <button
+          type="button"
+          onClick={() => scrollByPage(-1)}
+          className="absolute left-0 top-0 bottom-0 z-10 flex w-7 items-center justify-center bg-gradient-to-r from-[#1a2744] via-[#1a2744] to-transparent text-yellow-400"
+          aria-label="Scroll tabs left"
+        >
+          <ChevronLeft className="h-4 w-4" />
+        </button>
+      )}
+      <nav
+        ref={scrollerRef}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={endDrag}
+        onPointerCancel={endDrag}
+        onClickCapture={onClickCapture}
+        onDragStart={(e) => e.preventDefault()}
+        className="flex w-full min-w-0 items-center justify-start sm:justify-between gap-1 px-2 sm:px-3 py-2.5 overflow-x-auto overscroll-x-contain touch-pan-y select-none cursor-grab active:cursor-grabbing scrollbar-hide"
+        aria-label="My Music navigation"
+      >
+        {NAV_ITEMS.map(({ key, label, icon: Icon }) => {
+          const isActive = activeNav === key;
+          return (
+            <button
+              key={key}
+              type="button"
+              onClick={(e) => select(key, e.currentTarget)}
+              className={`flex items-center gap-1.5 px-1.5 sm:px-2 py-1.5 shrink-0 text-[11px] sm:text-xs font-medium whitespace-nowrap transition-colors rounded-sm ${
+                isActive
+                  ? 'text-white bg-white/15'
+                  : 'text-white/80 hover:text-white hover:bg-white/5'
+              }`}
+              aria-current={isActive ? 'page' : undefined}
+            >
+              <Icon className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
+              <span>{label}</span>
+            </button>
+          );
+        })}
+      </nav>
+      {canScrollRight && (
+        <button
+          type="button"
+          onClick={() => scrollByPage(1)}
+          className="absolute right-0 top-0 bottom-0 z-10 flex w-7 items-center justify-center bg-gradient-to-l from-[#1a2744] via-[#1a2744] to-transparent text-yellow-400"
+          aria-label="Scroll tabs right"
+        >
+          <ChevronRight className="h-4 w-4" />
+        </button>
+      )}
+    </div>
+  );
 }
 
 export default function MyMusicPanel({
+  onClose,
   embedded = true,
   isExpanded = false,
   onExpandReduce,
   adminContext = false,
   publicUserKey,
+  clubId = null,
 }: MyMusicPanelProps) {
   const { user } = useAuth();
   const adminUser = adminContext ? getAdminUserFromStorage() : null;
   const isPublicView = Boolean(publicUserKey);
-  // No tab selected until the user clicks one — Home sections show only after Home is clicked
-  const [activeNav, setActiveNav] = useState<MusicNavKey | null>(null);
+  const scopedClubId = !isPublicView && clubId?.trim() ? clubId.trim() : null;
+  /** Club admin / staff may add & edit the club's music; null while checking. */
+  const [clubCanManage, setClubCanManage] = useState<boolean | null>(null);
+  const clubScope = useMemo<MusicClubScope | null>(
+    () => (scopedClubId ? { clubId: scopedClubId, canManage: clubCanManage === true } : null),
+    [scopedClubId, clubCanManage]
+  );
+
+  useEffect(() => {
+    setClubCanManage(null);
+    if (!scopedClubId) return;
+    let cancelled = false;
+    fetch(`/api/clubs/${encodeURIComponent(scopedClubId)}/music/access`, {
+      headers: getAuthHeaders(adminContext),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!cancelled) setClubCanManage(data?.canManage === true);
+      })
+      .catch(() => {
+        if (!cancelled) setClubCanManage(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [scopedClubId, adminContext]);
+  // Home (OG Music carousels) is shown as soon as My Music opens — no click needed.
+  const [activeNav, setActiveNav] = useState<MusicNavKey | null>('home');
   const [showMusicEditor, setShowMusicEditor] = useState(false);
   const [sharePanelOpen, setSharePanelOpen] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
@@ -2437,9 +2697,10 @@ export default function MyMusicPanel({
     });
   }, [publicShareUrl]);
 
-  if (showMusicEditor && !isPublicView) {
+  if (showMusicEditor && !isPublicView && (!clubScope || clubScope.canManage)) {
     return (
       <MusicOGPPanel
+        clubId={scopedClubId}
         onClose={() => {
           setShowMusicEditor(false);
           if (isExpanded) onExpandReduce?.();
@@ -2453,121 +2714,124 @@ export default function MyMusicPanel({
   }
 
   return (
-    <div
-      className={`flex flex-col overflow-hidden ${
-        embedded ? 'h-full min-h-0 flex-1' : ''
-      }`}
-    >
-      <div className="bg-[#1a2744] text-white flex-shrink-0">
-        {/* Header row */}
-        <div className="flex items-center justify-between gap-4 px-4 py-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <Headphones className="w-7 h-7 shrink-0" strokeWidth={1.75} aria-hidden />
-            <h2 className="text-xl sm:text-2xl font-bold tracking-wide truncate">
-              My Music
-              {isPublicView && publicOwnerName ? (
-                <span className="font-bold text-yellow-400"> of {publicOwnerName}</span>
-              ) : null}
-            </h2>
+    <MusicClubScopeContext.Provider value={clubScope}>
+      <div
+        className={`flex flex-col overflow-hidden ${
+          embedded ? 'h-full min-h-0 flex-1' : ''
+        }`}
+      >
+        {/* Close strip — same as the admin Music Tracked panel (only when the host can close it). */}
+        {onClose ? (
+          <div className="flex flex-shrink-0 items-center justify-end border-b border-white/20 bg-[#1a2744] px-3 py-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (isExpanded) onExpandReduce?.();
+                onClose();
+              }}
+              className="rounded-lg p-1.5 text-white/70 transition-colors hover:bg-white/10 hover:text-white"
+              aria-label="Close"
+              title="Close"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+        ) : null}
+        <div className="bg-[#1a2744] text-white flex-shrink-0">
+          {/* Header row */}
+          <div className="flex items-center justify-between gap-4 px-4 py-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Headphones className="w-7 h-7 shrink-0" strokeWidth={1.75} aria-hidden />
+              <h2 className="text-xl sm:text-2xl font-bold tracking-wide truncate">
+                {clubScope ? 'Music for the club' : 'My Music'}
+                {isPublicView && publicOwnerName ? (
+                  <span className="font-bold text-yellow-400"> of {publicOwnerName}</span>
+                ) : null}
+              </h2>
+            </div>
+
+            <div className="flex items-center gap-4 sm:gap-6 shrink-0">
+              {!isPublicView && (!clubScope || clubScope.canManage) && (
+                <button
+                  type="button"
+                  onClick={() => setShowMusicEditor(true)}
+                  className="flex items-center gap-1.5 text-sm font-medium text-white/95 hover:text-white transition-colors"
+                >
+                  <Settings className="w-4 h-4 shrink-0" strokeWidth={1.75} aria-hidden />
+                  <span className="hidden sm:inline whitespace-nowrap">
+                    {clubScope ? 'Add/edit club music' : 'Add/edit my music'}
+                  </span>
+                </button>
+              )}
+              {/* Club music is for club members only — no public link / share. */}
+              {!clubScope && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleGetLink}
+                    disabled={!publicShareUrl}
+                    className="flex items-center gap-1.5 text-sm font-medium text-white/95 hover:text-white transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                    title={linkCopied ? 'Copied!' : 'Copy My Music URL to clipboard'}
+                    aria-label={linkCopied ? 'Copied!' : 'Get Link'}
+                  >
+                    <Link2 className="w-4 h-4 shrink-0" strokeWidth={1.75} aria-hidden />
+                    <span className="hidden sm:inline whitespace-nowrap">
+                      {linkCopied ? 'Copied!' : 'Get Link'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSharePanelOpen(true)}
+                    disabled={!publicShareUrl}
+                    className="flex items-center gap-1.5 text-sm font-medium text-white/95 hover:text-white transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                    title="Share"
+                    aria-label="Share"
+                  >
+                    <Share2 className="w-4 h-4 shrink-0" strokeWidth={1.75} aria-hidden />
+                    <span className="hidden sm:inline whitespace-nowrap">Share</span>
+                  </button>
+                </>
+              )}
+            </div>
           </div>
 
-          <div className="flex items-center gap-4 sm:gap-6 shrink-0">
-            {!isPublicView && (
-              <button
-                type="button"
-                onClick={() => setShowMusicEditor(true)}
-                className="flex items-center gap-1.5 text-sm font-medium text-white/95 hover:text-white transition-colors"
-              >
-                <Settings className="w-4 h-4 shrink-0" strokeWidth={1.75} aria-hidden />
-                <span className="hidden sm:inline whitespace-nowrap">Add/edit my music</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={handleGetLink}
-              disabled={!publicShareUrl}
-              className="flex items-center gap-1.5 text-sm font-medium text-white/95 hover:text-white transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              title={linkCopied ? 'Copied!' : 'Copy My Music URL to clipboard'}
-              aria-label={linkCopied ? 'Copied!' : 'Get Link'}
-            >
-              <Link2 className="w-4 h-4 shrink-0" strokeWidth={1.75} aria-hidden />
-              <span className="hidden sm:inline whitespace-nowrap">
-                {linkCopied ? 'Copied!' : 'Get Link'}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSharePanelOpen(true)}
-              disabled={!publicShareUrl}
-              className="flex items-center gap-1.5 text-sm font-medium text-white/95 hover:text-white transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              title="Share"
-              aria-label="Share"
-            >
-              <Share2 className="w-4 h-4 shrink-0" strokeWidth={1.75} aria-hidden />
-              <span className="hidden sm:inline whitespace-nowrap">Share</span>
-            </button>
-          </div>
+          <div className="border-t border-white/25" />
+
+          {/* Sub-navigation row — scrolls horizontally on narrow screens (mobile share link). */}
+          <MusicSubNav activeNav={activeNav} onSelect={setActiveNav} />
         </div>
 
-        <div className="border-t border-white/25" />
+        {/* Tab content — Home sections only when Home is selected */}
+        <div className="flex-1 min-h-0 overflow-y-auto bg-[#152038]">
+          {activeNav === 'home' ? (
+            <MusicHomeContent adminContext={adminContext} publicUserKey={publicUserKey} />
+          ) : activeNav === 'music-folders' ? (
+            <MusicFoldersSection adminContext={adminContext} publicUserKey={publicUserKey} />
+          ) : activeNav && isMusicFilterNavKey(activeNav) ? (
+            <MusicSuggestedSection
+              tileCount={0}
+              adminContext={adminContext}
+              filterNav={activeNav}
+              sectionLabel={NAV_ITEMS.find((item) => item.key === activeNav)?.label ?? activeNav}
+              publicUserKey={publicUserKey}
+            />
+          ) : activeNav ? (
+            <div className="flex h-full min-h-0 items-center justify-center px-4">
+              <p className="text-center text-sm text-white/50">
+                {NAV_ITEMS.find((item) => item.key === activeNav)?.label ?? activeNav} — coming soon
+              </p>
+            </div>
+          ) : (
+            <div className="h-full min-h-0" aria-hidden />
+          )}
+        </div>
 
-        {/* Sub-navigation row */}
-        <nav
-          className="flex items-center justify-between gap-1 px-2 sm:px-3 py-2.5 overflow-x-auto scrollbar-hide"
-          aria-label="My Music navigation"
-        >
-          {NAV_ITEMS.map(({ key, label, icon: Icon }) => {
-            const isActive = activeNav === key;
-            return (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setActiveNav(key)}
-                className={`flex items-center gap-1.5 px-1.5 sm:px-2 py-1.5 shrink-0 text-[11px] sm:text-xs font-medium whitespace-nowrap transition-colors rounded-sm ${
-                  isActive
-                    ? 'text-white bg-white/15'
-                    : 'text-white/80 hover:text-white hover:bg-white/5'
-                }`}
-                aria-current={isActive ? 'page' : undefined}
-              >
-                <Icon className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
-                <span>{label}</span>
-              </button>
-            );
-          })}
-        </nav>
+        <OgpShareModal
+          isOpen={sharePanelOpen}
+          onClose={() => setSharePanelOpen(false)}
+          article={{ url: publicShareUrl, title: 'My Music' }}
+        />
       </div>
-
-      {/* Tab content — Home sections only when Home is selected */}
-      <div className="flex-1 min-h-0 overflow-y-auto bg-[#152038]">
-        {activeNav === 'home' ? (
-          <MusicHomeContent adminContext={adminContext} publicUserKey={publicUserKey} />
-        ) : activeNav === 'music-folders' ? (
-          <MusicFoldersSection adminContext={adminContext} publicUserKey={publicUserKey} />
-        ) : activeNav && isMusicFilterNavKey(activeNav) ? (
-          <MusicSuggestedSection
-            tileCount={0}
-            adminContext={adminContext}
-            filterNav={activeNav}
-            sectionLabel={NAV_ITEMS.find((item) => item.key === activeNav)?.label ?? activeNav}
-            publicUserKey={publicUserKey}
-          />
-        ) : activeNav ? (
-          <div className="flex h-full min-h-0 items-center justify-center px-4">
-            <p className="text-center text-sm text-white/50">
-              {NAV_ITEMS.find((item) => item.key === activeNav)?.label ?? activeNav} — coming soon
-            </p>
-          </div>
-        ) : (
-          <div className="h-full min-h-0" aria-hidden />
-        )}
-      </div>
-
-      <OgpShareModal
-        isOpen={sharePanelOpen}
-        onClose={() => setSharePanelOpen(false)}
-        article={{ url: publicShareUrl, title: 'My Music' }}
-      />
-    </div>
+    </MusicClubScopeContext.Provider>
   );
 }

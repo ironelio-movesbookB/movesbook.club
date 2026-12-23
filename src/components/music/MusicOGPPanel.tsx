@@ -73,6 +73,8 @@ interface MusicOGPPanelProps {
   onExpandReduce?: () => void;
   /** When true, use adminToken / adminUser (superadmin admin panel). */
   adminContext?: boolean;
+  /** My Club → Music for the club → OG Music panel: edit that club's music (admin / staff). */
+  clubId?: string | null;
 }
 
 export default function MusicOGPPanel({
@@ -81,6 +83,7 @@ export default function MusicOGPPanel({
   isExpanded = false,
   onExpandReduce,
   adminContext = false,
+  clubId = null,
 }: MusicOGPPanelProps) {
   const {
     topics,
@@ -113,6 +116,7 @@ export default function MusicOGPPanel({
     apiBase: MUSIC_API_BASE,
     defaultTopics: MUSIC_TOPICS,
     adminContext,
+    clubId,
   });
   const { user } = useAuth();
   const adminUser = adminContext
@@ -208,7 +212,11 @@ export default function MusicOGPPanel({
   const visibleTopics = topics.filter((t) => !hiddenTopics.includes(t));
 
   /** Genres used by music under the selected topic (from OGP articles). When "All" is selected, show every topic's genres. */
-  const topicGenresFromArticles = buildTopicGenresFromArticles(pastedArticles, topics);
+  // Group (playlist) genres count too, so the genre filter can find groups.
+  const topicGenresFromArticles = buildTopicGenresFromArticles(
+    [...pastedArticles, ...ogpNewsGroups.map((g) => ({ topic: g.topic, genre: g.genre ?? null }))],
+    topics
+  );
 
   const genresForActiveTopic = (() => {
     if (activeTopic && activeTopic !== ALL_TOPICS) {
@@ -421,7 +429,9 @@ export default function MusicOGPPanel({
       }`}
     >
       <div className="flex items-center justify-between px-4 py-2 border-b border-gray-200 bg-gray-50">
-        <h2 className="text-lg font-semibold text-gray-900">Music</h2>
+        <h2 className="text-lg font-semibold text-gray-900">
+          {clubId ? 'Music for the club' : 'Music'}
+        </h2>
         <div className="flex items-center gap-2">
           {adminContext ? (
             <button

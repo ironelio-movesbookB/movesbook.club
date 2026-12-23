@@ -104,13 +104,18 @@ export interface UseNewsDataResult {
     articleIds: string[];
     confirmExisting?: boolean;
     coverImage?: string | null;
+    /** OG Music groups: "Put in my favourites". */
+    isFavourite?: boolean;
+    /** OG Music groups (always playlists): musical genre + brief description. */
+    genre?: string | null;
+    customDescription?: string | null;
   }) => Promise<{ merged: boolean; group: OgpNewsGroupCard; exists?: boolean }>;
   removeOgpNewsGroup: (id: string) => Promise<void>;
   updateOgpNewsGroup: (
     id: string,
     topic: string,
     customDescription?: string,
-    extras?: { name?: string; coverImage?: string | null }
+    extras?: { name?: string; coverImage?: string | null; isFavourite?: boolean; genre?: string | null }
   ) => Promise<void>;
   updateOgpNewsGroupSettings: (id: string, settings: OgpVisibilitySettingsExport) => Promise<void>;
   addTypedArticle: (
@@ -149,6 +154,11 @@ export interface UseNewsDataOptions {
   defaultTopics?: readonly string[];
   /** My Library of Exercises: one of the 9 category chips (required for `/api/exercises`). */
   category?: string | null;
+  /**
+   * Music for the club: every request carries `?clubId=` so the API reads / writes that club's
+   * music (club admin + staff manage, members read) instead of the user's own music.
+   */
+  clubId?: string | null;
 }
 
 function supportsOgpGroups(apiBase: string): boolean {
@@ -188,6 +198,9 @@ function mapGroupFromApi(g: any): OgpNewsGroupCard {
     title: g.title,
     image: g.image,
     coverImage: g.coverImage ?? null,
+    isFavourite: g.isFavourite === true,
+    genre: typeof g.genre === 'string' && g.genre.trim() ? g.genre.trim() : null,
+    registrationType: typeof g.registrationType === 'string' ? g.registrationType : null,
     description: g.description,
     url: g.url ?? '',
     siteName: g.siteName,
@@ -215,6 +228,12 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
   const apiBase = options?.apiBase ?? '/api/news';
   const defaultTopics = options?.defaultTopics ?? NEWS_TOPICS;
   const category = options?.category?.trim() || null;
+  const clubId = options?.clubId?.trim() || null;
+  /** Adds `?clubId=` (Music for the club) to an API URL; no-op otherwise. */
+  const scopeUrl = useCallback(
+    (url: string) => (clubId ? appendQuery(url, { clubId }) : url),
+    [clubId]
+  );
   const [adminUserId, setAdminUserId] = useState<string | null>(null);
   const [viewAsUserId, setViewAsUserId] = useState<string | null>(null);
   const [viewAsUserCountry, setViewAsUserCountry] = useState<string | null>(null);
@@ -269,7 +288,7 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
     setError(null);
     const headers = getHeaders();
     try {
-      const cat = category ? { category } : {};
+      const cat = { ...(category ? { category } : {}), ...(clubId ? { clubId } : {}) };
       const viewAs =
         viewAsUsername != null && viewAsUsername.trim() !== ''
           ? { viewAsUsername: viewAsUsername.trim() }
@@ -424,7 +443,7 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
     } finally {
       setLoading(false);
     }
-  }, [effectiveUserId, getHeaders, viewAsUsername, apiBase, defaultTopics, category]);
+  }, [effectiveUserId, getHeaders, viewAsUsername, apiBase, defaultTopics, category, clubId]);
 
   useEffect(() => {
     fetchAll();
@@ -449,7 +468,7 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
       if (hidden?.topics != null) body.hiddenTopics = hidden.topics;
       if (hidden?.genres != null) body.hiddenGenres = hidden.genres;
       if (category) body.category = category;
-      const res = await fetch(`${apiBase}/topic-order`, {
+      const res = await fetch(scopeUrl(`${apiBase}/topic-order`), {
         method: 'PUT',
         headers,
         body: JSON.stringify(body),
@@ -457,14 +476,14 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
       if (!res.ok) throw new Error('Failed to save topic order');
       await fetchAll();
     },
-    [effectiveUserId, fetchAll, getHeaders, apiBase, category]
+    [effectiveUserId, fetchAll, getHeaders, apiBase, scopeUrl, category]
   );
 
   const addTopic = useCallback(
     async (name: string) => {
       if (!effectiveUserId) return;
       const headers = { ...getHeaders(), 'Content-Type': 'application/json' };
-      const res = await fetch(`${apiBase}/topics`, {
+      const res = await fetch(scopeUrl(`${apiBase}/topics`), {
         method: 'POST',
         headers,
         body: JSON.stringify({ name: name.trim(), ...(category ? { category } : {}) }),
@@ -477,7 +496,7 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
       setCustomTopics((prev) => [...prev, { id: created.id, name: created.name }]);
       setTopics((prev) => [...prev, created.name]);
     },
-    [effectiveUserId, getHeaders, apiBase, category]
+    [effectiveUserId, getHeaders, apiBase, scopeUrl, category]
   );
 
   const updateTopic = useCallback(
@@ -485,7 +504,7 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
       if (!effectiveUserId) return;
       const oldName = customTopics.find((c) => c.id === id)?.name ?? '';
       const headers = { ...getHeaders(), 'Content-Type': 'application/json' };
-      const res = await fetch(`${apiBase}/topics/${id}`, {
+      const res = await fetch(scopeUrl(`${apiBase}/topics/${id}`), {
         method: 'PATCH',
         headers,
         body: JSON.stringify({ name: name.trim() }),
@@ -501,20 +520,20 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
         prev.map((a) => (a.topic === oldName ? { ...a, topic: updated.name } : a))
       );
     },
-    [effectiveUserId, customTopics, getHeaders, apiBase]
+    [effectiveUserId, customTopics, getHeaders, apiBase, scopeUrl]
   );
 
   const deleteTopic = useCallback(
     async (id: string) => {
       if (!effectiveUserId) return;
       const headers = getHeaders();
-      const res = await fetch(`${apiBase}/topics/${id}`, { method: 'DELETE', headers });
+      const res = await fetch(scopeUrl(`${apiBase}/topics/${id}`), { method: 'DELETE', headers });
       if (!res.ok) throw new Error('Failed to delete topic');
       const name = customTopics.find((c) => c.id === id)?.name;
       setCustomTopics((prev) => prev.filter((t) => t.id !== id));
       if (name) setTopics((prev) => prev.filter((t) => t !== name));
     },
-    [effectiveUserId, customTopics, getHeaders, apiBase]
+    [effectiveUserId, customTopics, getHeaders, apiBase, scopeUrl]
   );
 
   const addPastedArticle = useCallback(
@@ -539,7 +558,7 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
       const headers = { ...getHeaders(), 'Content-Type': 'application/json' };
       const vis = data.visibility;
       const shareToClubId = options?.shareToClubId?.trim() || null;
-      const res = await fetch(`${apiBase}/ogp`, {
+      const res = await fetch(scopeUrl(`${apiBase}/ogp`), {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -632,14 +651,14 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
       ]);
       return { id: created.id as string, sharedClubIds };
     },
-    [effectiveUserId, getHeaders, user?.country, apiBase, defaultTopics, category, adminContext]
+    [effectiveUserId, getHeaders, user?.country, apiBase, scopeUrl, defaultTopics, category, adminContext]
   );
 
   const removePastedArticle = useCallback(
     async (id: string) => {
       if (!effectiveUserId) return;
       const headers = getHeaders();
-      const res = await fetch(`${apiBase}/ogp/${id}`, { method: 'DELETE', headers });
+      const res = await fetch(scopeUrl(`${apiBase}/ogp/${id}`), { method: 'DELETE', headers });
       if (!res.ok) throw new Error('Failed to remove article');
       const data = (await res.json().catch(() => null)) as { deletedAt?: string } | null;
       if (data?.deletedAt) {
@@ -656,14 +675,14 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
         setPastedArticles((prev) => prev.filter((a) => a.id !== id));
       }
     },
-    [effectiveUserId, getHeaders, apiBase]
+    [effectiveUserId, getHeaders, apiBase, scopeUrl]
   );
 
   const updatePastedArticleSettings = useCallback(
     async (id: string, settings: OgpVisibilitySettingsExport) => {
       if (!effectiveUserId) return;
       const headers = { ...getHeaders(), 'Content-Type': 'application/json' };
-      const res = await fetch(`${apiBase}/ogp/${id}`, {
+      const res = await fetch(scopeUrl(`${apiBase}/ogp/${id}`), {
         method: 'PATCH',
         headers,
         body: JSON.stringify({
@@ -692,7 +711,7 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
         )
       );
     },
-    [effectiveUserId, getHeaders, apiBase]
+    [effectiveUserId, getHeaders, apiBase, scopeUrl]
   );
 
   const updatePastedArticleTopic = useCallback(
@@ -705,7 +724,7 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
       if (customDescription !== undefined) {
         payload.customDescription = customDescription.trim() || null;
       }
-      const res = await fetch(`${apiBase}/ogp/${id}`, {
+      const res = await fetch(scopeUrl(`${apiBase}/ogp/${id}`), {
         method: 'PATCH',
         headers,
         body: JSON.stringify(payload),
@@ -723,7 +742,7 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
         )
       );
     },
-    [effectiveUserId, getHeaders, apiBase]
+    [effectiveUserId, getHeaders, apiBase, scopeUrl]
   );
 
   const updatePastedArticle = useCallback(
@@ -750,7 +769,7 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
         typeof data.musicTitle === 'string' && data.musicTitle.trim()
           ? data.musicTitle.trim()
           : data.title ?? null;
-      const res = await fetch(`${apiBase}/ogp/${id}`, {
+      const res = await fetch(scopeUrl(`${apiBase}/ogp/${id}`), {
         method: 'PATCH',
         headers,
         body: JSON.stringify({
@@ -813,7 +832,7 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
         )
       );
     },
-    [effectiveUserId, getHeaders, apiBase]
+    [effectiveUserId, getHeaders, apiBase, scopeUrl]
   );
 
   const saveOgpNewsGroup = useCallback(
@@ -823,13 +842,16 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
       articleIds: string[];
       confirmExisting?: boolean;
       coverImage?: string | null;
+      isFavourite?: boolean;
+      genre?: string | null;
+      customDescription?: string | null;
     }) => {
       if (!effectiveUserId) throw new Error('Not authenticated');
       if (!supportsOgpGroups(apiBase)) {
         throw new Error('OGP groups are only available for News, Music, and Exercises');
       }
       const headers = { ...getHeaders(), 'Content-Type': 'application/json' };
-      const res = await fetch(`${apiBase}/ogp-groups`, {
+      const res = await fetch(scopeUrl(`${apiBase}/ogp-groups`), {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -838,6 +860,11 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
           articleIds: payload.articleIds,
           confirmExisting: payload.confirmExisting === true,
           coverImage: payload.coverImage ?? null,
+          ...(payload.isFavourite !== undefined ? { isFavourite: payload.isFavourite } : {}),
+          ...(payload.genre !== undefined ? { genre: payload.genre } : {}),
+          ...(payload.customDescription !== undefined
+            ? { customDescription: payload.customDescription }
+            : {}),
           ...(category ? { category } : {}),
         }),
       });
@@ -861,7 +888,7 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
       });
       return { merged: data.merged === true, group };
     },
-    [effectiveUserId, getHeaders, apiBase, category]
+    [effectiveUserId, getHeaders, apiBase, scopeUrl, category]
   );
 
   const removeOgpNewsGroup = useCallback(
@@ -869,7 +896,7 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
       if (!effectiveUserId) return;
       if (!supportsOgpGroups(apiBase)) return;
       const headers = getHeaders();
-      const res = await fetch(`${apiBase}/ogp-groups/${id}`, { method: 'DELETE', headers });
+      const res = await fetch(scopeUrl(`${apiBase}/ogp-groups/${id}`), { method: 'DELETE', headers });
       if (!res.ok) throw new Error('Failed to delete group');
       const data = (await res.json().catch(() => null)) as { deletedAt?: string } | null;
       if (data?.deletedAt) {
@@ -880,7 +907,7 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
         setOgpNewsGroups((prev) => prev.filter((g) => g.id !== id));
       }
     },
-    [effectiveUserId, getHeaders, apiBase]
+    [effectiveUserId, getHeaders, apiBase, scopeUrl]
   );
 
   const updateOgpNewsGroup = useCallback(
@@ -888,7 +915,7 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
       id: string,
       topic: string,
       customDescription?: string,
-      extras?: { name?: string; coverImage?: string | null }
+      extras?: { name?: string; coverImage?: string | null; isFavourite?: boolean; genre?: string | null }
     ) => {
       if (!effectiveUserId) return;
       if (!supportsOgpGroups(apiBase)) return;
@@ -900,6 +927,8 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
         customDescription?: string | null;
         name?: string;
         coverImage?: string | null;
+        isFavourite?: boolean;
+        genre?: string | null;
       } = { topic: trimmed };
       if (customDescription !== undefined) {
         payload.customDescription = customDescription.trim() || null;
@@ -911,7 +940,13 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
       if (extras && 'coverImage' in extras) {
         payload.coverImage = extras.coverImage ?? null;
       }
-      const res = await fetch(`${apiBase}/ogp-groups/${id}`, {
+      if (typeof extras?.isFavourite === 'boolean') {
+        payload.isFavourite = extras.isFavourite;
+      }
+      if (extras && 'genre' in extras) {
+        payload.genre = extras.genre?.trim() || null;
+      }
+      const res = await fetch(scopeUrl(`${apiBase}/ogp-groups/${id}`), {
         method: 'PATCH',
         headers,
         body: JSON.stringify(payload),
@@ -928,6 +963,10 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
                   customDescription: customDescription.trim() || undefined,
                 }),
                 ...(trimmedName ? { name: trimmedName } : {}),
+                ...(typeof extras?.isFavourite === 'boolean'
+                  ? { isFavourite: extras.isFavourite }
+                  : {}),
+                ...(extras && 'genre' in extras ? { genre: extras.genre?.trim() || null } : {}),
                 ...(extras && 'coverImage' in extras
                   ? {
                       coverImage: extras.coverImage ?? null,
@@ -938,7 +977,7 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
         )
       );
     },
-    [effectiveUserId, getHeaders, apiBase]
+    [effectiveUserId, getHeaders, apiBase, scopeUrl]
   );
 
   const updateOgpNewsGroupSettings = useCallback(
@@ -946,7 +985,7 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
       if (!effectiveUserId) return;
       if (!supportsOgpGroups(apiBase)) return;
       const headers = { ...getHeaders(), 'Content-Type': 'application/json' };
-      const res = await fetch(`${apiBase}/ogp-groups/${id}`, {
+      const res = await fetch(scopeUrl(`${apiBase}/ogp-groups/${id}`), {
         method: 'PATCH',
         headers,
         body: JSON.stringify({
@@ -981,7 +1020,7 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
         )
       );
     },
-    [effectiveUserId, getHeaders, apiBase]
+    [effectiveUserId, getHeaders, apiBase, scopeUrl]
   );
 
   const addTypedArticle = useCallback(
@@ -997,7 +1036,7 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
     ) => {
       if (!effectiveUserId) return;
       const headers = { ...getHeaders(), 'Content-Type': 'application/json' };
-      const res = await fetch(`${apiBase}/typed`, {
+      const res = await fetch(scopeUrl(`${apiBase}/typed`), {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -1023,18 +1062,18 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
         },
       ]);
     },
-    [effectiveUserId, getHeaders, apiBase, category]
+    [effectiveUserId, getHeaders, apiBase, scopeUrl, category]
   );
 
   const removeTypedArticle = useCallback(
     async (id: string) => {
       if (!effectiveUserId) return;
       const headers = getHeaders();
-      const res = await fetch(`${apiBase}/typed/${id}`, { method: 'DELETE', headers });
+      const res = await fetch(scopeUrl(`${apiBase}/typed/${id}`), { method: 'DELETE', headers });
       if (!res.ok) throw new Error('Failed to remove');
       setTypedArticles((prev) => prev.filter((a) => a.id !== id));
     },
-    [effectiveUserId, getHeaders, apiBase]
+    [effectiveUserId, getHeaders, apiBase, scopeUrl]
   );
 
   const toggleOgpGlobalNews = useCallback(
@@ -1091,7 +1130,7 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
         throw new Error('Share in Movesbook library is only available for OGP Exercises');
       }
       const headers = getHeaders();
-      const res = await fetch(`${apiBase}/ogp/${encodeURIComponent(id)}`, {
+      const res = await fetch(scopeUrl(`${apiBase}/ogp/${encodeURIComponent(id)}`), {
         method: 'PATCH',
         headers,
         body: JSON.stringify({ sharedInMovesbookLibrary }),
@@ -1104,7 +1143,7 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
         prev.map((a) => (a.id === id ? { ...a, sharedInMovesbookLibrary } : a)),
       );
     },
-    [apiBase, getHeaders],
+    [apiBase, scopeUrl, getHeaders],
   );
 
   const toggleOgpFeatured = useCallback(

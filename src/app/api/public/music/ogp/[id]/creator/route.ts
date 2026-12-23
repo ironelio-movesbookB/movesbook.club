@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { ensureMusicClubSchema } from '@/lib/music/musicClubScope';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,6 +19,7 @@ export async function GET(
       return NextResponse.json({ error: 'Article id required' }, { status: 400 });
     }
 
+    await ensureMusicClubSchema();
     const article = await prisma.musicOgpArticle.findUnique({
       where: { id },
       select: {

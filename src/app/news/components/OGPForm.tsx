@@ -7,6 +7,8 @@ import NewsSettingModal, {
   defaultSettings,
 } from './NewsSettingModal';
 import { ALL_LANGUAGES } from '@/constants/language.constants';
+import { joinLanguageCodes, parseLanguageCodes } from '@/lib/ogpLanguageCodes';
+import MultiLanguageSelect from './MultiLanguageSelect';
 import {
   MUSICAL_GENRES,
   MUSIC_REGISTRATION_TYPES,
@@ -126,6 +128,11 @@ export default function OGPForm({
   );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Music: "Musical genre" and "Type of registration" are mandatory.
+  const [musicFieldErrors, setMusicFieldErrors] = useState<{
+    genre?: boolean;
+    registrationType?: boolean;
+  }>({});
   const [fetchedOg, setFetchedOg] = useState<OGPData | null>(() => {
     if (initialValues?.og) return initialValues.og;
     if (initialValues?.url) {
@@ -217,6 +224,7 @@ export default function OGPForm({
     setMusicTitle('');
     setMusicalGenre('');
     setRegistrationType('');
+    setMusicFieldErrors({});
   };
 
   const resetExerciseFields = () => {
@@ -225,6 +233,19 @@ export default function OGPForm({
   };
 
   const handleSave = () => {
+    if (isMusic) {
+      const missing = {
+        genre: !musicalGenre.trim(),
+        registrationType: !registrationType.trim(),
+      };
+      if (missing.genre || missing.registrationType) {
+        setMusicFieldErrors(missing);
+        document
+          .getElementById(missing.genre ? 'music-genre' : 'music-registration-type')
+          ?.focus();
+        return;
+      }
+    }
     const genreToSave = isMusic && musicalGenre.trim() ? musicalGenre.trim() : null;
     const artistToSave = isMusic && artist.trim() ? artist.trim() : null;
     const musicTitleToSave = isMusic && musicTitle.trim() ? musicTitle.trim() : null;
@@ -419,14 +440,20 @@ export default function OGPForm({
                   htmlFor="music-genre"
                   className="w-[7.5rem] shrink-0 text-sm font-medium text-gray-700"
                 >
-                  Musical genre
+                  Musical genre <span className="text-red-600" aria-hidden="true">*</span>
                 </label>
                 <select
                   id="music-genre"
                   value={musicalGenre}
-                  onChange={(e) => setMusicalGenre(e.target.value)}
-                  className={fieldSelectClass}
+                  onChange={(e) => {
+                    setMusicalGenre(e.target.value);
+                    if (e.target.value) setMusicFieldErrors((prev) => ({ ...prev, genre: false }));
+                  }}
+                  className={`${fieldSelectClass}${musicFieldErrors.genre ? ' !border-red-500 ring-1 ring-red-500' : ''}`}
                   aria-label="Musical genre"
+                  required
+                  aria-required="true"
+                  aria-invalid={musicFieldErrors.genre ? true : undefined}
                 >
                   <option value=""></option>
                   {MUSICAL_GENRES.map((genre) => (
@@ -441,14 +468,21 @@ export default function OGPForm({
                   htmlFor="music-registration-type"
                   className="w-[7.5rem] shrink-0 text-sm font-medium text-gray-700"
                 >
-                  Type of registration
+                  Type of registration <span className="text-red-600" aria-hidden="true">*</span>
                 </label>
                 <select
                   id="music-registration-type"
                   value={registrationType}
-                  onChange={(e) => setRegistrationType(e.target.value)}
-                  className={fieldSelectClass}
+                  onChange={(e) => {
+                    setRegistrationType(e.target.value);
+                    if (e.target.value)
+                      setMusicFieldErrors((prev) => ({ ...prev, registrationType: false }));
+                  }}
+                  className={`${fieldSelectClass}${musicFieldErrors.registrationType ? ' !border-red-500 ring-1 ring-red-500' : ''}`}
                   aria-label="Type of registration"
+                  required
+                  aria-required="true"
+                  aria-invalid={musicFieldErrors.registrationType ? true : undefined}
                 >
                   <option value=""></option>
                   {MUSIC_REGISTRATION_TYPES.map((type) => (
@@ -458,6 +492,15 @@ export default function OGPForm({
                   ))}
                 </select>
               </div>
+              {(musicFieldErrors.genre || musicFieldErrors.registrationType) && (
+                <p className="text-sm text-red-600" role="alert">
+                  {musicFieldErrors.genre && musicFieldErrors.registrationType
+                    ? 'Please select the musical genre and the type of registration.'
+                    : musicFieldErrors.genre
+                      ? 'Please select the musical genre.'
+                      : 'Please select the type of registration.'}
+                </p>
+              )}
             </div>
           </div>
         </>
@@ -509,7 +552,17 @@ export default function OGPForm({
       <div className="mb-6 rounded-xl bg-gray-50 border border-gray-100 p-4">
         <div className="flex flex-col sm:flex-row sm:items-end gap-4 sm:gap-6">
           <div className="flex-1 min-w-0">
-            <label className="block text-sm font-medium text-gray-700 mb-1.5">Language used</label>
+            <label className="block text-sm font-medium text-gray-700 mb-1.5">
+              {isMusic ? 'Languages used' : 'Language used'}
+            </label>
+            {isMusic ? (
+              // Music: several languages (instrumental / ambient music is not tied to one language).
+              <MultiLanguageSelect
+                value={parseLanguageCodes(languageCode)}
+                onChange={(codes) => setLanguageCode(joinLanguageCodes(codes) ?? '')}
+                ariaLabel="Languages used in the music"
+              />
+            ) : (
             <select
               value={languageCode}
               onChange={(e) => setLanguageCode(e.target.value)}
@@ -523,6 +576,7 @@ export default function OGPForm({
                 </option>
               ))}
             </select>
+            )}
           </div>
           <div className="shrink-0 pt-0.5">
             <label className="block text-sm font-medium text-gray-700 mb-1.5 sm:sr-only">Visibility</label>

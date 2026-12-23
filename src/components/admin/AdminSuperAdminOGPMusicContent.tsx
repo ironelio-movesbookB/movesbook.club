@@ -194,7 +194,11 @@ export default function AdminSuperAdminOGPMusicContent({
     return visible.filter((t) => !insertedByOthers.has(t));
   }, [topics, hiddenTopics, userInsertedTopics, viewAsUsername]);
 
-  const topicGenresFromArticles = buildTopicGenresFromArticles(pastedArticles, topics);
+  // Group (playlist) genres count too, so the genre filter can find groups.
+  const topicGenresFromArticles = buildTopicGenresFromArticles(
+    [...pastedArticles, ...ogpNewsGroups.map((g) => ({ topic: g.topic, genre: g.genre ?? null }))],
+    topics
+  );
 
   const genresForActiveTopic = useMemo(() => {
     if (activeTopic && activeTopic !== ALL_TOPICS && activeTopic !== ALL_SUPER_ADMIN) {

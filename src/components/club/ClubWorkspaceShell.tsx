@@ -778,6 +778,8 @@ function ClubWorkspaceShellInner({ children }: { children: React.ReactNode }) {
         | 'club-exercise-global-library'
         | 'club-exercise-ogp-library'
         | 'mood-music'
+        | 'club-music-tracked'
+        | 'club-og-music'
     ) => {
       if (!hasFormClub) return;
       const clubId = selectedClubId ?? formClubs[0]?.id ?? null;
@@ -976,9 +978,12 @@ function ClubWorkspaceShellInner({ children }: { children: React.ReactNode }) {
                 onMyGroupClick={
                   ownEntityWorkspace?.profileKind === 'group' ? handleOwnEntityTabClick : undefined
                 }
-                onClubAddSongsPlaylistsClick={() => router.push('/add-songs')}
-                onClubMusicPanelClick={() => router.push('/music-panel')}
+                onClubMusicTrackedClick={() => goToDashboardPanel('club-music-tracked')}
+                onClubOgMusicPanelClick={() => goToDashboardPanel('club-og-music')}
                 onClubMoodMusicClick={() => goToDashboardPanel('mood-music')}
+                onMyMusicTrackedClick={() => openMyPageNewsPanel('music-tracked')}
+                onMyOgMusicPanelClick={() => openMyPageNewsPanel('og-music')}
+                onMyMoodPanelClick={() => openMyPageNewsPanel('mood-music')}
                 onIdentificationDevicesClick={() => goToDashboardPanel('identification-devices')}
                 onAccessOutcomeSettingsClick={() => goToDashboardPanel('outcome-settings')}
                 onSuggestMovesbookClick={() => goToDashboardPanel('suggest-movesbook')}

@@ -17,7 +17,7 @@ import {
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { ArrowLeft, Loader2, Menu } from 'lucide-react';
-import { moodMusicEmbedUrl } from '@/lib/music/moodMusicEmbed';
+import MoodMusicPlayer from './MoodMusicPlayer';
 
 export type MoodMusicItem = {
   id: number;
@@ -118,7 +118,7 @@ function SortableMoodRow({
 
 /**
  * Legacy PHP clubs/mood_music → clubs/show_video flow:
- * list of cream bars + thumbs; click opens full-width YouTube playlist embed.
+ * list of cream bars + thumbs; click opens the YouTube playlist with its song list beside it.
  */
 export default function MoodMusicPanel({ onClose, adminContext = false }: MoodMusicPanelProps) {
   const [items, setItems] = useState<MoodMusicItem[]>([]);
@@ -140,11 +140,6 @@ export default function MoodMusicPanel({ onClose, adminContext = false }: MoodMu
   );
 
   const ids = useMemo(() => items.map((item) => String(item.id)), [items]);
-
-  const embedSrc = useMemo(
-    () => (playing ? moodMusicEmbedUrl(playing.playlistid) : ''),
-    [playing]
-  );
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -242,19 +237,12 @@ export default function MoodMusicPanel({ onClose, adminContext = false }: MoodMu
           ) : null}
         </div>
         <div className="flex min-h-0 flex-1 flex-col bg-black">
-          {embedSrc ? (
-            <iframe
-              title={playing.title}
-              width="100%"
-              height="550"
-              src={embedSrc}
-              className="min-h-[550px] w-full flex-1 border-0"
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
-              allowFullScreen
-            />
-          ) : (
-            <p className="p-8 text-center text-sm text-white/70">Missing video link.</p>
-          )}
+          <MoodMusicPlayer
+            key={playing.id}
+            playlistOrVideoId={playing.playlistid}
+            title={playing.title}
+            getAuthToken={getAuthToken}
+          />
         </div>
       </div>
     );

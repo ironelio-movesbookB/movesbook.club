@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuthForNews } from '../../auth';
+import { canManageClubRow } from '@/lib/music/musicClubScope';
 
 export async function DELETE(
   request: NextRequest,
@@ -12,9 +13,11 @@ export async function DELETE(
   const { id } = await params;
 
   try {
-    const existing = await prisma.musicTypedArticle.findFirst({
-      where: { id, userId },
-    });
+    const existing =
+      (await prisma.musicTypedArticle.findFirst({ where: { id, userId } })) ??
+      ((await canManageClubRow('music_typed_articles', id, userId))
+        ? await prisma.musicTypedArticle.findFirst({ where: { id } })
+        : null);
     if (!existing) {
       return NextResponse.json({ error: 'Article not found' }, { status: 404 });
     }

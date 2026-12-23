@@ -2,15 +2,23 @@ import { NextRequest, NextResponse } from 'next/server';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { requireAuthForNews } from '../auth';
+import { anyClubRowIds, clubRowIds, resolveMusicScope, setRowClubId } from '@/lib/music/musicClubScope';
 
 export async function GET(request: NextRequest) {
   const auth = await requireAuthForNews(request);
   if (auth instanceof NextResponse) return auth;
   const { userId } = auth;
 
+  const scope = await resolveMusicScope(request, userId);
+  if (scope instanceof NextResponse) return scope;
+
   try {
+    const excluded = scope.kind === 'personal' ? await anyClubRowIds('music_typed_articles') : [];
     const list = await prisma.musicTypedArticle.findMany({
-      where: { userId },
+      where:
+        scope.kind === 'club'
+          ? { id: { in: await clubRowIds('music_typed_articles', scope.clubId) } }
+          : { userId, ...(excluded.length > 0 ? { id: { notIn: excluded } } : {}) },
       orderBy: { createdAt: 'desc' },
     });
     const ids = list.map((a) => a.id);
@@ -60,6 +68,9 @@ export async function POST(request: NextRequest) {
   if (auth instanceof NextResponse) return auth;
   const { userId } = auth;
 
+  const scope = await resolveMusicScope(request, userId, { requireManage: true });
+  if (scope instanceof NextResponse) return scope;
+
   try {
     const body = await request.json();
     const description = typeof body.description === 'string' ? body.description.trim() : '';
@@ -78,10 +89,16 @@ export async function POST(request: NextRequest) {
       typeof body.registrationType === 'string' && body.registrationType.trim()
         ? body.registrationType.trim()
         : null;
+    if (!registrationTypeName) {
+      return NextResponse.json({ error: 'Type of registration is required' }, { status: 400 });
+    }
     const isFavouriteValue = body.isFavourite === true;
     const created = await prisma.musicTypedArticle.create({
       data: { userId, description },
     });
+    if (scope.kind === 'club') {
+      await setRowClubId('music_typed_articles', created.id, scope.clubId);
+    }
     if (artistName || titleName || registrationTypeName || isFavouriteValue) {
       await prisma.$executeRaw`
         UPDATE music_typed_articles

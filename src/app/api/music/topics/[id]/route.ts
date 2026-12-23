@@ -1,6 +1,20 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuthForNews } from '../../auth';
+import {
+  deleteClubMusicTopic,
+  getClubMusicAccess,
+  getClubMusicTopic,
+  renameClubMusicTopic,
+} from '@/lib/music/musicClubScope';
+
+/** Club topic (Music for the club) → only club admin / staff may change it. */
+async function clubTopicFor(id: string, userId: string) {
+  const topic = await getClubMusicTopic(id);
+  if (!topic) return null;
+  const access = await getClubMusicAccess(userId, topic.clubId);
+  return { topic, canManage: access.canManage };
+}
 
 export async function PATCH(
   request: NextRequest,
@@ -16,6 +30,16 @@ export async function PATCH(
     const name = typeof body.name === 'string' ? body.name.trim() : '';
     if (!name) {
       return NextResponse.json({ error: 'Topic name is required' }, { status: 400 });
+    }
+    const club = await clubTopicFor(id, userId);
+    if (club) {
+      if (!club.canManage) return NextResponse.json({ error: 'Access denied' }, { status: 403 });
+      if (club.topic.name === name) return NextResponse.json(club.topic);
+      const result = await renameClubMusicTopic(club.topic, name.slice(0, 191));
+      if (result === 'exists') {
+        return NextResponse.json({ error: 'A topic with this name already exists' }, { status: 409 });
+      }
+      return NextResponse.json({ ...club.topic, name });
     }
     const existing = await prisma.userMusicTopic.findFirst({
       where: isAdmin ? { id } : { id, userId },
@@ -60,6 +84,12 @@ export async function DELETE(
   const { id } = await params;
 
   try {
+    const club = await clubTopicFor(id, userId);
+    if (club) {
+      if (!club.canManage) return NextResponse.json({ error: 'Access denied' }, { status: 403 });
+      await deleteClubMusicTopic(id);
+      return NextResponse.json({ ok: true });
+    }
     const existing = await prisma.userMusicTopic.findFirst({
       where: isAdmin ? { id } : { id, userId },
     });

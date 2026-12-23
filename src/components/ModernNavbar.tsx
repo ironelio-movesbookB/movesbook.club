@@ -812,10 +812,11 @@ export default function ModernNavbar({ onLoginClick, onAdminClick, hideContentNa
               </div>
             </div>
 
-            {/* Language & Social */}
-            <div className="flex items-center space-x-4">
+            {/* Language & Social — on mobile: social icons left, language selector on the right
+                so its dropdown opens inside the screen. */}
+            <div className="flex w-full md:w-auto items-center justify-between md:justify-start gap-4">
               {/* Language Selector */}
-              <div className="relative" ref={languageDropdownRef} style={{ zIndex: 150 }}>
+              <div className="relative order-2 md:order-none" ref={languageDropdownRef} style={{ zIndex: 150 }}>
                 <button
                   onClick={() => setIsLanguageDropdownOpen(!isLanguageDropdownOpen)}
                   className="flex items-center space-x-2 text-cyan-100 hover:text-white transition-all duration-200 px-3 py-1 rounded-lg hover:bg-white hover:bg-opacity-10"
@@ -834,7 +835,7 @@ export default function ModernNavbar({ onLoginClick, onAdminClick, hideContentNa
                 
                 {isLanguageDropdownOpen && (
                   <div 
-                    className="absolute top-full right-0 mt-2 w-56 bg-white dark:bg-gray-800 rounded-xl shadow-2xl border border-gray-200 dark:border-gray-700 transition-colors"
+                    className="absolute top-full right-0 mt-2 w-56 max-w-[calc(100vw-2rem)] max-h-[70vh] overflow-y-auto bg-white dark:bg-gray-800 rounded-xl shadow-2xl border border-gray-200 dark:border-gray-700 transition-colors"
                     style={{ 
                       zIndex: 9999,
                       position: 'absolute'
@@ -876,7 +877,7 @@ export default function ModernNavbar({ onLoginClick, onAdminClick, hideContentNa
               </div>
 
               {/* Social Media Links */}
-              <div className="flex items-center space-x-3 border-l border-cyan-500 border-opacity-30 pl-4">
+              <div className="order-1 md:order-none flex items-center space-x-3 md:border-l border-cyan-500 border-opacity-30 md:pl-4">
                 {socialLinks.map((social) => {
                   const Icon = social.icon;
                   return (

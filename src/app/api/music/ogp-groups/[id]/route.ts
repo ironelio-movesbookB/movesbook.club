@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuthWithUser, getOrCreateUserForSuperAdmin } from '../../auth';
+import {
+  canManageClubRow,
+  normalizeMusicGenreInput,
+  setMusicGroupFavourite,
+  setMusicGroupGenre,
+} from '@/lib/music/musicClubScope';
 
 function parseJsonArray(value: unknown): string[] {
   if (value == null) return [];
@@ -37,7 +43,10 @@ export async function DELETE(
     }
 
     const isCreator = existing.userId === userId;
-    if (!auth.isAdmin && !isCreator) {
+    // Music for the club: club admin / staff manage every group of their club.
+    const isClubManager =
+      !isCreator && (await canManageClubRow('music_ogp_groups', id, auth.userId));
+    if (!auth.isAdmin && !isCreator && !isClubManager) {
       return NextResponse.json(
         { error: 'Only the creator or admin can delete this group' },
         { status: 403 }
@@ -83,7 +92,10 @@ export async function PATCH(
     }
 
     const isCreator = existing.userId === userId;
-    if (!auth.isAdmin && !isCreator) {
+    // Music for the club: club admin / staff manage every group of their club.
+    const isClubManager =
+      !isCreator && (await canManageClubRow('music_ogp_groups', id, auth.userId));
+    if (!auth.isAdmin && !isCreator && !isClubManager) {
       return NextResponse.json(
         { error: 'Only the creator or admin can update this group' },
         { status: 403 }
@@ -140,7 +152,13 @@ export async function PATCH(
       }
     }
 
-    if (Object.keys(data).length === 0) {
+    // "Put in my favourites" (raw column — may be newer than the generated Prisma client).
+    const isFavourite = typeof body.isFavourite === 'boolean' ? body.isFavourite : undefined;
+    /** Musical genre ("" / null clears it). The type stays Playlist — not editable. */
+    const genreGiven = body.genre !== undefined;
+    const genre = normalizeMusicGenreInput(body.genre);
+
+    if (Object.keys(data).length === 0 && isFavourite === undefined && !genreGiven) {
       return NextResponse.json({ error: 'No valid fields to update' }, { status: 400 });
     }
 
@@ -153,7 +171,11 @@ export async function PATCH(
       }
     }
 
-    await prisma.musicOgpGroup.update({ where: { id }, data });
+    if (Object.keys(data).length > 0) {
+      await prisma.musicOgpGroup.update({ where: { id }, data });
+    }
+    if (isFavourite !== undefined) await setMusicGroupFavourite(id, isFavourite);
+    if (genreGiven) await setMusicGroupGenre(id, genre);
     return NextResponse.json({ ok: true });
   } catch (e) {
     console.error('PATCH /api/music/ogp-groups/[id]', e);
