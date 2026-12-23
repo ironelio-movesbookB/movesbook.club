@@ -9,6 +9,7 @@ import {
   Home,
   Clock,
   List,
+  Youtube,
   Disc3,
   Heart,
   Music2,
@@ -32,6 +33,7 @@ import {
 } from 'lucide-react';
 import MusicOGPPanel from '@/components/music/MusicOGPPanel';
 import MusicPlayerWindow from '@/components/music/MusicPlayerWindow';
+import { extractYouTubePlaylistId } from '@/lib/music/moodMusicEmbed';
 import OgpShareModal from '@/app/news/components/OgpShareModal';
 import NewsSettingModal, {
   type OgpVisibilitySettings,
@@ -152,6 +154,7 @@ type HomeSectionKey =
   | 'last-insertion'
   | 'favourite-playlist'
   | 'my-playlist'
+  | 'my-youtube-playlists'
   | 'from-the-community';
 
 const HOME_SECTIONS: {
@@ -163,6 +166,7 @@ const HOME_SECTIONS: {
   tileGear?: boolean;
 }[] = [
   { key: 'my-playlist', label: 'My Playlist', icon: List, tileCount: 8 },
+  { key: 'my-youtube-playlists', label: 'My YouTube Playlists', icon: Youtube, tileCount: 8 },
   { key: 'listen-again', label: 'Listen Again', icon: RotateCcw, tileCount: 8 },
   { key: 'suggested', label: 'Suggested', icon: Music2, tileCount: 10 },
   { key: 'mix-to-listen', label: 'Mixed to Listen', icon: Headphones, tileCount: 8 },
@@ -333,6 +337,7 @@ type HomeFeedSectionKey =
   | 'last-insertion'
   | 'favourite-playlist'
   | 'my-playlist'
+  | 'my-youtube-playlists'
   | 'from-the-community';
 
 const HOME_FEED_SECTION_KEYS: readonly HomeFeedSectionKey[] = [
@@ -342,6 +347,7 @@ const HOME_FEED_SECTION_KEYS: readonly HomeFeedSectionKey[] = [
   'last-insertion',
   'favourite-playlist',
   'my-playlist',
+  'my-youtube-playlists',
   'from-the-community',
 ];
 
@@ -351,6 +357,7 @@ const HOME_SECTION_SEARCH: Partial<
 > = {
   'favourite-playlist': { label: 'Search user who published', mode: 'publisher' },
   'my-playlist': { label: 'Search author/title', mode: 'author-title' },
+  'my-youtube-playlists': { label: 'Search author/title', mode: 'author-title' },
 };
 
 function isHomeFeedSectionKey(key: HomeSectionKey): key is HomeFeedSectionKey {
@@ -365,6 +372,7 @@ function isHomeFeedSectionKey(key: HomeSectionKey): key is HomeFeedSectionKey {
  * - Last Insertion: newest savedAt first
  * - Favorite Playlist: registrationType Playlist, higher likes
  * - My Playlist: current user's playlists only (newest first)
+ * - My YouTube Playlists: current user's music whose link is a YouTube playlist (newest first)
  * - Most listened in the community: other users' tracks, highest viewCount first
  */
 function buildHomeSectionArticles(
@@ -429,6 +437,25 @@ function buildHomeSectionArticles(
       return articles
         .filter((a) => {
           if ((a.registrationType ?? '').trim() !== 'Playlist') return false;
+          if (opts?.publicOwnerView) return a.createdByCurrentUser === true;
+          return (
+            a.createdByCurrentUser === true ||
+            (currentUserId != null && a.userId === currentUserId)
+          );
+        })
+        .sort((a, b) => {
+          const ta = a.savedAt ? new Date(a.savedAt).getTime() : 0;
+          const tb = b.savedAt ? new Date(b.savedAt).getTime() : 0;
+          return (Number.isNaN(tb) ? 0 : tb) - (Number.isNaN(ta) ? 0 : ta);
+        });
+    }
+    case 'my-youtube-playlists': {
+      const currentUserId = opts?.currentUserId ?? null;
+      // Any registration type: what counts is the link (youtube.com/playlist?list=…),
+      // which the player opens with its song list, like Mood Music.
+      return articles
+        .filter((a) => {
+          if (!extractYouTubePlaylistId(a.url)) return false;
           if (opts?.publicOwnerView) return a.createdByCurrentUser === true;
           return (
             a.createdByCurrentUser === true ||
@@ -570,6 +597,7 @@ function MusicOgpSuggestedTile({
   onViewCreator,
   onOpenSettings,
   onDelete,
+  onRemoveFromSection,
 }: {
   article: MusicOgpItem;
   like: { count: number; likedByMe: boolean };
@@ -590,6 +618,8 @@ function MusicOgpSuggestedTile({
   onViewCreator: (id: string) => void;
   onOpenSettings: (article: MusicOgpItem) => void;
   onDelete: (article: MusicOgpItem) => void;
+  /** My Playlist: yellow X on the tile, takes the music out of that section (asks first). */
+  onRemoveFromSection?: (article: MusicOgpItem) => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [popupSize, setPopupSize] = useState({
@@ -729,6 +759,21 @@ function MusicOgpSuggestedTile({
           )}
         </div>
       </button>
+      {onRemoveFromSection && canManage ? (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onRemoveFromSection(article);
+          }}
+          className="absolute right-1 top-1 z-10 flex h-5 w-5 items-center justify-center rounded-sm bg-black/60 text-amber-300 hover:bg-black/80 hover:text-amber-200 focus:outline-none focus:ring-2 focus:ring-amber-400"
+          title="Remove from My Playlist"
+          aria-label={`Remove ${title} from My Playlist`}
+        >
+          <X className="h-3.5 w-3.5" strokeWidth={2.5} aria-hidden />
+        </button>
+      ) : null}
       <button
         type="button"
         onClick={() => setMenuOpen((prev) => !prev)}
@@ -1034,6 +1079,10 @@ function MusicSuggestedSection({
   const [creatorLoading, setCreatorLoading] = useState(false);
   const [creatorError, setCreatorError] = useState<string | null>(null);
   const [removeConfirmArticleId, setRemoveConfirmArticleId] = useState<string | null>(null);
+  /** My Playlist X: music waiting for "Remove from My Playlist" confirmation. */
+  const [playlistRemoveArticle, setPlaylistRemoveArticle] = useState<MusicOgpItem | null>(null);
+  const [playlistRemoveBusy, setPlaylistRemoveBusy] = useState(false);
+  const [playlistRemoveError, setPlaylistRemoveError] = useState<string | null>(null);
   const [editTopicArticleId, setEditTopicArticleId] = useState<string | null>(null);
   const [editTopicValue, setEditTopicValue] = useState('');
   const [editTopicDescription, setEditTopicDescription] = useState('');
@@ -1164,6 +1213,22 @@ function MusicSuggestedSection({
     window.addEventListener('music-ogp-listen', onListen);
     return () => window.removeEventListener('music-ogp-listen', onListen);
   }, [homeSection, isPublicView]);
+
+  // Registration type changed in another section (My Playlist X) → Favorite Playlist,
+  // Playlist nav, … drop it too without a reload.
+  useEffect(() => {
+    const onTypeChange = (e: Event) => {
+      const detail = (e as CustomEvent<{ id?: string; registrationType?: string | null }>).detail;
+      const id = detail?.id;
+      if (typeof id !== 'string' || !id) return;
+      const registrationType = detail.registrationType ?? null;
+      setArticles((prev) =>
+        prev.map((a) => (a.id === id ? { ...a, registrationType } : a))
+      );
+    };
+    window.addEventListener('music-ogp-registration-type', onTypeChange);
+    return () => window.removeEventListener('music-ogp-registration-type', onTypeChange);
+  }, []);
 
   useEffect(() => {
     if (publicUserKey) {
@@ -1456,6 +1521,9 @@ function MusicSuggestedSection({
     setPlayerQueue(null);
   }, []);
 
+  /** Stable, so the YouTube playlist song titles are fetched once per playlist. */
+  const playerAuthToken = useCallback(() => getAuthToken(adminContext), [adminContext]);
+
   const handleLike = useCallback(async (articleId: string) => {
     const token = getAuthToken(adminContext);
     if (!token) return;
@@ -1550,6 +1618,44 @@ function MusicSuggestedSection({
     setArticles((prev) => prev.filter((a) => a.id !== id));
   }, [adminContext]);
 
+  /**
+   * My Playlist X: clears the "Playlist" registration type. The music itself stays
+   * (Songs, Listen Again, …); it leaves My Playlist, Favorite Playlist and the Playlist tab.
+   */
+  const handleRemoveFromPlaylist = useCallback(async () => {
+    const article = playlistRemoveArticle;
+    if (!article) return;
+    setPlaylistRemoveBusy(true);
+    setPlaylistRemoveError(null);
+    try {
+      const headers = { ...getAuthHeaders(adminContext), 'Content-Type': 'application/json' };
+      const res = await fetch(`${MUSIC_API_BASE}/ogp/${article.id}`, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ registrationType: null }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(
+          typeof data?.error === 'string' ? data.error : 'Could not remove it from My Playlist'
+        );
+      }
+      setArticles((prev) =>
+        prev.map((a) => (a.id === article.id ? { ...a, registrationType: null } : a))
+      );
+      window.dispatchEvent(
+        new CustomEvent('music-ogp-registration-type', {
+          detail: { id: article.id, registrationType: null },
+        })
+      );
+      setPlaylistRemoveArticle(null);
+    } catch (e) {
+      setPlaylistRemoveError(e instanceof Error ? e.message : 'Could not remove it from My Playlist');
+    } finally {
+      setPlaylistRemoveBusy(false);
+    }
+  }, [playlistRemoveArticle, adminContext]);
+
   const scrollBy = (dir: -1 | 1) => {
     scrollerRef.current?.scrollBy({ left: dir * (SUGGESTED_TILE_WIDTH + 12) * 2, behavior: 'smooth' });
   };
@@ -1589,6 +1695,14 @@ function MusicSuggestedSection({
         onViewCreator={setCreatorModalArticleId}
         onOpenSettings={(a) => setSettingsArticleId(a.id)}
         onDelete={(a) => setRemoveConfirmArticleId(a.id)}
+        onRemoveFromSection={
+          homeSection === 'my-playlist' && !isPublicView && !isFilterView
+            ? (a) => {
+                setPlaylistRemoveError(null);
+                setPlaylistRemoveArticle(a);
+              }
+            : undefined
+        }
       />
     );
 
@@ -1934,6 +2048,60 @@ function MusicSuggestedSection({
         </div>
       )}
 
+      {playlistRemoveArticle != null && (
+        <div
+          className="fixed inset-0 bg-black/50 flex items-center justify-center z-[60] p-4"
+          onClick={() => {
+            if (!playlistRemoveBusy) setPlaylistRemoveArticle(null);
+          }}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="my-playlist-remove-modal-title"
+        >
+          <div
+            className="bg-white rounded-xl shadow-xl max-w-sm w-full p-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 id="my-playlist-remove-modal-title" className="text-lg font-semibold text-gray-900 mb-3">
+              Remove from My Playlist
+            </h2>
+            <p className="text-sm text-gray-600 mb-2">
+              Remove{' '}
+              <span className="font-semibold text-gray-800">
+                {playlistRemoveArticle.title || playlistRemoveArticle.url}
+              </span>{' '}
+              from My Playlist?
+            </p>
+            <p className="text-xs text-gray-500 mb-4">
+              It will no longer be marked as a Playlist. The music itself is kept in your music.
+            </p>
+            {playlistRemoveError ? (
+              <p className="text-sm text-red-600 mb-3" role="alert">
+                {playlistRemoveError}
+              </p>
+            ) : null}
+            <div className="flex gap-2 justify-end">
+              <button
+                type="button"
+                onClick={() => setPlaylistRemoveArticle(null)}
+                disabled={playlistRemoveBusy}
+                className="px-4 py-2 rounded-lg border border-gray-300 bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleRemoveFromPlaylist()}
+                disabled={playlistRemoveBusy}
+                className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white font-medium disabled:opacity-60"
+              >
+                {playlistRemoveBusy ? 'Removing…' : 'Remove'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {removeConfirmArticleId != null && (
         <div
           className="fixed inset-0 bg-black/50 flex items-center justify-center z-[60] p-4"
@@ -2048,6 +2216,7 @@ function MusicSuggestedSection({
           initialTrackId={playerTrackId}
           onClose={closePlayer}
           onTrackListen={recordListen}
+          getAuthToken={playerAuthToken}
         />
       ) : null}
     </section>

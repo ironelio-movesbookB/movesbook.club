@@ -13,6 +13,11 @@ import {
 } from 'lucide-react';
 import { extractYouTubeVideoId } from '@/constants/tools.constants';
 import MusicPlayerSponsorsBanner from '@/components/music/MusicPlayerSponsorsBanner';
+import MoodMusicPlayer, {
+  type MoodMusicPlayerHandle,
+  type MoodMusicPlayerStatus,
+} from '@/components/music/MoodMusicPlayer';
+import { extractYouTubePlaylistId } from '@/lib/music/moodMusicEmbed';
 
 export type MusicPlayerTrack = {
   id: string;
@@ -27,7 +32,7 @@ export type MusicPlayerTrack = {
 
 type PlaybackStatus = 'idle' | 'playing' | 'paused' | 'stopped';
 
-type MediaKind = 'youtube' | 'audio' | 'tiktok' | 'vimeo' | 'external';
+type MediaKind = 'youtube-playlist' | 'youtube' | 'audio' | 'tiktok' | 'vimeo' | 'external';
 
 function extractTikTokVideoId(url: string): string | null {
   const u = (url || '').trim();
@@ -44,6 +49,8 @@ function extractVimeoVideoId(url: string): string | null {
 
 function detectMediaKind(url: string): MediaKind {
   const u = (url || '').trim();
+  // Before the single-video check: watch?v=…&list=PL… plays the whole playlist.
+  if (extractYouTubePlaylistId(u)) return 'youtube-playlist';
   if (extractYouTubeVideoId(u)) return 'youtube';
   if (extractTikTokVideoId(u)) return 'tiktok';
   if (extractVimeoVideoId(u)) return 'vimeo';
@@ -121,13 +128,18 @@ interface MusicPlayerWindowProps {
   onClose: () => void;
   /** Fired when the current track changes (open / next / prev) so callers can record listens. */
   onTrackListen?: (trackId: string) => void;
+  /** Token for the song-title lookup of YouTube playlists (no token → numbered songs). */
+  getAuthToken?: () => string | null;
 }
+
+const noAuthToken = () => null;
 
 export default function MusicPlayerWindow({
   tracks,
   initialTrackId,
   onClose,
   onTrackListen,
+  getAuthToken = noAuthToken,
 }: MusicPlayerWindowProps) {
   const initialIndex = Math.max(
     0,
@@ -145,6 +157,8 @@ export default function MusicPlayerWindow({
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  /** YouTube playlist player (song list on the right, like Mood Music). */
+  const ytPlaylistRef = useRef<MoodMusicPlayerHandle | null>(null);
   const pendingPlayRef = useRef(false);
   const mediaKindRef = useRef<MediaKind>('external');
   const lastReportedTrackIdRef = useRef<string | null>(null);
@@ -190,6 +204,7 @@ export default function MusicPlayerWindow({
     current?.artist || current?.siteName || current?.creatorUsername || current?.description || '';
 
   const ytId = current ? extractYouTubeVideoId(current.url) : null;
+  const ytPlaylistId = current ? extractYouTubePlaylistId(current.url) : null;
   const tiktokId = current ? extractTikTokVideoId(current.url) : null;
   const vimeoId = current ? extractVimeoVideoId(current.url) : null;
 
@@ -203,6 +218,10 @@ export default function MusicPlayerWindow({
   const sendPlay = useCallback(() => {
     const kind = mediaKindRef.current;
     const iframe = iframeRef.current;
+    if (kind === 'youtube-playlist') {
+      ytPlaylistRef.current?.play();
+      return;
+    }
     if (kind === 'youtube') {
       postYouTubeCommand(iframe, 'playVideo');
       return;
@@ -220,6 +239,10 @@ export default function MusicPlayerWindow({
   const sendPause = useCallback(() => {
     const kind = mediaKindRef.current;
     const iframe = iframeRef.current;
+    if (kind === 'youtube-playlist') {
+      ytPlaylistRef.current?.pause();
+      return;
+    }
     if (kind === 'youtube') {
       postYouTubeCommand(iframe, 'pauseVideo');
       return;
@@ -237,6 +260,10 @@ export default function MusicPlayerWindow({
   const sendStop = useCallback(() => {
     const kind = mediaKindRef.current;
     const iframe = iframeRef.current;
+    if (kind === 'youtube-playlist') {
+      ytPlaylistRef.current?.stop();
+      return;
+    }
     if (kind === 'youtube') {
       postYouTubeCommand(iframe, 'stopVideo');
       return;
@@ -315,6 +342,8 @@ export default function MusicPlayerWindow({
   // Listen for TikTok / YouTube player events to sync UI status
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
+      // The playlist player reports through its own callbacks (handlePlaylistStatus).
+      if (mediaKindRef.current === 'youtube-playlist') return;
       const data = event.data;
 
       // TikTok player kit
@@ -431,8 +460,26 @@ export default function MusicPlayerWindow({
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
+  /** Status from the YouTube playlist player (also when a song is clicked in its list). */
+  const handlePlaylistStatus = useCallback((next: MoodMusicPlayerStatus) => {
+    setStatus(next);
+  }, []);
+
+  /** Last song of the YouTube playlist finished → go on with the next track of My Music. */
+  const handlePlaylistEnded = useCallback(() => {
+    if (playlist.length > 1) loadTrackAt(currentIndex + 1, true);
+    else setStatus('stopped');
+  }, [playlist.length, currentIndex, loadTrackAt]);
+
   const handlePlay = useCallback(() => {
     if (!current) return;
+
+    if (mediaKind === 'youtube-playlist') {
+      // The player keeps the song it is on; it starts by itself once ready.
+      ytPlaylistRef.current?.play();
+      setStatus('playing');
+      return;
+    }
 
     if (mediaKind === 'audio') {
       const audio = audioRef.current ?? new Audio(current.url);
@@ -478,6 +525,12 @@ export default function MusicPlayerWindow({
 
   const handleStop = useCallback(() => {
     pendingPlayRef.current = false;
+    if (mediaKind === 'youtube-playlist') {
+      // No remount: that would send the playlist back to its first song.
+      ytPlaylistRef.current?.stop();
+      setStatus('stopped');
+      return;
+    }
     if (mediaKind === 'audio') {
       stopAudio();
       setStatus('stopped');
@@ -493,6 +546,8 @@ export default function MusicPlayerWindow({
 
   const handlePrev = useCallback(() => {
     if (playlist.length === 0) return;
+    // Inside a YouTube playlist: previous song; on its first song: previous track.
+    if (mediaKind === 'youtube-playlist' && ytPlaylistRef.current?.prev()) return;
     if (mediaKind === 'audio' && audioRef.current && audioRef.current.currentTime > 3) {
       audioRef.current.currentTime = 0;
       return;
@@ -508,8 +563,10 @@ export default function MusicPlayerWindow({
 
   const handleNext = useCallback(() => {
     if (playlist.length === 0) return;
+    // Inside a YouTube playlist: next song; on its last song: next track.
+    if (mediaKind === 'youtube-playlist' && ytPlaylistRef.current?.next()) return;
     loadTrackAt(currentIndex + 1, status === 'playing');
-  }, [playlist.length, currentIndex, status, loadTrackAt]);
+  }, [playlist.length, mediaKind, currentIndex, status, loadTrackAt]);
 
   const controls: {
     key: string;
@@ -733,7 +790,24 @@ export default function MusicPlayerWindow({
                   enlarged ? 'max-h-[50vh]' : 'max-h-[44vh]'
                 }`}
               >
-                {mediaKind === 'audio' ? (
+                {mediaKind === 'youtube-playlist' && ytPlaylistId ? (
+                  <div className="flex h-full w-full">
+                    <MoodMusicPlayer
+                      key={`${current?.id}-${embedKey}`}
+                      ref={ytPlaylistRef}
+                      playlistOrVideoId={ytPlaylistId}
+                      title={displayTitle}
+                      getAuthToken={getAuthToken}
+                      fill
+                      autoplay={autoplayEmbed}
+                      loop={false}
+                      controls
+                      asideWidthClass="lg:w-64"
+                      onStatusChange={handlePlaylistStatus}
+                      onEnded={handlePlaylistEnded}
+                    />
+                  </div>
+                ) : mediaKind === 'audio' ? (
                   <div className="flex h-full flex-col items-center justify-center gap-3 p-4">
                     {current?.image ? (
                       // eslint-disable-next-line @next/next/no-img-element

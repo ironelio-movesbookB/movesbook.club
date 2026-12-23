@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { ListMusic, Loader2, Play } from 'lucide-react';
 import { isMoodMusicPlaylistId, moodMusicEmbedUrl } from '@/lib/music/moodMusicEmbed';
 
@@ -11,6 +11,11 @@ type YTPlayer = {
   getPlaylistIndex(): number;
   playVideoAt(index: number): void;
   setLoop(loop: boolean): void;
+  playVideo(): void;
+  pauseVideo(): void;
+  stopVideo(): void;
+  nextVideo(): void;
+  previousVideo(): void;
 };
 type YTNamespace = {
   Player: new (el: HTMLElement, opts: Record<string, unknown>) => YTPlayer;
@@ -56,6 +61,33 @@ type MoodMusicPlayerProps = {
   playlistOrVideoId: string;
   title: string;
   getAuthToken: () => string | null;
+  /** Fill the parent's height (screensaver) instead of the fixed 550px player. */
+  fill?: boolean;
+  /** Start playing as soon as the player loads. Default true (Mood Music). */
+  autoplay?: boolean;
+  /** Repeat the playlist forever. Default true (Mood Music). */
+  loop?: boolean;
+  /** Show YouTube's own controls (seek bar, volume). Default false (Mood Music). */
+  controls?: boolean;
+  /** Width of the song list beside the player on large screens. Default lg:w-80. */
+  asideWidthClass?: string;
+  /** Playing / paused / stopped changes, for callers with their own buttons (My Music). */
+  onStatusChange?: (status: MoodMusicPlayerStatus) => void;
+  /** The last song finished (only fires when loop is false). */
+  onEnded?: () => void;
+};
+
+export type MoodMusicPlayerStatus = 'playing' | 'paused' | 'stopped';
+
+/** Remote control for callers that draw their own Play / Next / … buttons (My Music player). */
+export type MoodMusicPlayerHandle = {
+  play(): void;
+  pause(): void;
+  stop(): void;
+  /** Next song of the playlist. False when already on the last song (or not a playlist). */
+  next(): boolean;
+  /** Previous song of the playlist. False when already on the first song (or not a playlist). */
+  prev(): boolean;
 };
 
 const PLAYER_HEIGHT = 550;
@@ -65,17 +97,99 @@ const PLAYER_HEIGHT = 550;
  * The song ids come from the IFrame API (player.getPlaylist()); clicking a song
  * calls player.playVideoAt(i). Falls back to the plain legacy embed if the API cannot load.
  */
-export default function MoodMusicPlayer({
-  playlistOrVideoId,
-  title,
-  getAuthToken,
-}: MoodMusicPlayerProps) {
+const MoodMusicPlayer = forwardRef<MoodMusicPlayerHandle, MoodMusicPlayerProps>(function MoodMusicPlayer(
+  {
+    playlistOrVideoId,
+    title,
+    getAuthToken,
+    fill = false,
+    autoplay = true,
+    loop = true,
+    controls = false,
+    asideWidthClass = 'lg:w-80',
+    onStatusChange,
+    onEnded,
+  },
+  ref
+) {
   const id = playlistOrVideoId.trim();
   const isPlaylist = isMoodMusicPlaylistId(id);
 
   const hostRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<YTPlayer | null>(null);
   const listRef = useRef<HTMLOListElement>(null);
+  /** True once onReady fired: YouTube ignores commands before that. */
+  const readyRef = useRef(false);
+  /** play() was asked before the player was ready → start it in onReady. */
+  const pendingPlayRef = useRef(false);
+  // Read when the player is created / an event fires, so changing them never rebuilds the player.
+  const optionsRef = useRef({ autoplay, loop, controls });
+  optionsRef.current = { autoplay, loop, controls };
+  const onStatusChangeRef = useRef(onStatusChange);
+  onStatusChangeRef.current = onStatusChange;
+  const onEndedRef = useRef(onEnded);
+  onEndedRef.current = onEnded;
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      play: () => {
+        if (!readyRef.current) {
+          pendingPlayRef.current = true;
+          return;
+        }
+        try {
+          playerRef.current?.playVideo();
+        } catch (e) {
+          console.error(e);
+        }
+      },
+      pause: () => {
+        pendingPlayRef.current = false;
+        try {
+          playerRef.current?.pauseVideo();
+        } catch (e) {
+          console.error(e);
+        }
+      },
+      stop: () => {
+        pendingPlayRef.current = false;
+        try {
+          playerRef.current?.stopVideo();
+        } catch (e) {
+          console.error(e);
+        }
+        onStatusChangeRef.current?.('stopped');
+      },
+      next: () => {
+        const player = playerRef.current;
+        if (!player || !readyRef.current) return false;
+        try {
+          const list = player.getPlaylist();
+          const index = player.getPlaylistIndex();
+          if (!Array.isArray(list) || index < 0 || index >= list.length - 1) return false;
+          player.nextVideo();
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      prev: () => {
+        const player = playerRef.current;
+        if (!player || !readyRef.current) return false;
+        try {
+          const list = player.getPlaylist();
+          const index = player.getPlaylistIndex();
+          if (!Array.isArray(list) || index <= 0) return false;
+          player.previousVideo();
+          return true;
+        } catch {
+          return false;
+        }
+      },
+    }),
+    []
+  );
 
   const [apiFailed, setApiFailed] = useState(false);
   const [videoIds, setVideoIds] = useState<string[]>([]);
@@ -96,6 +210,7 @@ export default function MoodMusicPlayer({
     setCurrentIndex(-1);
     setApiFailed(false);
     setListUnavailable(false);
+    readyRef.current = false;
 
     const syncPlaylist = () => {
       const player = playerRef.current;
@@ -121,9 +236,16 @@ export default function MoodMusicPlayer({
         if (cancelled || !host) return;
         const target = document.createElement('div');
         host.appendChild(target);
+        const opts = optionsRef.current;
+        const common = {
+          autoplay: opts.autoplay ? 1 : 0,
+          loop: opts.loop ? 1 : 0,
+          controls: opts.controls ? 1 : 0,
+        };
         const playerVars: Record<string, string | number> = isPlaylist
-          ? { listType: 'playlist', list: id, autoplay: 1, loop: 1, controls: 0 }
-          : { autoplay: 1, loop: 1, playlist: id, controls: 0 };
+          ? { listType: 'playlist', list: id, ...common }
+          : // `playlist` = the same id makes a single video loop.
+            { ...common, ...(opts.loop ? { playlist: id } : {}) };
         playerRef.current = new YT.Player(target, {
           width: '100%',
           height: '100%',
@@ -132,8 +254,13 @@ export default function MoodMusicPlayer({
           events: {
             onReady: () => {
               if (cancelled) return;
+              readyRef.current = true;
               try {
-                playerRef.current?.setLoop(true);
+                playerRef.current?.setLoop(optionsRef.current.loop);
+                if (pendingPlayRef.current) {
+                  pendingPlayRef.current = false;
+                  playerRef.current?.playVideo();
+                }
               } catch {
                 /* ignore */
               }
@@ -152,8 +279,26 @@ export default function MoodMusicPlayer({
               }
             },
             // Fires on every song change → keep the highlighted row in sync.
-            onStateChange: () => {
+            onStateChange: (event: { data: number }) => {
               syncPlaylist();
+              // YouTube states: -1 unstarted, 0 ended, 1 playing, 2 paused, 3 buffering, 5 cued.
+              if (event.data === 1) onStatusChangeRef.current?.('playing');
+              else if (event.data === 2) onStatusChangeRef.current?.('paused');
+              else if (event.data === 0 && !optionsRef.current.loop) {
+                // A playlist goes on by itself; only the end of its last song is the end.
+                let isLast = true;
+                try {
+                  const list = playerRef.current?.getPlaylist();
+                  const index = playerRef.current?.getPlaylistIndex() ?? -1;
+                  if (Array.isArray(list) && list.length > 0) isLast = index >= list.length - 1;
+                } catch {
+                  /* single video */
+                }
+                if (isLast) {
+                  onStatusChangeRef.current?.('stopped');
+                  onEndedRef.current?.();
+                }
+              }
             },
             // e.g. "This video is unavailable" for a deleted playlist.
             onError: () => {
@@ -176,6 +321,7 @@ export default function MoodMusicPlayer({
         /* ignore */
       }
       playerRef.current = null;
+      readyRef.current = false;
       if (host) host.innerHTML = '';
     };
   }, [id, isPlaylist]);
@@ -242,9 +388,9 @@ export default function MoodMusicPlayer({
       <iframe
         title={title}
         width="100%"
-        height={PLAYER_HEIGHT}
+        height={fill ? undefined : PLAYER_HEIGHT}
         src={moodMusicEmbedUrl(id)}
-        className="min-h-[550px] w-full flex-1 border-0"
+        className={`w-full flex-1 border-0 ${fill ? 'h-full' : 'min-h-[550px]'}`}
         allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
         allowFullScreen
       />
@@ -255,14 +401,18 @@ export default function MoodMusicPlayer({
     <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
       <div
         ref={hostRef}
-        className="w-full min-w-0 flex-1 [&>iframe]:h-full [&>iframe]:w-full"
-        style={{ height: PLAYER_HEIGHT }}
+        className={`w-full min-w-0 flex-1 [&>iframe]:h-full [&>iframe]:w-full ${
+          fill ? 'min-h-[200px]' : ''
+        }`}
+        style={fill ? undefined : { height: PLAYER_HEIGHT }}
       />
 
       {isPlaylist ? (
         <aside
-          className="flex w-full shrink-0 flex-col border-t border-white/10 bg-black lg:w-80 lg:border-l lg:border-t-0"
-          style={{ maxHeight: PLAYER_HEIGHT }}
+          className={`flex w-full shrink-0 flex-col border-t border-white/10 bg-black ${asideWidthClass} lg:border-l lg:border-t-0 ${
+            fill ? 'max-h-[40%] lg:max-h-none' : ''
+          }`}
+          style={fill ? undefined : { maxHeight: PLAYER_HEIGHT }}
           aria-label="Songs in this playlist"
         >
           <div className="flex items-center gap-2 border-b border-white/10 px-3 py-2.5 text-white">
@@ -345,4 +495,6 @@ export default function MoodMusicPlayer({
       ) : null}
     </div>
   );
-}
+});
+
+export default MoodMusicPlayer;

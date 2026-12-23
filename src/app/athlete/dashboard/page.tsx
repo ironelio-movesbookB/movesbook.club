@@ -77,6 +77,7 @@ import NewsOGPPanel from '@/components/news/NewsOGPPanel';
 import MyMusicPanel from '@/components/music/MyMusicPanel';
 import MusicOGPPanel from '@/components/music/MusicOGPPanel';
 import MoodMusicPanel from '@/components/music/MoodMusicPanel';
+import MoodMusicScreensaver from '@/components/music/MoodMusicScreensaver';
 import PostsPanel from '@/components/posts/PostsPanel';
 import MyStaffFeedbacksPanel from '@/components/messages/MyStaffFeedbacksPanel';
 import ClubStaffMessagesPanel from '@/components/messages/ClubStaffMessagesPanel';
@@ -1070,7 +1071,7 @@ function AthleteDashboardContent() {
           )}
 
           {/* Main Content Area */}
-          <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${activeTab === 'my-page' && activeSection === 'personal-settings' ? '' : 'px-4'}`}>
+          <div data-mood-music-frame className={`flex min-h-0 min-w-0 flex-1 flex-col ${activeTab === 'my-page' && activeSection === 'personal-settings' ? '' : 'px-4'}`}>
             {activeTab === 'my-page' ? <SharingNotifications scope={{ type: 'mypage' }} /> : null}
             {activeTab === 'my-page' && (
               <div className="flex-1 flex flex-col min-h-0">
@@ -1583,6 +1584,7 @@ function AthleteDashboardContent() {
         />
       )}
 
+      <MoodMusicScreensaver />
     </div>
   );
 }
