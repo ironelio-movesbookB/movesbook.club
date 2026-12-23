@@ -1,6 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+  type CSSProperties,
+} from 'react';
 import {
   DndContext,
   closestCenter,
@@ -16,8 +23,14 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { ArrowLeft, Loader2, Menu } from 'lucide-react';
-import { moodMusicEmbedUrl } from '@/lib/music/moodMusicEmbed';
+import { Loader2, Menu } from 'lucide-react';
+import {
+  MOOD_IDLE_MINUTE_OPTIONS,
+  getMoodIdleMinutes,
+  setMoodIdleMinutes,
+  startMoodScreensaver,
+  subscribeMoodScreensaver,
+} from '@/lib/music/moodScreensaver';
 
 export type MoodMusicItem = {
   id: number;
@@ -117,16 +130,25 @@ function SortableMoodRow({
 }
 
 /**
- * Legacy PHP clubs/mood_music → clubs/show_video flow:
- * list of cream bars + thumbs; click opens full-width YouTube playlist embed.
+ * Mood Music: a musical screensaver for when the operator is away from the reception.
+ * List of cream bars + thumbs (drag to reorder, shared by everyone). Clicking a section starts
+ * the screensaver in the central frame; after the chosen idle delay the first section starts
+ * by itself. Any track of the playlist can be picked; Close returns (see MoodMusicScreensaver).
  */
 export default function MoodMusicPanel({ onClose, adminContext = false }: MoodMusicPanelProps) {
   const [items, setItems] = useState<MoodMusicItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [savingOrder, setSavingOrder] = useState(false);
-  /** Selected row → inline show_video player (legacy click behavior). */
-  const [playing, setPlaying] = useState<MoodMusicItem | null>(null);
+  const idleMinutes = useSyncExternalStore(
+    subscribeMoodScreensaver,
+    getMoodIdleMinutes,
+    () => 0
+  );
+
+  const startSection = useCallback((item: MoodMusicItem) => {
+    startMoodScreensaver({ id: item.id, title: item.title, playlistid: item.playlistid }, 'manual');
+  }, []);
 
   const getAuthToken = useCallback(() => {
     if (typeof window === 'undefined') return null;
@@ -140,11 +162,6 @@ export default function MoodMusicPanel({ onClose, adminContext = false }: MoodMu
   );
 
   const ids = useMemo(() => items.map((item) => String(item.id)), [items]);
-
-  const embedSrc = useMemo(
-    () => (playing ? moodMusicEmbedUrl(playing.playlistid) : ''),
-    [playing]
-  );
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -213,60 +230,27 @@ export default function MoodMusicPanel({ onClose, adminContext = false }: MoodMu
     [persistOrder]
   );
 
-  // —— Player view (legacy clubs/show_video) ——
-  if (playing) {
-    return (
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-gray-200 bg-[#1F2C4C] shadow-sm">
-        <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
-          <div className="flex min-w-0 items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setPlaying(null)}
-              className="inline-flex items-center gap-1 rounded px-2 py-1 text-sm text-white/90 hover:bg-white/10"
-            >
-              <ArrowLeft className="h-4 w-4" />
-              Back
-            </button>
-            <h2 className="truncate font-[Arial,Helvetica,sans-serif] text-lg font-semibold text-white">
-              {playing.title}
-            </h2>
-          </div>
-          {onClose ? (
-            <button
-              type="button"
-              onClick={onClose}
-              className="shrink-0 rounded px-2 py-1 text-sm text-white/90 hover:bg-white/10"
-            >
-              Close
-            </button>
-          ) : null}
-        </div>
-        <div className="flex min-h-0 flex-1 flex-col bg-black">
-          {embedSrc ? (
-            <iframe
-              title={playing.title}
-              width="100%"
-              height="550"
-              src={embedSrc}
-              className="min-h-[550px] w-full flex-1 border-0"
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
-              allowFullScreen
-            />
-          ) : (
-            <p className="p-8 text-center text-sm text-white/70">Missing video link.</p>
-          )}
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-gray-200 bg-[#1F2C4C] shadow-sm">
-      <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
         <h2 className="font-[Arial,Helvetica,sans-serif] text-lg font-semibold text-white">
           Mood Music
         </h2>
         <div className="flex items-center gap-3">
+          <label className="inline-flex items-center gap-2 text-xs text-white/80">
+            Auto-start after
+            <select
+              value={idleMinutes}
+              onChange={(e) => setMoodIdleMinutes(Number(e.target.value))}
+              className="rounded border border-white/20 bg-[#16213b] px-1.5 py-1 text-xs text-white"
+            >
+              {MOOD_IDLE_MINUTE_OPTIONS.map((minutes) => (
+                <option key={minutes} value={minutes}>
+                  {minutes === 0 ? 'Off' : `${minutes} min`}
+                </option>
+              ))}
+            </select>
+          </label>
           {savingOrder ? (
             <span className="inline-flex items-center gap-1 text-xs text-white/70">
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -285,6 +269,13 @@ export default function MoodMusicPanel({ onClose, adminContext = false }: MoodMu
         </div>
       </div>
 
+      <p className="border-b border-white/10 px-4 py-2 font-[Arial,Helvetica,sans-serif] text-xs text-white/70">
+        Click a section to start it now.{' '}
+        {idleMinutes > 0
+          ? `With no mouse or keyboard activity for ${idleMinutes} min, the first section starts by itself (drag a section to the top to choose it).`
+          : 'Automatic start is off on this browser.'}
+      </p>
+
       <div className="flex-1 overflow-y-auto px-4 py-5">
         {loading ? (
           <div className="flex items-center justify-center py-16 text-white/80">
@@ -300,7 +291,7 @@ export default function MoodMusicPanel({ onClose, adminContext = false }: MoodMu
             <SortableContext items={ids} strategy={verticalListSortingStrategy}>
               <div className="flex flex-col items-center">
                 {items.map((item) => (
-                  <SortableMoodRow key={item.id} item={item} onOpen={setPlaying} />
+                  <SortableMoodRow key={item.id} item={item} onOpen={startSection} />
                 ))}
               </div>
             </SortableContext>

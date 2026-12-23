@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { anyClubRowIds, ensureMusicClubSchema } from '@/lib/music/musicClubScope';
+import { resolvePublicMusicOwner } from '@/lib/music/publicMusicOwner';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,35 +17,27 @@ export async function GET(
   { params }: { params: Promise<{ userKey: string }> }
 ) {
   try {
+    await ensureMusicClubSchema();
     const { userKey: raw } = await params;
     const userKey = decodeURIComponent(raw || '').trim();
     if (!userKey) {
       return NextResponse.json({ error: 'User key required' }, { status: 400 });
     }
 
-    const owner = await prisma.user.findFirst({
-      where: {
-        OR: [{ username: userKey }, { id: userKey }],
-      },
-      select: {
-        id: true,
-        username: true,
-        userType: true,
-        superAdminId: true,
-      },
-    });
-
+    const owner = await resolvePublicMusicOwner(userKey);
     if (!owner) {
       return NextResponse.json({ error: 'Music not found' }, { status: 404 });
     }
 
     const now = new Date();
-    const isPrivileged =
-      owner.userType === 'ADMIN' || Boolean(owner.superAdminId);
+    const isPrivileged = owner.isPrivileged;
 
+    // Music for the club is for club members only — never on public My Music links.
+    const clubGroupIds = await anyClubRowIds('music_ogp_groups');
     const groups = await prisma.musicOgpGroup.findMany({
       where: {
         ...(isPrivileged ? {} : { userId: owner.id }),
+        ...(clubGroupIds.length > 0 ? { id: { notIn: clubGroupIds } } : {}),
         deletedAt: null,
         OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
       },

@@ -13,6 +13,11 @@ import {
 } from 'lucide-react';
 import { extractYouTubeVideoId } from '@/constants/tools.constants';
 import MusicPlayerSponsorsBanner from '@/components/music/MusicPlayerSponsorsBanner';
+import MoodMusicPlayer, {
+  type MoodMusicPlayerHandle,
+  type MoodMusicPlayerStatus,
+} from '@/components/music/MoodMusicPlayer';
+import { extractYouTubePlaylistId } from '@/lib/music/moodMusicEmbed';
 
 export type MusicPlayerTrack = {
   id: string;
@@ -27,7 +32,7 @@ export type MusicPlayerTrack = {
 
 type PlaybackStatus = 'idle' | 'playing' | 'paused' | 'stopped';
 
-type MediaKind = 'youtube' | 'audio' | 'tiktok' | 'vimeo' | 'external';
+type MediaKind = 'youtube-playlist' | 'youtube' | 'audio' | 'tiktok' | 'vimeo' | 'external';
 
 function extractTikTokVideoId(url: string): string | null {
   const u = (url || '').trim();
@@ -44,6 +49,8 @@ function extractVimeoVideoId(url: string): string | null {
 
 function detectMediaKind(url: string): MediaKind {
   const u = (url || '').trim();
+  // Before the single-video check: watch?v=…&list=PL… plays the whole playlist.
+  if (extractYouTubePlaylistId(u)) return 'youtube-playlist';
   if (extractYouTubeVideoId(u)) return 'youtube';
   if (extractTikTokVideoId(u)) return 'tiktok';
   if (extractVimeoVideoId(u)) return 'vimeo';
@@ -121,13 +128,18 @@ interface MusicPlayerWindowProps {
   onClose: () => void;
   /** Fired when the current track changes (open / next / prev) so callers can record listens. */
   onTrackListen?: (trackId: string) => void;
+  /** Token for the song-title lookup of YouTube playlists (no token → numbered songs). */
+  getAuthToken?: () => string | null;
 }
+
+const noAuthToken = () => null;
 
 export default function MusicPlayerWindow({
   tracks,
   initialTrackId,
   onClose,
   onTrackListen,
+  getAuthToken = noAuthToken,
 }: MusicPlayerWindowProps) {
   const initialIndex = Math.max(
     0,
@@ -137,10 +149,16 @@ export default function MusicPlayerWindow({
   const [status, setStatus] = useState<PlaybackStatus>('idle');
   const [embedKey, setEmbedKey] = useState(0);
   const [autoplayEmbed, setAutoplayEmbed] = useState(false);
+  // Triangle beside "My Playlist": hides the controls sidebar and enlarges the player.
+  const [enlarged, setEnlarged] = useState(false);
+  const trackListRef = useRef<HTMLDivElement>(null);
+
   const [playerReady, setPlayerReady] = useState(false);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  /** YouTube playlist player (song list on the right, like Mood Music). */
+  const ytPlaylistRef = useRef<MoodMusicPlayerHandle | null>(null);
   const pendingPlayRef = useRef(false);
   const mediaKindRef = useRef<MediaKind>('external');
   const lastReportedTrackIdRef = useRef<string | null>(null);
@@ -149,6 +167,27 @@ export default function MusicPlayerWindow({
 
   const playlist = tracks.length > 0 ? tracks : [];
   const current = playlist[currentIndex] ?? null;
+
+  // Only the song list scrolls: keep the current track visible in it, also when the list
+  // is resized (sidebar hidden / enlarged, banner height changes).
+  useEffect(() => {
+    const list = trackListRef.current;
+    if (!list) return;
+    const keepCurrentVisible = () => {
+      const item = list.querySelector<HTMLElement>(`[data-track-index="${currentIndex}"]`);
+      if (!item) return;
+      const top = item.offsetTop - list.offsetTop;
+      if (top < list.scrollTop) list.scrollTop = top;
+      else if (top + item.offsetHeight > list.scrollTop + list.clientHeight)
+        list.scrollTop = top + item.offsetHeight - list.clientHeight;
+    };
+    keepCurrentVisible();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(keepCurrentVisible);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [currentIndex, playlist.length]);
+
   const mediaKind = current ? detectMediaKind(current.url) : 'external';
   mediaKindRef.current = mediaKind;
 
@@ -165,6 +204,7 @@ export default function MusicPlayerWindow({
     current?.artist || current?.siteName || current?.creatorUsername || current?.description || '';
 
   const ytId = current ? extractYouTubeVideoId(current.url) : null;
+  const ytPlaylistId = current ? extractYouTubePlaylistId(current.url) : null;
   const tiktokId = current ? extractTikTokVideoId(current.url) : null;
   const vimeoId = current ? extractVimeoVideoId(current.url) : null;
 
@@ -178,6 +218,10 @@ export default function MusicPlayerWindow({
   const sendPlay = useCallback(() => {
     const kind = mediaKindRef.current;
     const iframe = iframeRef.current;
+    if (kind === 'youtube-playlist') {
+      ytPlaylistRef.current?.play();
+      return;
+    }
     if (kind === 'youtube') {
       postYouTubeCommand(iframe, 'playVideo');
       return;
@@ -195,6 +239,10 @@ export default function MusicPlayerWindow({
   const sendPause = useCallback(() => {
     const kind = mediaKindRef.current;
     const iframe = iframeRef.current;
+    if (kind === 'youtube-playlist') {
+      ytPlaylistRef.current?.pause();
+      return;
+    }
     if (kind === 'youtube') {
       postYouTubeCommand(iframe, 'pauseVideo');
       return;
@@ -212,6 +260,10 @@ export default function MusicPlayerWindow({
   const sendStop = useCallback(() => {
     const kind = mediaKindRef.current;
     const iframe = iframeRef.current;
+    if (kind === 'youtube-playlist') {
+      ytPlaylistRef.current?.stop();
+      return;
+    }
     if (kind === 'youtube') {
       postYouTubeCommand(iframe, 'stopVideo');
       return;
@@ -290,6 +342,8 @@ export default function MusicPlayerWindow({
   // Listen for TikTok / YouTube player events to sync UI status
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
+      // The playlist player reports through its own callbacks (handlePlaylistStatus).
+      if (mediaKindRef.current === 'youtube-playlist') return;
       const data = event.data;
 
       // TikTok player kit
@@ -406,8 +460,26 @@ export default function MusicPlayerWindow({
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
+  /** Status from the YouTube playlist player (also when a song is clicked in its list). */
+  const handlePlaylistStatus = useCallback((next: MoodMusicPlayerStatus) => {
+    setStatus(next);
+  }, []);
+
+  /** Last song of the YouTube playlist finished → go on with the next track of My Music. */
+  const handlePlaylistEnded = useCallback(() => {
+    if (playlist.length > 1) loadTrackAt(currentIndex + 1, true);
+    else setStatus('stopped');
+  }, [playlist.length, currentIndex, loadTrackAt]);
+
   const handlePlay = useCallback(() => {
     if (!current) return;
+
+    if (mediaKind === 'youtube-playlist') {
+      // The player keeps the song it is on; it starts by itself once ready.
+      ytPlaylistRef.current?.play();
+      setStatus('playing');
+      return;
+    }
 
     if (mediaKind === 'audio') {
       const audio = audioRef.current ?? new Audio(current.url);
@@ -453,6 +525,12 @@ export default function MusicPlayerWindow({
 
   const handleStop = useCallback(() => {
     pendingPlayRef.current = false;
+    if (mediaKind === 'youtube-playlist') {
+      // No remount: that would send the playlist back to its first song.
+      ytPlaylistRef.current?.stop();
+      setStatus('stopped');
+      return;
+    }
     if (mediaKind === 'audio') {
       stopAudio();
       setStatus('stopped');
@@ -468,6 +546,8 @@ export default function MusicPlayerWindow({
 
   const handlePrev = useCallback(() => {
     if (playlist.length === 0) return;
+    // Inside a YouTube playlist: previous song; on its first song: previous track.
+    if (mediaKind === 'youtube-playlist' && ytPlaylistRef.current?.prev()) return;
     if (mediaKind === 'audio' && audioRef.current && audioRef.current.currentTime > 3) {
       audioRef.current.currentTime = 0;
       return;
@@ -483,8 +563,10 @@ export default function MusicPlayerWindow({
 
   const handleNext = useCallback(() => {
     if (playlist.length === 0) return;
+    // Inside a YouTube playlist: next song; on its last song: next track.
+    if (mediaKind === 'youtube-playlist' && ytPlaylistRef.current?.next()) return;
     loadTrackAt(currentIndex + 1, status === 'playing');
-  }, [playlist.length, currentIndex, status, loadTrackAt]);
+  }, [playlist.length, mediaKind, currentIndex, status, loadTrackAt]);
 
   const controls: {
     key: string;
@@ -558,7 +640,9 @@ export default function MusicPlayerWindow({
       onClick={onClose}
     >
       <div
-        className="relative flex w-full max-w-5xl max-h-[92vh] flex-col overflow-hidden rounded-sm border border-white/40 bg-[#152038] text-white shadow-2xl"
+        className={`relative flex w-full flex-col overflow-hidden rounded-sm border border-white/40 bg-[#152038] text-white shadow-2xl ${
+          enlarged ? 'max-w-[min(96vw,1400px)] max-h-[96vh]' : 'max-w-5xl max-h-[92vh]'
+        }`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-3 border-b border-white/25 px-4 py-3">
@@ -578,7 +662,11 @@ export default function MusicPlayerWindow({
         </div>
 
         <div className="flex min-h-0 flex-1">
-          <aside className="flex w-[88px] shrink-0 flex-col items-center gap-3 border-r border-white/25 px-2 py-4">
+          <aside
+            id="music-player-sidebar"
+            hidden={enlarged}
+            className={`${enlarged ? 'hidden' : 'flex'} w-[88px] shrink-0 flex-col items-center gap-3 border-r border-white/25 px-2 py-4`}
+          >
             <div className="flex w-full flex-col gap-2">
               <div className="aspect-square w-full overflow-hidden rounded-sm border border-amber-500/50 bg-black">
                 {current?.image ? (
@@ -643,12 +731,37 @@ export default function MusicPlayerWindow({
           </aside>
 
           <div className="flex min-w-0 flex-1 flex-col">
-            <div className="border-b border-white/25 px-4 py-2">
+            <div className="flex items-center gap-2 border-b border-white/25 px-3 py-2">
+              <button
+                type="button"
+                onClick={() => setEnlarged((v) => !v)}
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded transition-colors hover:bg-white/10"
+                aria-controls="music-player-sidebar"
+                aria-expanded={!enlarged}
+                aria-label={enlarged ? 'Show sidebar' : 'Hide sidebar and enlarge'}
+                title={enlarged ? 'Show sidebar' : 'Hide sidebar and enlarge'}
+              >
+                {/* White triangle with an orange edge: points left = hide, right = show again. */}
+                <svg
+                  viewBox="0 0 24 24"
+                  className={`h-5 w-5 transition-transform ${enlarged ? '' : 'rotate-180'}`}
+                  aria-hidden
+                >
+                  <polygon
+                    points="6,3 20,12 6,21"
+                    fill="#ffffff"
+                    stroke="#f59e0b"
+                    strokeWidth="2.5"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </button>
               <h3 className="text-sm font-semibold tracking-wide">My Playlist</h3>
             </div>
 
-            <div className="min-h-0 flex-1 overflow-y-auto p-3">
-              <div className="mb-3 flex flex-col gap-1 border border-white/30 bg-[#1a2744] p-3 sm:flex-row sm:items-center sm:justify-between">
+            {/* Title + player stay fixed; only the song list below scrolls. */}
+            <div className="flex min-h-0 flex-1 flex-col p-3">
+              <div className="mb-3 flex shrink-0 flex-col gap-1 border border-white/30 bg-[#1a2744] p-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0">
                   <p className="truncate text-sm font-medium" title={displayTitle}>
                     {displayTitle}
@@ -672,8 +785,29 @@ export default function MusicPlayerWindow({
                 ) : null}
               </div>
 
-              <div className="mb-3 aspect-video w-full overflow-hidden rounded-sm border border-white/30 bg-black">
-                {mediaKind === 'audio' ? (
+              <div
+                className={`mb-3 aspect-video w-full shrink-0 overflow-hidden rounded-sm border border-white/30 bg-black ${
+                  enlarged ? 'max-h-[50vh]' : 'max-h-[44vh]'
+                }`}
+              >
+                {mediaKind === 'youtube-playlist' && ytPlaylistId ? (
+                  <div className="flex h-full w-full">
+                    <MoodMusicPlayer
+                      key={`${current?.id}-${embedKey}`}
+                      ref={ytPlaylistRef}
+                      playlistOrVideoId={ytPlaylistId}
+                      title={displayTitle}
+                      getAuthToken={getAuthToken}
+                      fill
+                      autoplay={autoplayEmbed}
+                      loop={false}
+                      controls
+                      asideWidthClass="lg:w-64"
+                      onStatusChange={handlePlaylistStatus}
+                      onEnded={handlePlaylistEnded}
+                    />
+                  </div>
+                ) : mediaKind === 'audio' ? (
                   <div className="flex h-full flex-col items-center justify-center gap-3 p-4">
                     {current?.image ? (
                       // eslint-disable-next-line @next/next/no-img-element
@@ -721,15 +855,22 @@ export default function MusicPlayerWindow({
                 )}
               </div>
 
+              <div
+                ref={trackListRef}
+                className="min-h-[120px] flex-1 overflow-y-auto"
+                aria-label="Songs in the playlist"
+                role="region"
+              >
               <ul className="divide-y divide-white/10 border border-white/30">
                 {playlist.map((track, i) => {
                   const isCurrent = i === currentIndex;
                   const label = track.title || track.url;
                   return (
-                    <li key={track.id}>
+                    <li key={track.id} data-track-index={i}>
                       <button
                         type="button"
                         onClick={() => loadTrackAt(i, true)}
+                        aria-current={isCurrent ? 'true' : undefined}
                         className={`flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors ${
                           isCurrent
                             ? 'bg-amber-400/15 text-amber-100'
@@ -774,6 +915,7 @@ export default function MusicPlayerWindow({
                   </li>
                 ) : null}
               </ul>
+              </div>
             </div>
           </div>
 

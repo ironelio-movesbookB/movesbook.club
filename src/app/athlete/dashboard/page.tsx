@@ -77,6 +77,7 @@ import NewsOGPPanel from '@/components/news/NewsOGPPanel';
 import MyMusicPanel from '@/components/music/MyMusicPanel';
 import MusicOGPPanel from '@/components/music/MusicOGPPanel';
 import MoodMusicPanel from '@/components/music/MoodMusicPanel';
+import MoodMusicScreensaver from '@/components/music/MoodMusicScreensaver';
 import PostsPanel from '@/components/posts/PostsPanel';
 import MyStaffFeedbacksPanel from '@/components/messages/MyStaffFeedbacksPanel';
 import ClubStaffMessagesPanel from '@/components/messages/ClubStaffMessagesPanel';
@@ -115,7 +116,9 @@ type AthleteClubMainPanel =
   | 'club-global-news'
   | 'club-movesbook-news'
   | 'club-movesbook-archive-news'
-  | 'mood-music';
+  | 'mood-music'
+  | 'club-music-tracked'
+  | 'club-og-music';
 
 function heroBannerStripBgUrl(p: AthleteLegacyBannerProfile | null): string {
   return getHeroBannerDisplayUrl(p);
@@ -162,6 +165,7 @@ function AthleteDashboardContent() {
     | 'posts'
     | 'music'
     | 'music-editor'
+    | 'mood-music'
     | 'registration-info'
     | 'contact-activities'
     | 'staff-feedbacks'
@@ -182,6 +186,8 @@ function AthleteDashboardContent() {
   } = useDisplayLayoutOptions();
   const [newsExpanded, setNewsExpanded] = useState(false);
   const [musicExpanded, setMusicExpanded] = useState(false);
+  /** My Club → Music for the club panels: expand / reduce (separate from My Page music). */
+  const [clubMusicExpanded, setClubMusicExpanded] = useState(false);
   const [clubAddSongsOgpOpen, setClubAddSongsOgpOpen] = useState(false);
   const [clubAddSongsOgpExpanded, setClubAddSongsOgpExpanded] = useState(false);
   const showLegacyButtonBars = false;
@@ -320,6 +326,7 @@ function AthleteDashboardContent() {
     setClubChatOpen(false);
     setClubAddSongsOgpOpen(false);
     setClubAddSongsOgpExpanded(false);
+    setClubMusicExpanded(false);
     setClubMainPanel(panel);
   }, []);
 
@@ -1025,28 +1032,30 @@ function AthleteDashboardContent() {
                 }}
                 onMyClubClick={() => setActiveTab('my-entity')}
                 onClubChatClick={handleClubChatClick}
-                onClubAddSongsPlaylistsClick={() => {
-                  // Same as navbar "Add Songs" → Music OGP editor
-                  setActiveTab('my-page');
-                  setClubChatOpen(false);
-                  setClubAddSongsOgpOpen(false);
-                  setClubAddSongsOgpExpanded(false);
-                  setClubMainPanel('default');
-                  setActiveSection('music-editor');
-                  setMusicExpanded(false);
-                }}
+                // My Club → Music for the club: music of the selected club (admin/staff add, members listen)
+                onClubMusicTrackedClick={() => openClubNewsPanel('club-music-tracked')}
                 onSuggestMovesbookClick={() => router.push('/users/notification_by_promocode')}
-                onClubMusicPanelClick={() => {
-                  // Same as navbar "Music Panel" → My Music panel
+                onClubOgMusicPanelClick={() => openClubNewsPanel('club-og-music')}
+                onClubMoodMusicClick={() => openClubNewsPanel('mood-music')}
+                // My Page → My Music (same three items as admin Music section)
+                onMyMusicTrackedClick={() => {
                   setActiveTab('my-page');
-                  setClubChatOpen(false);
-                  setClubAddSongsOgpOpen(false);
-                  setClubAddSongsOgpExpanded(false);
                   setClubMainPanel('default');
                   setActiveSection('music');
                   setMusicExpanded(false);
                 }}
-                onClubMoodMusicClick={() => openClubNewsPanel('mood-music')}
+                onMyOgMusicPanelClick={() => {
+                  setActiveTab('my-page');
+                  setClubMainPanel('default');
+                  setActiveSection('music-editor');
+                  setMusicExpanded(false);
+                }}
+                onMyMoodPanelClick={() => {
+                  setActiveTab('my-page');
+                  setClubMainPanel('default');
+                  setActiveSection('mood-music');
+                  setMusicExpanded(false);
+                }}
                 onClubMovesbookArchiveNewsSectionClick={() =>
                   openClubNewsPanel('club-movesbook-archive-news')
                 }
@@ -1062,7 +1071,7 @@ function AthleteDashboardContent() {
           )}
 
           {/* Main Content Area */}
-          <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${activeTab === 'my-page' && activeSection === 'personal-settings' ? '' : 'px-4'}`}>
+          <div data-mood-music-frame className={`flex min-h-0 min-w-0 flex-1 flex-col ${activeTab === 'my-page' && activeSection === 'personal-settings' ? '' : 'px-4'}`}>
             {activeTab === 'my-page' ? <SharingNotifications scope={{ type: 'mypage' }} /> : null}
             {activeTab === 'my-page' && (
               <div className="flex-1 flex flex-col min-h-0">
@@ -1151,6 +1160,11 @@ function AthleteDashboardContent() {
                       isExpanded={musicExpanded}
                       onExpandReduce={() => setMusicExpanded((prev) => !prev)}
                     />
+                  </div>
+                )}
+                {activeSection === 'mood-music' && (
+                  <div className="flex-1 flex flex-col min-h-0">
+                    <MoodMusicPanel onClose={() => setActiveSection('overview')} />
                   </div>
                 )}
                 {activeSection === 'posts' && (
@@ -1309,6 +1323,37 @@ function AthleteDashboardContent() {
               ) : clubMainPanel === 'mood-music' ? (
                 <div className="flex min-h-0 flex-1 flex-col">
                   <MoodMusicPanel onClose={() => setClubMainPanel('default')} />
+                </div>
+              ) : clubMainPanel === 'club-music-tracked' || clubMainPanel === 'club-og-music' ? (
+                <div className="flex min-h-0 flex-1 flex-col">
+                  {selectedClubId ?? myClubs[0]?.id ? (
+                    // Same panels as admin Music → Music Tracked / OG Music panel, scoped to the club.
+                    clubMainPanel === 'club-og-music' ? (
+                      <MusicOGPPanel
+                        key={`club-og-music-${selectedClubId ?? myClubs[0]?.id}`}
+                        clubId={selectedClubId ?? myClubs[0]?.id}
+                        onClose={() => setClubMainPanel('default')}
+                        embedded
+                        isExpanded={clubMusicExpanded}
+                        onExpandReduce={() => setClubMusicExpanded((prev) => !prev)}
+                      />
+                    ) : (
+                      <MyMusicPanel
+                        key={`club-music-tracked-${selectedClubId ?? myClubs[0]?.id}`}
+                        clubId={selectedClubId ?? myClubs[0]?.id}
+                        onClose={() => setClubMainPanel('default')}
+                        embedded
+                        isExpanded={clubMusicExpanded}
+                        onExpandReduce={() => setClubMusicExpanded((prev) => !prev)}
+                      />
+                    )
+                  ) : (
+                    <div className="rounded-lg border bg-white p-6 shadow-sm">
+                      <p className="py-12 text-center text-sm text-gray-600">
+                        Select a club under My clubs to listen to its music.
+                      </p>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="bg-white rounded-lg shadow-sm border p-8 pt-12 flex-1 flex items-start justify-center">
@@ -1539,6 +1584,7 @@ function AthleteDashboardContent() {
         />
       )}
 
+      <MoodMusicScreensaver />
     </div>
   );
 }

@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuthForNews } from '../auth';
+import {
+  readClubMusicSettings,
+  resolveMusicScope,
+  writeClubMusicSettings,
+} from '@/lib/music/musicClubScope';
 
 function parseTopicOrder(raw: string | null | undefined): string[] {
   if (!raw) return [];
@@ -99,6 +104,12 @@ export async function GET(request: NextRequest) {
   if (auth instanceof NextResponse) return auth;
   const { userId } = auth;
 
+  const scope = await resolveMusicScope(request, userId);
+  if (scope instanceof NextResponse) return scope;
+  if (scope.kind === 'club') {
+    return NextResponse.json(await readClubMusicSettings(scope.clubId));
+  }
+
   try {
     const settings = await prisma.userSettings.findUnique({
       where: { userId },
@@ -127,6 +138,14 @@ export async function PUT(request: NextRequest) {
     const genreOrder = sanitizeGenreOrder(body?.genreOrder);
     const hiddenTopics = sanitizeHiddenTopics(body?.hiddenTopics);
     const hiddenGenres = sanitizeGenreOrder(body?.hiddenGenres);
+
+    const scope = await resolveMusicScope(request, userId, { requireManage: true });
+    if (scope instanceof NextResponse) return scope;
+    if (scope.kind === 'club') {
+      const saved = { order: sanitizedOrder, genreOrder, hiddenTopics, hiddenGenres };
+      await writeClubMusicSettings(scope.clubId, saved);
+      return NextResponse.json(saved);
+    }
 
     const existing = await prisma.userSettings.findUnique({
       where: { userId },

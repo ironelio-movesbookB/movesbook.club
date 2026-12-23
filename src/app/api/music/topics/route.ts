@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuthForNews, requireAuthWithUser, getSuperAdminUserIds } from '../auth';
+import {
+  createClubMusicTopic,
+  listClubMusicTopics,
+  resolveMusicScope,
+} from '@/lib/music/musicClubScope';
 
 /** Music has no built-in default topics; users create them via POST. */
 const DEFAULT_TOPIC_NAMES: string[] = [];
@@ -9,6 +14,19 @@ export async function GET(request: NextRequest) {
   const auth = await requireAuthWithUser(request);
   if (auth instanceof NextResponse) return auth;
   const { userId, isSuperAdmin } = auth;
+
+  const scope = await resolveMusicScope(request, userId);
+  if (scope instanceof NextResponse) return scope;
+  if (scope.kind === 'club') {
+    // Music for the club: topics belong to the club (shared by admin + staff).
+    return NextResponse.json({
+      defaultTopicNames: DEFAULT_TOPIC_NAMES,
+      customTopics: await listClubMusicTopics(scope.clubId),
+      topicNamesCreatedBySuperAdmin: [],
+      topicNamesCreatedByNormalUsers: [],
+      userInsertedTopics: [],
+    });
+  }
 
   try {
     // Super admin: show all custom topics. Normal user: default + topics by super admins + topics by self.
@@ -77,6 +95,15 @@ export async function POST(request: NextRequest) {
     const name = typeof body.name === 'string' ? body.name.trim() : '';
     if (!name) {
       return NextResponse.json({ error: 'Topic name is required' }, { status: 400 });
+    }
+    const scope = await resolveMusicScope(request, userId, { requireManage: true });
+    if (scope instanceof NextResponse) return scope;
+    if (scope.kind === 'club') {
+      const created = await createClubMusicTopic(scope.clubId, userId, name.slice(0, 191));
+      if (created === 'exists') {
+        return NextResponse.json({ error: 'A topic with this name already exists' }, { status: 409 });
+      }
+      return NextResponse.json(created);
     }
     const count = await prisma.userMusicTopic.count({ where: { userId } });
     const created = await prisma.userMusicTopic.create({

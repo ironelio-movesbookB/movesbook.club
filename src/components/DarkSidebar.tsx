@@ -283,12 +283,18 @@ interface DarkSidebarProps {
   onMyFeedbacksStaffClick?: () => void;
   /** Messages → Feedbacks with Club\Team (mine) / with Members (manage) — swap center section */
   onOrgFeedbacksClick?: (scope: 'mine' | 'manage') => void;
-  /** My Club → Music for the club → Add songs & playlists (same as navbar "Add Songs") */
-  onClubAddSongsPlaylistsClick?: () => void;
-  /** My Club → Music for the club → Music Panel (same as navbar "Music Panel") */
-  onClubMusicPanelClick?: () => void;
+  /** My Club → Music for the club → Music Tracked (the club's music, as admin "Music Tracked") */
+  onClubMusicTrackedClick?: () => void;
+  /** My Club → Music for the club → OG Music panel (club admin / staff edit, as admin "OG Music panel") */
+  onClubOgMusicPanelClick?: () => void;
   /** My Club → Music for the club → Mood Music (legacy clubs/mood_music) */
   onClubMoodMusicClick?: () => void;
+  /** My Page → My Music → Music Tracked (personal My Music panel, as admin "Music Tracked") */
+  onMyMusicTrackedClick?: () => void;
+  /** My Page → My Music → OG Music panel (personal music OGP editor, as admin "OG Music panel") */
+  onMyOgMusicPanelClick?: () => void;
+  /** My Page → My Music → Mood Panel (Mood Music, as admin "Mood Panel") */
+  onMyMoodPanelClick?: () => void;
   /** General settings → Identification devices (card readers list in dashboard) */
   onIdentificationDevicesClick?: () => void;
   /** General settings → Access of outcome settings (dashboard panel) */
@@ -371,9 +377,12 @@ export default function DarkSidebar({
   onContactActivitiesClick,
   onMyFeedbacksStaffClick,
   onOrgFeedbacksClick,
-  onClubAddSongsPlaylistsClick,
-  onClubMusicPanelClick,
+  onClubMusicTrackedClick,
+  onClubOgMusicPanelClick,
   onClubMoodMusicClick,
+  onMyMusicTrackedClick,
+  onMyOgMusicPanelClick,
+  onMyMoodPanelClick,
   onIdentificationDevicesClick,
   onAccessOutcomeSettingsClick,
   onSuggestMovesbookClick,
@@ -757,6 +766,9 @@ export default function DarkSidebar({
   const [clubNewsOpen, setClubNewsOpen] = useState(false);
   const [myPageNewsOpen, setMyPageNewsOpen] = useState(false);
   const [musicForClubOpen, setMusicForClubOpen] = useState(false);
+  const [myMusicOpen, setMyMusicOpen] = useState(false);
+  /** null = unknown yet; club admin / staff may add club music, members only listen. */
+  const [clubMusicCanManage, setClubMusicCanManage] = useState<boolean | null>(null);
   const [clubInternetLinksOpen, setClubInternetLinksOpen] = useState(false);
   const [clubInternetMyClubsOpen, setClubInternetMyClubsOpen] = useState(true);
   const [clubInternetSocialSitesOpen, setClubInternetSocialSitesOpen] = useState(false);
@@ -1159,6 +1171,33 @@ export default function DarkSidebar({
     userType,
     displaySelectedClub as { id?: string; adminId?: string; admin?: { id?: string } } | null,
   );
+  const clubIdForMusic =
+    displaySelectedClub && typeof (displaySelectedClub as { id?: unknown }).id === 'string'
+      ? (displaySelectedClub as { id: string }).id
+      : null;
+
+  // Music for the club: ask the server (admin / staff / member) when the submenu opens.
+  useEffect(() => {
+    if (!musicForClubOpen || !clubIdForMusic) return;
+    let cancelled = false;
+    setClubMusicCanManage(null);
+    const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+    fetch(`/api/clubs/${encodeURIComponent(clubIdForMusic)}/music/access`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      cache: 'no-store',
+    })
+      .then((r) => (r.ok ? r.json() : { canManage: false }))
+      .then((d: { canManage?: boolean }) => {
+        if (!cancelled) setClubMusicCanManage(d.canManage === true);
+      })
+      .catch(() => {
+        if (!cancelled) setClubMusicCanManage(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [musicForClubOpen, clubIdForMusic]);
+
   const movesbookWebsiteHref = clubWebsiteDisplayUrl(
     displaySelectedClub ? (displaySelectedClub as { id: string }).id : null
   );
@@ -2320,13 +2359,52 @@ export default function DarkSidebar({
               <ChevronDown className="w-4 h-4 opacity-80" />
             </button>
 
-            <button className="w-full bg-teal-800 hover:bg-teal-700 text-white py-3 px-4 flex items-center justify-between transition-colors border-b border-teal-700">
-              <div className="flex items-center gap-3">
-                <Music className="w-5 h-5" />
-                <span>My Music</span>
-              </div>
-              <ChevronDown className="w-4 h-4 opacity-80" />
-            </button>
+            <div className="w-full border-b border-teal-700">
+              <button
+                type="button"
+                onClick={() => setMyMusicOpen((v) => !v)}
+                aria-expanded={myMusicOpen}
+                className="flex w-full items-center justify-between bg-teal-800 py-3 px-4 text-white transition-colors hover:bg-teal-700"
+              >
+                <div className="flex items-center gap-3">
+                  <Music className="h-5 w-5 shrink-0" />
+                  <span>My Music</span>
+                </div>
+                <ChevronDown
+                  className={`h-4 w-4 shrink-0 opacity-80 transition-transform duration-200 ${
+                    myMusicOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+              {myMusicOpen && (
+                <div className="bg-[#4a4a4a] text-white">
+                  <button
+                    type="button"
+                    onClick={() => onMyMusicTrackedClick?.()}
+                    className="flex w-full items-center gap-2.5 border-b border-gray-500/60 px-4 py-2.5 text-left text-[12px] font-normal text-white transition-colors hover:bg-[#555]"
+                  >
+                    <Music className="h-4 w-4 shrink-0 opacity-95" strokeWidth={2} aria-hidden />
+                    <span className="min-w-0 leading-snug">Music Tracked</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onMyOgMusicPanelClick?.()}
+                    className="flex w-full items-center gap-2.5 border-b border-gray-500/60 px-4 py-2.5 text-left text-[12px] font-normal text-white transition-colors hover:bg-[#555]"
+                  >
+                    <Music className="h-4 w-4 shrink-0 opacity-95" strokeWidth={2} aria-hidden />
+                    <span className="min-w-0 leading-snug">OG Music panel</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onMyMoodPanelClick?.()}
+                    className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-[12px] font-normal text-white transition-colors hover:bg-[#555]"
+                  >
+                    <Music className="h-4 w-4 shrink-0 opacity-95" strokeWidth={2} aria-hidden />
+                    <span className="min-w-0 leading-snug">Mood Panel</span>
+                  </button>
+                </div>
+              )}
+            </div>
 
             <div className="border-b border-teal-700">
               <div className="flex w-full items-stretch bg-teal-800 text-white">
@@ -2927,22 +3005,26 @@ export default function DarkSidebar({
                   </button>
                   {musicForClubOpen && (
                     <div className="bg-[#4a4a4a] text-white">
+                      {/* Same items as the admin Music menu: Music Tracked (everyone in the club
+                          listens) + OG Music panel (club admin / staff only; API enforces it too). */}
                       <button
                         type="button"
-                        onClick={() => onClubAddSongsPlaylistsClick?.()}
+                        onClick={() => onClubMusicTrackedClick?.()}
                         className="flex w-full items-center gap-2.5 border-b border-gray-500/60 px-3 py-2.5 text-left text-[12px] font-normal text-white transition-colors hover:bg-[#555]"
                       >
-                        <Users className="h-4 w-4 shrink-0 opacity-95" strokeWidth={2} aria-hidden />
-                        <span className="min-w-0 leading-snug">Add songs & playlists</span>
+                        <Music className="h-4 w-4 shrink-0 opacity-95" strokeWidth={2} aria-hidden />
+                        <span className="min-w-0 leading-snug">Music Tracked</span>
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => onClubMusicPanelClick?.()}
-                        className="flex w-full items-center gap-2.5 border-b border-gray-500/60 px-3 py-2.5 text-left text-[12px] font-normal text-white transition-colors hover:bg-[#555]"
-                      >
-                        <Users className="h-4 w-4 shrink-0 opacity-95" strokeWidth={2} aria-hidden />
-                        <span className="min-w-0 leading-snug">Music Panel</span>
-                      </button>
+                      {clubMusicCanManage ? (
+                        <button
+                          type="button"
+                          onClick={() => onClubOgMusicPanelClick?.()}
+                          className="flex w-full items-center gap-2.5 border-b border-gray-500/60 px-3 py-2.5 text-left text-[12px] font-normal text-white transition-colors hover:bg-[#555]"
+                        >
+                          <Music className="h-4 w-4 shrink-0 opacity-95" strokeWidth={2} aria-hidden />
+                          <span className="min-w-0 leading-snug">OG Music panel</span>
+                        </button>
+                      ) : null}
                       <button
                         type="button"
                         onClick={() => onClubMoodMusicClick?.()}

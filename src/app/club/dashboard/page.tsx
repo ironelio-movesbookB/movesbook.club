@@ -18,6 +18,8 @@ import ClubSharedNewsPanel from '@/components/club/ClubSharedNewsPanel';
 import ClubMovesbookNewsPanel from '@/components/club/ClubMovesbookNewsPanel';
 import ClubExerciseOgpLibraryPanel from '@/components/club/ClubExerciseOgpLibraryPanel';
 import MoodMusicPanel from '@/components/music/MoodMusicPanel';
+import MyMusicPanel from '@/components/music/MyMusicPanel';
+import MusicOGPPanel from '@/components/music/MusicOGPPanel';
 import NotificationByPromocodeDashboardView from '@/components/promocodes/NotificationByPromocodeDashboard';
 import {
   getClubMyPageDisplayName,
@@ -51,6 +53,9 @@ function ClubDashboardContent() {
   const [clubAddSongsOgpOpen, setClubAddSongsOgpOpen] = useState(false);
   const [clubAddSongsOgpExpanded, setClubAddSongsOgpExpanded] = useState(false);
   const [myPageOgpExpanded, setMyPageOgpExpanded] = useState(false);
+  const [myPageMusicExpanded, setMyPageMusicExpanded] = useState(false);
+  /** My Club → Music for the club panels: expand / reduce (separate from My Page music). */
+  const [clubMusicExpanded, setClubMusicExpanded] = useState(false);
   const [clubMainPanel, setClubMainPanel] = useState<
     | 'default'
     | 'identification-devices'
@@ -69,6 +74,8 @@ function ClubDashboardContent() {
     | 'club-exercise-ogp-library'
     | 'mb-news'
     | 'mood-music'
+    | 'club-music-tracked'
+    | 'club-og-music'
   >('default');
   const [clubTopicId, setClubTopicId] = useState<string | null>(null);
 
@@ -118,6 +125,9 @@ function ClubDashboardContent() {
   useEffect(() => {
     if (myPageNewsPanel !== 'ogp-news') {
       setMyPageOgpExpanded(false);
+    }
+    if (myPageNewsPanel !== 'music-tracked' && myPageNewsPanel !== 'og-music') {
+      setMyPageMusicExpanded(false);
     }
   }, [myPageNewsPanel]);
 
@@ -255,6 +265,16 @@ function ClubDashboardContent() {
       setClubMainPanel('mood-music');
       router.replace('/club/dashboard', { scroll: false });
     }
+    if (panel === 'club-music-tracked' || panel === 'club-og-music') {
+      writeClubWorkspaceTab('my-entity');
+      setMyPageNewsPanel(null);
+      setShowWorkoutSection(false);
+      setClubAddSongsOgpOpen(false);
+      setClubAddSongsOgpExpanded(false);
+      setClubMusicExpanded(false);
+      setClubMainPanel(panel);
+      router.replace('/club/dashboard', { scroll: false });
+    }
     if (panel === 'bacheca') {
       const queryClubId = searchParams?.get('clubId');
       if (queryClubId) {
@@ -339,6 +359,41 @@ function ClubDashboardContent() {
           title="My News"
           onClose={() => setMyPageNewsPanel(null)}
         />
+      </div>
+    );
+  }
+
+  // My Page → My Music (same three panels as admin Music: Tracked / OG Music / Mood)
+  if (dashboardShellActiveTab === 'my-page' && myPageNewsPanel === 'music-tracked') {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col py-4">
+        <MyMusicPanel
+          onClose={() => setMyPageNewsPanel(null)}
+          embedded
+          isExpanded={myPageMusicExpanded}
+          onExpandReduce={() => setMyPageMusicExpanded((prev) => !prev)}
+        />
+      </div>
+    );
+  }
+
+  if (dashboardShellActiveTab === 'my-page' && myPageNewsPanel === 'og-music') {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col py-4">
+        <MusicOGPPanel
+          onClose={() => setMyPageNewsPanel(null)}
+          embedded
+          isExpanded={myPageMusicExpanded}
+          onExpandReduce={() => setMyPageMusicExpanded((prev) => !prev)}
+        />
+      </div>
+    );
+  }
+
+  if (dashboardShellActiveTab === 'my-page' && myPageNewsPanel === 'mood-music') {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <MoodMusicPanel onClose={() => setMyPageNewsPanel(null)} />
       </div>
     );
   }
@@ -540,6 +595,39 @@ function ClubDashboardContent() {
       ) : !clubAddSongsOgpOpen && !showWorkoutSection && clubMainPanel === 'mood-music' ? (
         <div className="flex min-h-0 flex-1 flex-col">
           <MoodMusicPanel onClose={() => setClubMainPanel('default')} />
+        </div>
+      ) : !clubAddSongsOgpOpen &&
+        !showWorkoutSection &&
+        (clubMainPanel === 'club-music-tracked' || clubMainPanel === 'club-og-music') ? (
+        <div className="flex min-h-0 flex-1 flex-col">
+          {selectedClubId ?? activeClub?.id ? (
+            // Same panels as admin Music → Music Tracked / OG Music panel, scoped to the club.
+            clubMainPanel === 'club-og-music' ? (
+              <MusicOGPPanel
+                key={`club-og-music-${selectedClubId ?? activeClub?.id}`}
+                clubId={selectedClubId ?? activeClub?.id}
+                onClose={() => setClubMainPanel('default')}
+                embedded
+                isExpanded={clubMusicExpanded}
+                onExpandReduce={() => setClubMusicExpanded((prev) => !prev)}
+              />
+            ) : (
+              <MyMusicPanel
+                key={`club-music-tracked-${selectedClubId ?? activeClub?.id}`}
+                clubId={selectedClubId ?? activeClub?.id}
+                onClose={() => setClubMainPanel('default')}
+                embedded
+                isExpanded={clubMusicExpanded}
+                onExpandReduce={() => setClubMusicExpanded((prev) => !prev)}
+              />
+            )
+          ) : (
+            <div className="rounded-lg border bg-white p-6 shadow-sm">
+              <p className="py-12 text-center text-sm text-gray-600">
+                Select a club under My clubs to open its music.
+              </p>
+            </div>
+          )}
         </div>
       ) : !clubAddSongsOgpOpen && !showWorkoutSection ? (
         <div className="bg-white rounded-lg shadow-sm border p-6 flex-1 flex flex-col">

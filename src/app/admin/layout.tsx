@@ -7,6 +7,7 @@ import AdminLeftSidebar from '@/components/admin/AdminLeftSidebar';
 import AdminRightSidebar from '@/components/admin/AdminRightSidebar';
 import SystemDashboardSidebar from '@/components/admin/SystemDashboardSidebar';
 import ModernFooter from '@/components/ModernFooter';
+import MoodMusicScreensaver from '@/components/music/MoodMusicScreensaver';
 import { ADMIN_OGP_EXPAND_EVENT } from '@/lib/adminOgpExpand';
 
 function AdminLayoutInner({ children }: { children: React.ReactNode }) {
@@ -68,6 +69,7 @@ function AdminLayoutInner({ children }: { children: React.ReactNode }) {
         )}
 
         <main
+          data-mood-music-frame
           className={`flex min-h-0 min-w-0 flex-1 flex-col bg-gray-50 ${
             fillViewport ? 'overflow-hidden' : 'overflow-y-auto'
           }`}
@@ -81,6 +83,7 @@ function AdminLayoutInner({ children }: { children: React.ReactNode }) {
       </div>
 
       {!fillViewport && <ModernFooter />}
+      <MoodMusicScreensaver adminContext />
     </div>
   );
 }

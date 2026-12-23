@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { matchesLanguageOrSport } from '@/lib/ogpAudienceMatch';
+import { anyClubRowIds, ensureMusicClubSchema } from '@/lib/music/musicClubScope';
+import { resolvePublicMusicOwner } from '@/lib/music/publicMusicOwner';
 
 export const dynamic = 'force-dynamic';
 
@@ -75,28 +77,18 @@ export async function GET(
       return NextResponse.json({ error: 'User key required' }, { status: 400 });
     }
 
-    const owner = await prisma.user.findFirst({
-      where: {
-        OR: [{ username: userKey }, { id: userKey }],
-      },
-      select: {
-        id: true,
-        username: true,
-        name: true,
-        country: true,
-        userType: true,
-        superAdminId: true,
-        settings: { select: { language: true } },
-      },
-    });
+    await ensureMusicClubSchema();
+    // Music for the club is for club members only — never on public My Music links.
+    const clubArticleIds = await anyClubRowIds('music_ogp_articles');
+    const notClub = clubArticleIds.length > 0 ? { id: { notIn: clubArticleIds } } : {};
 
+    const owner = await resolvePublicMusicOwner(userKey);
     if (!owner) {
       return NextResponse.json({ error: 'Music not found' }, { status: 404 });
     }
 
     const now = new Date();
-    const isPrivileged =
-      owner.userType === 'ADMIN' || Boolean(owner.superAdminId);
+    const isPrivileged = owner.isPrivileged;
 
     const select = {
       id: true,
@@ -154,27 +146,30 @@ export async function GET(
         where: {
           deletedAt: null,
           OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+          ...notClub,
         },
         orderBy: { savedAt: 'desc' },
         select,
       });
     } else {
-      const sportsRows = await prisma.userMainSport.findMany({
-        where: { userId: owner.id },
-        select: { sport: true },
-      });
+      const sportsRows = owner.hasUserRow
+        ? await prisma.userMainSport.findMany({
+            where: { userId: owner.id },
+            select: { sport: true },
+          })
+        : [];
       const viewer = {
         userId: owner.id,
         userType: owner.userType,
         country: owner.country,
         userSports: sportsRows.map((s) => s.sport),
-        languageCode: ((owner.settings?.language ?? 'en').slice(0, 2).toLowerCase() ||
-          'en') as string,
+        languageCode: owner.languageCode,
       };
 
       const candidates = await prisma.musicOgpArticle.findMany({
         where: {
           OR: [{ deletedAt: null }, { userId: owner.id }],
+          ...notClub,
         },
         orderBy: { savedAt: 'desc' },
         select,

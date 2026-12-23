@@ -7,6 +7,32 @@ import {
   loadOgpGroupViewerByUsername,
 } from '@/lib/ogpGroupVisibility';
 import { requireAuthWithUser, requireAuthForNews, getOrCreateUserForSuperAdmin } from '../auth';
+import {
+  anyClubRowIds,
+  clubRowIds,
+  normalizeMusicGenreInput,
+  readMusicGroupExtras,
+  resolveMusicScope,
+  setMusicGroupFavourite,
+  setMusicGroupGenre,
+  setRowClubId,
+} from '@/lib/music/musicClubScope';
+
+/** A group of OG Music is always a Playlist (not editable). */
+const MUSIC_GROUP_REGISTRATION_TYPE = 'Playlist';
+
+/** Adds the raw columns (`isFavourite`, `genre`) and the fixed Playlist type to mapped groups. */
+async function withGroupExtras<T extends { id: string }>(
+  groups: T[]
+): Promise<(T & { isFavourite: boolean; genre: string | null; registrationType: string })[]> {
+  const extras = await readMusicGroupExtras(groups.map((g) => g.id));
+  return groups.map((g) => ({
+    ...g,
+    isFavourite: extras.get(g.id)?.isFavourite === true,
+    genre: extras.get(g.id)?.genre ?? null,
+    registrationType: MUSIC_GROUP_REGISTRATION_TYPE,
+  }));
+}
 
 function mapGroupResponse(
   g: {
@@ -129,7 +155,34 @@ export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const topic = searchParams.get('topic')?.trim() || null;
 
+  const scope = await resolveMusicScope(request, auth.userId);
+  if (scope instanceof NextResponse) return scope;
+
   try {
+    // Music for the club: this club's groups only, no audience filters (club members audience).
+    if (scope.kind === 'club') {
+      const ids = await clubRowIds('music_ogp_groups', scope.clubId);
+      const now = new Date();
+      const clubGroups = (
+        await prisma.musicOgpGroup.findMany({
+          where: { id: { in: ids }, ...(topic ? { topic } : {}) },
+          orderBy: { savedAt: 'desc' },
+          include: groupInclude,
+        })
+      ).filter(
+        (g) => scope.canManage || (!g.deletedAt && (!g.expiresAt || g.expiresAt >= now))
+      );
+      return NextResponse.json(
+        await withGroupExtras(
+          clubGroups.map((g) => ({
+            ...mapGroupResponse(g, currentUserId, superAdminEffectiveUserId),
+            createdByCurrentUser: scope.canManage,
+            clubId: scope.clubId,
+          }))
+        )
+      );
+    }
+
     // Super admin "visible by user <username>" preview: list exactly what that user sees.
     const viewAsUsername = searchParams.get('viewAsUsername')?.trim() || null;
     if (viewAsUsername && !auth.isSuperAdmin) {
@@ -143,8 +196,12 @@ export async function GET(request: NextRequest) {
     const viewer =
       previewViewer ??
       (await loadOgpGroupViewer(auth, currentUserId, request.headers.get('accept-language')));
+    const excludedClubIds = await anyClubRowIds('music_ogp_groups');
     const groups = (await prisma.musicOgpGroup.findMany({
-      where: topic ? { topic } : undefined,
+      where: {
+        ...(topic ? { topic } : {}),
+        ...(excludedClubIds.length > 0 ? { id: { notIn: excludedClubIds } } : {}),
+      },
       orderBy: { savedAt: 'desc' },
       include: groupInclude,
     })).filter((g) =>
@@ -159,7 +216,9 @@ export async function GET(request: NextRequest) {
     }
 
     return NextResponse.json(
-      groups.map((g) => mapGroupResponse(g, currentUserId, superAdminEffectiveUserId))
+      await withGroupExtras(
+        groups.map((g) => mapGroupResponse(g, currentUserId, superAdminEffectiveUserId))
+      )
     );
   } catch (e) {
     console.error('GET /api/music/ogp-groups', e);
@@ -169,7 +228,9 @@ export async function GET(request: NextRequest) {
 
 /**
  * POST /api/music/ogp-groups — create a group or merge into an existing one by name.
- * Body: { name, topic, articleIds: string[], confirmExisting?: boolean, coverImage?: string | null }
+ * Body: { name, topic, articleIds: string[], confirmExisting?: boolean, coverImage?: string | null,
+ *         isFavourite?: boolean, genre?: string | null, customDescription?: string | null }
+ * A group of OG Music is always a Playlist.
  */
 export async function POST(request: NextRequest) {
   const auth = await requireAuthForNews(request);
@@ -177,11 +238,22 @@ export async function POST(request: NextRequest) {
 
   const userId = auth.userId;
 
+  const scope = await resolveMusicScope(request, userId, { requireManage: true });
+  if (scope instanceof NextResponse) return scope;
+
   try {
     const body = await request.json();
     const name = typeof body.name === 'string' ? body.name.trim() : '';
     const topic = typeof body.topic === 'string' ? body.topic.trim() : '';
     const confirmExisting = body.confirmExisting === true;
+    /** "Put in my favourites" — when merging into an existing group, only ever turns it on. */
+    const isFavourite = body.isFavourite === true;
+    const genre = normalizeMusicGenreInput(body.genre);
+    /** Brief description (e.g. the track titles of the songs in the playlist). */
+    const customDescription =
+      typeof body.customDescription === 'string' && body.customDescription.trim()
+        ? body.customDescription.trim()
+        : null;
     const coverImage =
       typeof body.coverImage === 'string' && body.coverImage.trim()
         ? body.coverImage.trim()
@@ -206,18 +278,46 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Club groups may only contain music of the same club.
+    const allowedIds =
+      scope.kind === 'club' ? new Set(await clubRowIds('music_ogp_articles', scope.clubId)) : null;
     const articles = await prisma.musicOgpArticle.findMany({
       where: { id: { in: articleIds } },
       select: { id: true },
     });
-    if (articles.length !== articleIds.length) {
+    if (
+      articles.length !== articleIds.length ||
+      (allowedIds && articleIds.some((id) => !allowedIds.has(id)))
+    ) {
       return NextResponse.json({ error: 'One or more OGP Music were not found' }, { status: 400 });
     }
 
-    const existing = await prisma.musicOgpGroup.findUnique({
-      where: { userId_name: { userId, name } },
-      include: groupInclude,
-    });
+    let existing;
+    if (scope.kind === 'club') {
+      // Same group name inside the club → merge; a personal group of the same user is untouched.
+      const clubGroupIds = await clubRowIds('music_ogp_groups', scope.clubId);
+      existing = await prisma.musicOgpGroup.findFirst({
+        where: { id: { in: clubGroupIds }, name },
+        include: groupInclude,
+      });
+      if (!existing) {
+        const personalClash = await prisma.musicOgpGroup.findUnique({
+          where: { userId_name: { userId, name } },
+          select: { id: true },
+        });
+        if (personalClash) {
+          return NextResponse.json(
+            { error: `You already have a group named "${name}" in your own music. Choose another name.` },
+            { status: 409 }
+          );
+        }
+      }
+    } else {
+      existing = await prisma.musicOgpGroup.findUnique({
+        where: { userId_name: { userId, name } },
+        include: groupInclude,
+      });
+    }
 
     if (existing && !confirmExisting) {
       return NextResponse.json(
@@ -256,19 +356,19 @@ export async function POST(request: NextRequest) {
             topic,
             savedAt: now,
             ...(coverImage ? { coverImage } : {}),
+            ...(customDescription ? { customDescription } : {}),
           },
         });
       });
 
+      if (isFavourite) await setMusicGroupFavourite(existing.id, true);
+      if (genre) await setMusicGroupGenre(existing.id, genre);
       const updated = await prisma.musicOgpGroup.findUniqueOrThrow({
         where: { id: existing.id },
         include: groupInclude,
       });
-      return NextResponse.json({
-        ok: true,
-        merged: true,
-        group: mapGroupResponse(updated, userId, null),
-      });
+      const [group] = await withGroupExtras([mapGroupResponse(updated, userId, null)]);
+      return NextResponse.json({ ok: true, merged: true, group });
     }
 
     const created = await prisma.musicOgpGroup.create({
@@ -277,6 +377,7 @@ export async function POST(request: NextRequest) {
         name,
         topic,
         coverImage,
+        customDescription,
         savedAt: now,
         items: {
           create: articleIds.map((musicOgpArticleId, i) => ({
@@ -288,9 +389,23 @@ export async function POST(request: NextRequest) {
       },
       include: groupInclude,
     });
+    if (scope.kind === 'club') {
+      await setRowClubId('music_ogp_groups', created.id, scope.clubId);
+    }
+    if (isFavourite) await setMusicGroupFavourite(created.id, true);
+    if (genre) await setMusicGroupGenre(created.id, genre);
 
     return NextResponse.json(
-      { ok: true, merged: false, group: mapGroupResponse(created, userId, null) },
+      {
+        ok: true,
+        merged: false,
+        group: {
+          ...mapGroupResponse(created, userId, null),
+          isFavourite,
+          genre,
+          registrationType: MUSIC_GROUP_REGISTRATION_TYPE,
+        },
+      },
       { status: 201 }
     );
   } catch (e) {

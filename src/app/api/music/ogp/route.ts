@@ -3,6 +3,8 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { requireAuthWithUser, requireAuthForNews, getOrCreateUserForSuperAdmin, getSuperAdminCreatorIds } from '../auth';
 import { matchesLanguageOrSport } from '@/lib/ogpAudienceMatch';
+import { normalizeLanguageCodeInput } from '@/lib/ogpLanguageCodes';
+import { anyClubRowIds, clubRowIds, resolveMusicScope, setRowClubId } from '@/lib/music/musicClubScope';
 
 function parseJsonArray(str: string | null | undefined): string[] {
   if (str == null || str === '') return [];
@@ -105,6 +107,11 @@ export async function GET(request: NextRequest) {
   const topic = searchParams.get('topic');
   const viewAsUsername = searchParams.get('viewAsUsername')?.trim();
 
+  // ?clubId= → Music for the club (club admin/staff manage, members read). Otherwise personal/global,
+  // which never includes club music.
+  const scope = await resolveMusicScope(request, userId);
+  if (scope instanceof NextResponse) return scope;
+
   // When super admin, resolve their users_new id so we can mark articles they created as createdByCurrentUser.
   let superAdminEffectiveUserId: string | null = null;
   if (auth.isSuperAdmin) {
@@ -143,8 +150,9 @@ export async function GET(request: NextRequest) {
         languageCode,
       };
 
+      const excludedClubIds = await anyClubRowIds('music_ogp_articles');
       const list = (await prisma.musicOgpArticle.findMany({
-        where: {} as any,
+        where: (excludedClubIds.length > 0 ? { id: { notIn: excludedClubIds } } : {}) as any,
         orderBy: { savedAt: 'desc' },
         include: {
           deletedBy: { select: { name: true, username: true } },
@@ -208,14 +216,25 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    const where = isAdmin
-      ? // Admin / super admin: load all OGPs (topic filter applied below).
-        ({} as any)
-      : // Normal users: load all non-deleted OGPs PLUS all OGPs they created (even if deleted),
-        // so creators can always see their own OGPs (including expired / deleted).
-        ({
-          OR: [{ deletedAt: null }, { userId }],
-        } as any);
+    const where =
+      scope.kind === 'club'
+        ? // Club music: only this club's items (deleted ones only for admin / staff).
+          ({
+            id: { in: await clubRowIds('music_ogp_articles', scope.clubId) },
+            ...(scope.canManage ? {} : { deletedAt: null }),
+          } as any)
+        : isAdmin
+          ? // Admin / super admin: load all OGPs (topic filter applied below).
+            ({} as any)
+          : // Normal users: load all non-deleted OGPs PLUS all OGPs they created (even if deleted),
+            // so creators can always see their own OGPs (including expired / deleted).
+            ({
+              OR: [{ deletedAt: null }, { userId }],
+            } as any);
+    if (scope.kind === 'personal') {
+      const excludedClubIds = await anyClubRowIds('music_ogp_articles');
+      if (excludedClubIds.length > 0) (where as any).id = { notIn: excludedClubIds };
+    }
     if (topic != null && topic !== '') (where as any).topic = topic;
 
     const list = (await prisma.musicOgpArticle.findMany({
@@ -245,6 +264,10 @@ export async function GET(request: NextRequest) {
     const now = new Date();
     const superAdminCreatorIds = await getSuperAdminCreatorIds();
     const filtered = list.filter((a) => {
+      // Club music: visible to every club member (club audience), expired hidden from members.
+      if (scope.kind === 'club') {
+        return scope.canManage || !a.expiresAt || a.expiresAt >= now;
+      }
       const isCreator = a.userId === userId;
 
       // Admin / super admin: see everything (including deleted and expired).
@@ -284,6 +307,8 @@ export async function GET(request: NextRequest) {
       creatorCountry: a.user?.country ?? null,
       /** When true, article was created by the current super admin (so Pencil/settings/delete show as creator). */
       ...(superAdminEffectiveUserId != null && { createdByCurrentUser: a.userId === superAdminEffectiveUserId }),
+      /** Club music: club admin / staff may edit every item of the club; members none. */
+      ...(scope.kind === 'club' && { createdByCurrentUser: scope.canManage, clubId: scope.clubId }),
       /** When true, article was posted by a Super Admin account (show MB badge instead of trash). */
       createdBySuperAdmin: superAdminCreatorIds.includes(a.userId),
       title: a.title,
@@ -330,6 +355,9 @@ export async function POST(request: NextRequest) {
   if (auth instanceof NextResponse) return auth;
   const { userId, isSuperAdmin } = auth;
 
+  const scope = await resolveMusicScope(request, userId, { requireManage: true });
+  if (scope instanceof NextResponse) return scope;
+
   try {
     const body = await request.json();
     const {
@@ -365,6 +393,12 @@ export async function POST(request: NextRequest) {
       typeof registrationType === 'string' && registrationType.trim()
         ? registrationType.trim()
         : null;
+    if (!genreName || !registrationTypeName) {
+      return NextResponse.json(
+        { error: 'Musical genre and type of registration are required' },
+        { status: 400 }
+      );
+    }
     const isFavouriteValue = isFavourite === true;
     const resolvedTitle =
       typeof musicTitle === 'string' && musicTitle.trim()
@@ -381,7 +415,8 @@ export async function POST(request: NextRequest) {
         type: type ?? null,
         customDescription: customDescription ?? null,
         topic: topicName,
-        languageCode: typeof languageCode === 'string' && languageCode.trim() ? languageCode.trim() : null,
+        // "Languages used": one or several codes, stored as "en,it".
+        languageCode: normalizeLanguageCodeInput(languageCode),
         expiresAt: expiresAt ? new Date(expiresAt) : null,
         visibilityUserTypes: Array.isArray(visibilityUserTypes) ? JSON.stringify(visibilityUserTypes) : null,
         visibilityCountries: Array.isArray(visibilityCountries) ? JSON.stringify(visibilityCountries) : null,
@@ -389,6 +424,9 @@ export async function POST(request: NextRequest) {
         visibilitySports: Array.isArray(visibilitySports) ? JSON.stringify(visibilitySports) : null,
       },
     });
+    if (scope.kind === 'club') {
+      await setRowClubId('music_ogp_articles', created.id, scope.clubId);
+    }
     if (genreName || artistName || registrationTypeName || isFavouriteValue) {
       await prisma.$executeRaw`
         UPDATE music_ogp_articles
@@ -416,6 +454,7 @@ export async function POST(request: NextRequest) {
       languageCode: created.languageCode ?? null,
       savedAt: created.savedAt.toISOString(),
       createdBySuperAdmin: isSuperAdmin,
+      ...(scope.kind === 'club' && { createdByCurrentUser: true, clubId: scope.clubId }),
     });
   } catch (e) {
     console.error('POST /api/music/ogp', e);

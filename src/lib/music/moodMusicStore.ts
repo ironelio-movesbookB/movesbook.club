@@ -8,59 +8,63 @@ export type MoodMusicRow = {
   update_order: number;
 };
 
+const thumb = (videoId: string) => `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+
 /**
- * Full legacy PHP mood_music list (8 sections from clubs/mood_music).
- * playlistid accepts YouTube playlist or single-video ids.
+ * The Mood Music sections: one YouTube playlist each (from Mood_Music_url_link.txt).
+ * The thumbnail is the playlist's first video (the `v=` of its watch link).
+ * Array order is the default order, before anyone drags the list.
  */
-const SEED_ROWS: Array<Omit<MoodMusicRow, 'id'>> = [
+const SEED_ROWS: Array<Omit<MoodMusicRow, 'id' | 'update_order'>> = [
   {
-    title: 'In planetary orbit',
-    image_url: 'https://i.ytimg.com/vi/TPWYQ94Ief4/hqdefault.jpg',
-    // Legacy production clubs/show_video?link=…
-    playlistid: 'PLoD5t3mcnxH4N5MFbgMSz9heHN_hVy8O7',
-    update_order: 0,
+    title: 'Christmas & Halloween atmosphere',
+    playlistid: 'PLo05t3mcnxH5guWi6U7T7AyTYCmVIL8BI',
+    image_url: thumb('12cMTeHHeic'),
   },
   {
-    title: 'Atmospheres of space',
-    image_url: 'https://i.ytimg.com/vi/Gf0Wlo6hJMg/hqdefault.jpg',
-    playlistid: 'Gf0Wlo6hJMg',
-    update_order: 1,
+    title: 'Lounge, Chillout & Bossa Nova',
+    playlistid: 'PLo05t3mcnxH5rELYPGuIIQsgY3Cu-_1In',
+    image_url: thumb('E2esNobLmDo'),
   },
   {
-    title: 'Lounge & Chillout',
-    image_url: 'https://i.ytimg.com/vi/7n2LJxX_3J0/hqdefault.jpg',
-    playlistid: '7n2LJxX_3J0',
-    update_order: 2,
+    title: 'Aquatic atmospheres with music',
+    playlistid: 'PLo05t3mcnxH4KiS_oR1oXZ9sXh8bDShrE',
+    image_url: thumb('dVkK36KOcqs'),
   },
   {
-    title: 'Atmospheres in Coffee Radio',
-    image_url: 'https://i.ytimg.com/vi/omIqNHyhy-c/hqdefault.jpg',
-    playlistid: 'omIqNHyhy-c',
-    update_order: 3,
+    title: 'Aquatic and aerial atmospheres',
+    playlistid: 'PLo05t3mcnxH4J-H-G6QUVvIWldwnxYM-3',
+    image_url: thumb('7Y7QaIQET0E'),
+  },
+  {
+    title: 'Atmospheres on Coffee Radio',
+    playlistid: 'PLo05t3mcnxH4SnxQkkjjFEv1coqLsoCic',
+    image_url: thumb('kyvnngAEIpY'),
+  },
+  {
+    title: 'Soft atmosphere with music',
+    playlistid: 'PLo05t3mcnxH55HyGwcbsf-fP7TLRDZSjA',
+    image_url: thumb('cUZbRc0lwjA'),
+  },
+  {
+    title: 'Soft atmosphere, no music',
+    playlistid: 'PLo05t3mcnxH7kQgs5cbyUJm1sFM8bPUwE',
+    image_url: thumb('lJZGPbAwidk'),
   },
   {
     title: 'Landscapes & Countries',
-    image_url: 'https://i.ytimg.com/vi/h2VVCAP6WOc/hqdefault.jpg',
-    playlistid: 'h2VVCAP6WOc',
-    update_order: 4,
+    playlistid: 'PLo05t3mcnxH5iLij-Z0PzHsirM2NZ6qR1',
+    image_url: thumb('h2VVCAP6WOc'),
   },
   {
-    title: 'Soft atmospheres without music',
-    image_url: 'https://i.ytimg.com/vi/1RcVIuZ8Wdk/hqdefault.jpg',
-    playlistid: '1RcVIuZ8Wdk',
-    update_order: 5,
+    title: 'In planetary orbit',
+    playlistid: 'PLo05t3mcnxH4N5MFbgMSz9hqHN_hVyBO7',
+    image_url: thumb('TPWYQ94Ief4'),
   },
   {
-    title: 'Christmas & Halloween atmospheres',
-    image_url: 'https://i.ytimg.com/vi/le2vhI3klew/hqdefault.jpg',
-    playlistid: 'le2vhI3klew',
-    update_order: 6,
-  },
-  {
-    title: 'Soft atmospheres with music',
-    image_url: 'https://i.ytimg.com/vi/xknOrXoIHDA/hqdefault.jpg',
-    playlistid: 'xknOrXoIHDA',
-    update_order: 7,
+    title: 'Atmosfere with Space 3D',
+    playlistid: 'PLo05t3mcnxH6DUefTJe8Bkb44jvTPSz68',
+    image_url: thumb('P3-lbPpxUEw'),
   },
 ];
 
@@ -85,42 +89,36 @@ export async function ensureMoodMusicTable(): Promise<void> {
       >`
         SELECT title, image_url, playlistid FROM mood_music
       `;
-      const byTitle = new Map(
-        existing.map((r) => [
-          String(r.title).trim().toLowerCase(),
-          {
-            image_url: String(r.image_url ?? ''),
-            playlistid: String(r.playlistid ?? ''),
-          },
-        ])
-      );
+      const existingIds = existing.map((r) => String(r.playlistid ?? '').trim());
+      const seedIds = new Set(SEED_ROWS.map((r) => r.playlistid));
+      const sameSections =
+        existingIds.length === SEED_ROWS.length &&
+        new Set(existingIds).size === existingIds.length &&
+        existingIds.every((id) => seedIds.has(id));
 
+      if (!sameSections) {
+        // The list of sections changed (e.g. the old 8 legacy rows): replace it entirely.
+        await prisma.$transaction([
+          prisma.$executeRaw`DELETE FROM mood_music`,
+          ...SEED_ROWS.map(
+            (row, index) => prisma.$executeRaw`
+              INSERT INTO mood_music (title, image_url, playlistid, update_order)
+              VALUES (${row.title}, ${row.image_url}, ${row.playlistid}, ${index})
+            `
+          ),
+        ]);
+        return;
+      }
+
+      // Same sections: keep the users' drag order, only refresh titles / thumbnails.
+      const byPlaylist = new Map(existing.map((r) => [String(r.playlistid ?? '').trim(), r]));
       for (const row of SEED_ROWS) {
-        const key = row.title.trim().toLowerCase();
-        const current = byTitle.get(key);
-        if (current === undefined) {
-          await prisma.$executeRaw`
-            INSERT INTO mood_music (title, image_url, playlistid, update_order)
-            VALUES (${row.title}, ${row.image_url}, ${row.playlistid}, ${row.update_order})
-          `;
-          continue;
-        }
-        // Repair broken thumbs / stale single-video playlist stubs from early seed.
-        const brokenImage =
-          !current.image_url.trim() ||
-          /sW9jw5YLn-E|khj_MVQXZZ4|LS6CDuuTUUk|IUEfHtMEqmc/i.test(current.image_url);
-        const stalePlaylist =
-          current.playlistid === 'TPWYQ94Ief4' ||
-          current.playlistid !== row.playlistid &&
-            /^(TPWYQ94Ief4|Gf0Wlo6hJMg|7n2LJxX_3J0)$/i.test(current.playlistid);
-        if (
-          (brokenImage && current.image_url !== row.image_url) ||
-          (stalePlaylist && current.playlistid !== row.playlistid)
-        ) {
+        const current = byPlaylist.get(row.playlistid);
+        if (current && (current.title !== row.title || current.image_url !== row.image_url)) {
           await prisma.$executeRaw`
             UPDATE mood_music
-            SET image_url = ${row.image_url}, playlistid = ${row.playlistid}
-            WHERE title = ${row.title}
+            SET title = ${row.title}, image_url = ${row.image_url}
+            WHERE playlistid = ${row.playlistid}
           `;
         }
       }

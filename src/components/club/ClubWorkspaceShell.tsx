@@ -6,6 +6,7 @@ import { ExternalLink, Loader2 } from 'lucide-react';
 import AdvertisementCarousel from '@/components/AdvertisementCarousel';
 import ModernNavbar from '@/components/ModernNavbar';
 import DarkSidebar from '@/components/DarkSidebar';
+import MoodMusicScreensaver from '@/components/music/MoodMusicScreensaver';
 import RightSidebar from '@/components/dashboard/RightSidebar';
 import SimpleFooter from '@/components/SimpleFooter';
 import DisplayOptionsToolbar from '@/app/my-page/components/DisplayOptionsToolbar';
@@ -778,6 +779,8 @@ function ClubWorkspaceShellInner({ children }: { children: React.ReactNode }) {
         | 'club-exercise-global-library'
         | 'club-exercise-ogp-library'
         | 'mood-music'
+        | 'club-music-tracked'
+        | 'club-og-music'
     ) => {
       if (!hasFormClub) return;
       const clubId = selectedClubId ?? formClubs[0]?.id ?? null;
@@ -976,9 +979,12 @@ function ClubWorkspaceShellInner({ children }: { children: React.ReactNode }) {
                 onMyGroupClick={
                   ownEntityWorkspace?.profileKind === 'group' ? handleOwnEntityTabClick : undefined
                 }
-                onClubAddSongsPlaylistsClick={() => router.push('/add-songs')}
-                onClubMusicPanelClick={() => router.push('/music-panel')}
+                onClubMusicTrackedClick={() => goToDashboardPanel('club-music-tracked')}
+                onClubOgMusicPanelClick={() => goToDashboardPanel('club-og-music')}
                 onClubMoodMusicClick={() => goToDashboardPanel('mood-music')}
+                onMyMusicTrackedClick={() => openMyPageNewsPanel('music-tracked')}
+                onMyOgMusicPanelClick={() => openMyPageNewsPanel('og-music')}
+                onMyMoodPanelClick={() => openMyPageNewsPanel('mood-music')}
                 onIdentificationDevicesClick={() => goToDashboardPanel('identification-devices')}
                 onAccessOutcomeSettingsClick={() => goToDashboardPanel('outcome-settings')}
                 onSuggestMovesbookClick={() => goToDashboardPanel('suggest-movesbook')}
@@ -1042,6 +1048,7 @@ function ClubWorkspaceShellInner({ children }: { children: React.ReactNode }) {
           )}
 
           <main
+            data-mood-music-frame
             className={`flex min-h-0 min-w-0 flex-1 flex-col ${
               chatFillsViewport ? 'overflow-hidden' : 'overflow-y-auto'
             } ${showPersonalSettings ? '' : 'px-4'}`}
@@ -1250,6 +1257,7 @@ function ClubWorkspaceShellInner({ children }: { children: React.ReactNode }) {
       )}
 
       {!chatFillsViewport && <SimpleFooter />}
+      <MoodMusicScreensaver />
     </div>
     </ClubWorkspaceContext.Provider>
   );

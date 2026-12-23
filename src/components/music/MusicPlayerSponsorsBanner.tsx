@@ -78,7 +78,7 @@ export default function MusicPlayerSponsorsBanner() {
 
   if (!current) {
     return (
-      <div className="mx-2 flex-1 flex items-center justify-center min-h-[100px] sm:min-h-[120px] rounded-sm border border-sky-300/40 bg-sky-200/90 px-3 py-4 text-center text-sm font-medium text-sky-950">
+      <div className="mx-2 flex-1 flex items-center justify-center min-h-[100px] sm:min-h-[120px] rounded-sm border border-white/25 bg-black px-3 py-4 text-center text-sm font-medium text-white/70">
         Advertising here
       </div>
     );
@@ -88,7 +88,7 @@ export default function MusicPlayerSponsorsBanner() {
 
   return (
     <div
-      className="mx-2 flex-1 min-h-[100px] sm:min-h-[120px] rounded-sm border border-sky-300/40 bg-sky-200/90 overflow-hidden"
+      className="mx-2 flex-1 min-h-[100px] sm:min-h-[120px] rounded-sm border border-white/25 bg-black overflow-hidden"
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
     >
@@ -103,7 +103,7 @@ export default function MusicPlayerSponsorsBanner() {
         <img
           src={current.image}
           alt={title}
-          className="absolute inset-0 h-full w-full object-contain bg-sky-100/80"
+          className="absolute inset-0 h-full w-full object-contain bg-black"
         />
       </button>
     </div>

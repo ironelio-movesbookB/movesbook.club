@@ -10,6 +10,7 @@ import { ALL_TOPICS, ALL_USER_SECTORS, ALL_SUPER_ADMIN, NEWS_TOPIC_KEYS, NEWS_TO
 import { ALL_LANGUAGES } from '@/constants/language.constants';
 import {
   ALL_MUSICAL_GENRES,
+  MUSICAL_GENRES,
 } from '@/constants/musicGenres.constants';
 import { isExerciseOgpPlaylistTypology } from '@/constants/exerciseLibrary.constants';
 import NewsSettingModal, { type OgpVisibilitySettings, defaultSettings } from './NewsSettingModal';
@@ -43,6 +44,7 @@ import { TOP_STORIES_COUNT } from '@/lib/news/headlines';
 import { EVENTS_API_BASE, type EventDetails } from '@/constants/events.constants';
 import EventMedia from '@/components/events/EventMedia';
 import EventDetailsList from '@/components/events/EventDetailsList';
+import { languageCodesInclude } from '@/lib/ogpLanguageCodes';
 
 type MusicLibraryNavKey = 'recent' | 'playlist' | 'songs' | 'albums' | 'favourites';
 
@@ -178,6 +180,12 @@ export type OgpNewsGroupCard = {
   image?: string | null;
   /** Custom group cover when set; otherwise `image` falls back to 1st member. */
   coverImage?: string | null;
+  /** OG Music groups: "Put in my favourites". */
+  isFavourite?: boolean;
+  /** OG Music groups: musical genre. */
+  genre?: string | null;
+  /** OG Music groups are always "Playlist". */
+  registrationType?: string | null;
   description?: string | null;
   url: string;
   siteName?: string | null;
@@ -331,6 +339,9 @@ function groupToFeedItem(g: OgpNewsGroupCard): ArticlePasted {
     sharedClubId: g.sharedClubId ?? null,
     sharedClubUsername: g.sharedClubUsername ?? null,
     isFromOtherClub: g.isFromOtherClub === true,
+    isFavourite: g.isFavourite === true,
+    genre: g.genre ?? null,
+    registrationType: g.registrationType ?? null,
   };
 }
 
@@ -496,6 +507,9 @@ interface NewsArticlesListProps {
     articleIds: string[];
     confirmExisting?: boolean;
     coverImage?: string | null;
+    isFavourite?: boolean;
+    genre?: string | null;
+    customDescription?: string | null;
   }) => Promise<{ merged: boolean; group: OgpNewsGroupCard }>;
   /** Create a new topic from the create-group modal. */
   onCreateTopic?: (name: string) => void | Promise<void>;
@@ -506,7 +520,7 @@ interface NewsArticlesListProps {
     id: string,
     topic: string,
     customDescription?: string,
-    extras?: { name?: string; coverImage?: string | null }
+    extras?: { name?: string; coverImage?: string | null; isFavourite?: boolean; genre?: string | null }
   ) => void | Promise<void>;
   /** Update group visibility settings (gear). */
   onUpdateOgpNewsGroupSettings?: (id: string, settings: OgpVisibilitySettings) => void | Promise<void>;
@@ -802,6 +816,10 @@ export default function NewsArticlesList({
   const [editTopicGroupName, setEditTopicGroupName] = useState('');
   /** Existing cover/first-member image URL shown in Change group topic. */
   const [editTopicGroupImage, setEditTopicGroupImage] = useState<string | null>(null);
+  /** Music group edit: "Put in my favourites". */
+  const [editTopicGroupFavourite, setEditTopicGroupFavourite] = useState(false);
+  /** Music group edit: musical genre (type is always Playlist). */
+  const [editTopicGroupGenre, setEditTopicGroupGenre] = useState('');
   const [editTopicCoverFile, setEditTopicCoverFile] = useState<File | null>(null);
   const [editTopicCoverPreview, setEditTopicCoverPreview] = useState<string | null>(null);
   const [editTopicCoverUploading, setEditTopicCoverUploading] = useState(false);
@@ -969,21 +987,28 @@ export default function NewsArticlesList({
         setEditTopicDescription(group.customDescription ?? '');
         setEditTopicGroupName(group.name ?? '');
         setEditTopicGroupImage(group.coverImage || group.image || null);
+        setEditTopicGroupFavourite(group.isFavourite === true);
+        setEditTopicGroupGenre(group.genre ?? '');
       } else if (article) {
         setEditTopicValue(article.topic ?? 'News');
         setEditTopicDescription(article.customDescription ?? '');
         if (article.isOgpGroup) {
           setEditTopicGroupName(article.groupName || article.title || '');
           setEditTopicGroupImage(article.image || null);
+          setEditTopicGroupFavourite(article.isFavourite === true);
+          setEditTopicGroupGenre(article.genre ?? '');
         } else {
           setEditTopicGroupName('');
           setEditTopicGroupImage(null);
+          setEditTopicGroupFavourite(false);
         }
       }
     } else {
       setEditTopicGroupName('');
       setEditTopicGroupImage(null);
       setEditTopicCoverFile(null);
+      setEditTopicGroupFavourite(false);
+      setEditTopicGroupGenre('');
     }
   }, [editTopicArticleId, pasted, ogpNewsGroups]);
 
@@ -1486,9 +1511,8 @@ export default function NewsArticlesList({
       if (selectedLanguage) {
         // Match "Language used" from Add OGP / Add Music (languageCode),
         // not visibility languages from the Setting modal.
-        list = list.filter(
-          (a) => (a.languageCode ?? '').trim().toLowerCase() === selectedLanguage.toLowerCase()
-        );
+        // Music may list several languages ("en,it") — match any of them.
+        list = list.filter((a) => languageCodesInclude(a.languageCode, selectedLanguage));
       }
       if (simulationViewer) {
         list = list.filter((a) => isVisibleToSimulatedViewer(a, simulationViewer));
@@ -1600,6 +1624,16 @@ export default function NewsArticlesList({
         groupSource = groupSource.filter((g) => g.topic.toLowerCase() === selectedSport.toLowerCase());
       }
       groups = groupSource.map(groupToFeedItem);
+      if (isMusic && musicLibraryNav === 'favourites') {
+        // Music → Favourites: favourite groups too (same rule as favourite singles).
+        groups = groups.filter((a) => a.isFavourite === true && (isSuperAdmin || canEditAsCreator(a)));
+      } else if (isMusic && (musicLibraryNav === 'songs' || musicLibraryNav === 'albums')) {
+        // A group of OG Music is always a Playlist → not under Songs / Albums.
+        groups = [];
+      }
+      if (isMusic && activeMusicalGenre != null && activeMusicalGenre.trim() !== '') {
+        groups = groups.filter((a) => (a.genre ?? '').trim() === activeMusicalGenre.trim());
+      }
       if (globalNewsOnly) groups = groups.filter((a) => a.inGlobalNews === true);
       if (
         enableClubGlobalAndOtherClubsToggle &&
@@ -2654,29 +2688,28 @@ export default function NewsArticlesList({
                 className="flex items-center justify-center gap-x-2 sm:gap-x-3 gap-y-1 flex-nowrap"
                 aria-label="Music library views"
               >
-                {(viewingUserInsertedTopic || !isSuperAdmin) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMusicLibraryNav(null);
-                      setCurrentPage(1);
-                    }}
-                    className={`inline-flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-2 py-1 rounded text-xs sm:text-sm font-medium whitespace-nowrap transition-colors ${
-                      musicLibraryNav === null
-                        ? 'bg-white/20 text-white'
-                        : 'text-white/90 hover:text-white hover:bg-white/10'
-                    }`}
-                    aria-pressed={musicLibraryNav === null}
-                    aria-label="All"
-                    title={
-                      viewingUserInsertedTopic
-                        ? 'Show all OGPs for this user topic'
-                        : 'Show all OGPs'
-                    }
-                  >
-                    <span>All</span>
-                  </button>
-                )}
+                {/* "All" (no library filter) — shown for every account, super admin included. */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMusicLibraryNav(null);
+                    setCurrentPage(1);
+                  }}
+                  className={`inline-flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-2 py-1 rounded text-xs sm:text-sm font-medium whitespace-nowrap transition-colors ${
+                    musicLibraryNav === null
+                      ? 'bg-white/20 text-white'
+                      : 'text-white/90 hover:text-white hover:bg-white/10'
+                  }`}
+                  aria-pressed={musicLibraryNav === null}
+                  aria-label="All"
+                  title={
+                    viewingUserInsertedTopic
+                      ? 'Show all OGPs for this user topic'
+                      : 'Show all OGPs'
+                  }
+                >
+                  <span>All</span>
+                </button>
                 {MUSIC_LIBRARY_NAV.map(({ key, label, icon: Icon }) => {
                   const isActive = musicLibraryNav === key;
                   return (
@@ -3194,7 +3227,8 @@ export default function NewsArticlesList({
                   }`}
                 >
                   <div className="relative z-10 flex-1 min-h-0 flex flex-col">
-                    {isMusic && !a.isOgpGroup && (() => {
+                    {isMusic && (() => {
+                      // Music groups are always "Playlist" (registrationType from the API).
                       const typeHeader = musicRegistrationTypeHeader(a.registrationType);
                       if (!typeHeader && !a.isFavourite) return null;
                       return (
@@ -4360,9 +4394,23 @@ export default function NewsArticlesList({
             </p>
             {isEditingGroup && (
               <>
-                <label htmlFor="edit-group-name" className="block text-sm font-medium text-gray-700 mb-1">
-                  Give a name to the group
-                </label>
+                <div className="flex items-center justify-between gap-3 mb-1">
+                  <label htmlFor="edit-group-name" className="block text-sm font-medium text-gray-700">
+                    Give a name to the group
+                  </label>
+                  {isMusic && (
+                    <label className="flex items-center gap-2 text-sm text-gray-800 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={editTopicGroupFavourite}
+                        onChange={(e) => setEditTopicGroupFavourite(e.target.checked)}
+                        disabled={editTopicCoverUploading}
+                        className="w-4 h-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                      />
+                      Put in my favourites
+                    </label>
+                  )}
+                </div>
                 <input
                   id="edit-group-name"
                   type="text"
@@ -4421,6 +4469,47 @@ export default function NewsArticlesList({
                     <ImagePlus className="w-6 h-6 text-gray-500" />
                     Choose picture
                   </button>
+                )}
+                {isMusic && (
+                  <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label htmlFor="edit-group-genre" className="block text-sm font-medium text-gray-700 mb-1">
+                        Musical genre
+                      </label>
+                      <select
+                        id="edit-group-genre"
+                        value={editTopicGroupGenre}
+                        onChange={(e) => setEditTopicGroupGenre(e.target.value)}
+                        disabled={editTopicCoverUploading}
+                        className="w-full px-3 py-2 border border-gray-300 rounded-lg text-gray-900 bg-white"
+                      >
+                        <option value=""></option>
+                        {editTopicGroupGenre &&
+                          !(MUSICAL_GENRES as readonly string[]).includes(editTopicGroupGenre) && (
+                            <option value={editTopicGroupGenre}>{editTopicGroupGenre}</option>
+                          )}
+                        {MUSICAL_GENRES.map((g) => (
+                          <option key={g} value={g}>
+                            {g}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="edit-group-registration" className="block text-sm font-medium text-gray-700 mb-1">
+                        Type of registration
+                      </label>
+                      <select
+                        id="edit-group-registration"
+                        value="Playlist"
+                        disabled
+                        title="A group of music is always a Playlist"
+                        className="w-full px-3 py-2 border border-gray-200 rounded-lg text-gray-700 bg-gray-100 cursor-not-allowed"
+                      >
+                        <option value="Playlist">Playlist</option>
+                      </select>
+                    </div>
+                  </div>
                 )}
               </>
             )}
@@ -4504,6 +4593,9 @@ export default function NewsArticlesList({
                         {
                           name: editTopicGroupName.trim(),
                           ...(coverImage !== undefined ? { coverImage } : {}),
+                          ...(isMusic
+                            ? { isFavourite: editTopicGroupFavourite, genre: editTopicGroupGenre || null }
+                            : {}),
                         }
                       );
                     } else {
@@ -4537,6 +4629,10 @@ export default function NewsArticlesList({
               : topicsList[0] ?? (isMusic ? 'Music' : isExercise ? 'Exercise' : isEvents ? 'Sport event' : 'News')
           }
           selectedCount={selectedForGroupIds.length}
+          selectedItems={selectedForGroupIds
+            .map((id) => pasted.find((a) => a.id === id && !a.isOgpGroup))
+            .filter((a): a is ArticlePasted => a != null)
+            .map((a) => ({ title: a.title ?? a.url ?? '', artist: a.artist ?? null }))}
           saving={groupSaving}
           error={groupSaveError}
           existingNameConflict={groupNameConflict}
@@ -4546,7 +4642,7 @@ export default function NewsArticlesList({
             setGroupSaveError(null);
             setGroupNameConflict(false);
           }}
-          onSave={async ({ name, topic, confirmExisting, coverImage }) => {
+          onSave={async ({ name, topic, confirmExisting, coverImage, isFavourite, genre, customDescription }) => {
             if (!onSaveOgpNewsGroup) {
               setGroupSaveError('Saving groups is not available');
               return;
@@ -4560,6 +4656,13 @@ export default function NewsArticlesList({
                 articleIds: selectedForGroupIds,
                 confirmExisting,
                 coverImage: coverImage ?? null,
+                ...(isMusic
+                  ? {
+                      isFavourite: isFavourite === true,
+                      genre: genre ?? null,
+                      customDescription: customDescription ?? null,
+                    }
+                  : {}),
               });
               setShowCreateGroupModal(false);
               setGroupNameConflict(false);

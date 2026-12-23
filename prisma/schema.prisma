@@ -599,6 +599,9 @@ model MusicOgpArticle {
   visibilityCountries   String?   @db.Text
   visibilityLanguages   String?   @db.Text
   visibilitySports      String?   @db.Text
+  /// Set → Music for the club (only that club's admin/staff/members); null → personal / global music.
+  clubId                String?
+  club                  Club?     @relation(fields: [clubId], references: [id], onDelete: Cascade)
   user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   deletedBy             User?     @relation("MusicOgpDeletedBy", fields: [deletedByUserId], references: [id], onDelete: SetNull)
   likes                 MusicOgpArticleLike[]
@@ -609,6 +612,7 @@ model MusicOgpArticle {
   @@index([userId, topic])
   @@index([deletedAt])
   @@index([viewCount])
+  @@index([clubId])
   @@map("music_ogp_articles")
 }
 
@@ -629,6 +633,13 @@ model MusicOgpGroup {
   visibilityCountries   String?   @db.Text
   visibilityLanguages   String?   @db.Text
   visibilitySports      String?   @db.Text
+  /// "Put in my favourites" (Create a new group of OG Music).
+  isFavourite           Boolean   @default(false)
+  /// Musical genre of the group (a group of OG Music is always a Playlist).
+  genre                 String?
+  /// Set → Music for the club; null → personal / global music.
+  clubId                String?
+  club                  Club?     @relation(fields: [clubId], references: [id], onDelete: Cascade)
   user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   items                 MusicOgpGroupItem[]
   likes                 MusicOgpGroupLike[]
@@ -638,6 +649,7 @@ model MusicOgpGroup {
   @@index([userId, topic])
   @@index([topic])
   @@index([deletedAt])
+  @@index([clubId])
   @@map("music_ogp_groups")
 }
 
@@ -712,10 +724,40 @@ model MusicTypedArticle {
   /// True when the creator checked "Put in my favourites" at save time.
   isFavourite Boolean  @default(false)
   createdAt   DateTime @default(now())
+  /// Set → Music for the club; null → personal music.
+  clubId      String?
+  club        Club?    @relation(fields: [clubId], references: [id], onDelete: Cascade)
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+  @@index([clubId])
   @@map("music_typed_articles")
+}
+
+/// Music for the club: topics of a club's music (mirror of UserMusicTopic, shared by admin + staff).
+model ClubMusicTopic {
+  id           String   @id @default(uuid())
+  clubId       String
+  name         String
+  displayOrder Int      @default(0)
+  createdById  String
+  createdAt    DateTime @default(now())
+  club         Club     @relation(fields: [clubId], references: [id], onDelete: Cascade)
+
+  @@unique([clubId, name])
+  @@map("club_music_topics")
+}
+
+/// Music for the club: topic order / hidden topics & genres (mirror of user_settings music* columns).
+model ClubMusicSetting {
+  clubId          String  @id
+  topicOrder      String? @db.Text
+  topicGenreOrder String? @db.Text
+  hiddenTopics    String? @db.Text
+  hiddenGenres    String? @db.Text
+  club            Club    @relation(fields: [clubId], references: [id], onDelete: Cascade)
+
+  @@map("club_music_settings")
 }
 
 /// Custom topics for My Library of Exercises OGP (scoped by library category).
@@ -1961,6 +2003,12 @@ model Club {
   sharedOgpGroups    ClubSharedOgpGroup[]
   sharedNews         ClubSharedNews[]
   staff              ClubStaff[]
+  /// Music for the club (club admin / staff add; members listen). See lib/music/musicClubScope.ts
+  musicOgpArticles   MusicOgpArticle[]
+  musicOgpGroups     MusicOgpGroup[]
+  musicTypedArticles MusicTypedArticle[]
+  musicTopics        ClubMusicTopic[]
+  musicSettings      ClubMusicSetting?
 
   @@index([adminId], map: "clubs_new_adminId_fkey")
   @@map("clubs_new")
