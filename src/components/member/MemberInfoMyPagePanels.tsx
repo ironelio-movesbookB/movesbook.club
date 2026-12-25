@@ -12,18 +12,34 @@ export type MemberInfoPanelId =
   | 'alert-posted'
   | 'coach-notes';
 
-export type MembershipClubOption = { id: string; name: string };
+export type MembershipClubOption = {
+  id: string;
+  name: string;
+  description?: string | null;
+  kind?: string;
+};
 
 /** Clubs/teams the signed-in user belongs to as a member (not as owner). */
-export function useMembershipClubs(enabled = true): MembershipClubOption[] {
+export function useMembershipClubOptions(enabled = true): {
+  clubs: MembershipClubOption[];
+  loaded: boolean;
+} {
   const [clubs, setClubs] = useState<MembershipClubOption[]>([]);
+  const [loaded, setLoaded] = useState(!enabled);
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) {
+      setLoaded(true);
+      return;
+    }
     let cancelled = false;
     const token = getAuthToken();
-    if (!token) return;
+    if (!token) {
+      setLoaded(true);
+      return;
+    }
 
+    setLoaded(false);
     void (async () => {
       try {
         const res = await fetch('/api/my-companies', {
@@ -32,17 +48,26 @@ export function useMembershipClubs(enabled = true): MembershipClubOption[] {
         });
         if (!res.ok) return;
         const data = (await res.json()) as {
-          memberships?: Array<{ id: string; name: string }>;
+          memberships?: Array<{
+            id: string;
+            name: string;
+            description?: string | null;
+            kind?: string;
+          }>;
         };
         if (cancelled) return;
         setClubs(
           (data.memberships || []).map((m) => ({
             id: m.id,
             name: String(m.name || '').trim() || 'Club',
+            description: m.description ?? null,
+            kind: m.kind,
           })),
         );
       } catch {
         /* keep empty */
+      } finally {
+        if (!cancelled) setLoaded(true);
       }
     })();
 
@@ -51,7 +76,11 @@ export function useMembershipClubs(enabled = true): MembershipClubOption[] {
     };
   }, [enabled]);
 
-  return clubs;
+  return { clubs, loaded };
+}
+
+export function useMembershipClubs(enabled = true): MembershipClubOption[] {
+  return useMembershipClubOptions(enabled).clubs;
 }
 
 type CenterProps = {

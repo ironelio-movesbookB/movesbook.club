@@ -104,6 +104,24 @@ function staffHtmlIsEmpty(html: string): boolean {
     .trim();
 }
 
+/** List answers are stored as a JSON array. A legacy single choice stays readable. */
+function selectedCustomListAnswers(answer: string | boolean | undefined): string[] {
+  if (typeof answer !== 'string') return [];
+  const raw = answer.trim();
+  if (!raw) return [];
+  if (raw.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) {
+        return parsed.map((value) => String(value).trim()).filter(Boolean);
+      }
+    } catch {
+      /* fall through to the legacy single value */
+    }
+  }
+  return [raw];
+}
+
 const CKEditor = dynamic(() => import('@/components/news/CKEditor'), { ssr: false });
 const MovesbookEditor = dynamic(() => import('@/components/club/Editor'), { ssr: false });
 
@@ -3075,29 +3093,42 @@ export default function ClubMemberProfileEditor({
                       </div>
                     ) : null}
                     {q.answerType === 'list' ? (
-                      <TextSelect
-                        disabled={readOnlyClub}
-                        value={typeof answer === 'string' ? answer : ''}
-                        onChange={(e) =>
-                          setClub((c) => ({
-                            ...c,
-                            otherDetails: {
-                              ...c.otherDetails,
-                              customQuestionAnswers: {
-                                ...c.otherDetails.customQuestionAnswers,
-                                [q.id]: e.target.value,
-                              },
-                            },
-                          }))
-                        }
-                      >
-                        <option value="">—</option>
-                        {listOpts.map((opt) => (
-                          <option key={opt} value={opt}>
-                            {opt}
-                          </option>
-                        ))}
-                      </TextSelect>
+                      <div>
+                        <p className="mb-2 text-xs text-gray-500">(multicheck)</p>
+                        {listOpts.length === 0 ? (
+                          <p className="text-sm text-gray-500">No options defined.</p>
+                        ) : (
+                          <div className="flex flex-wrap gap-x-4 gap-y-2">
+                            {listOpts.map((opt) => {
+                              const selected = selectedCustomListAnswers(answer);
+                              const checked = selected.includes(opt);
+                              return (
+                                <CheckRow
+                                  key={opt}
+                                  label={opt}
+                                  disabled={readOnlyClub}
+                                  checked={checked}
+                                  onChange={(on) => {
+                                    const next = on
+                                      ? [...selected, opt]
+                                      : selected.filter((value) => value !== opt);
+                                    setClub((c) => ({
+                                      ...c,
+                                      otherDetails: {
+                                        ...c.otherDetails,
+                                        customQuestionAnswers: {
+                                          ...c.otherDetails.customQuestionAnswers,
+                                          [q.id]: JSON.stringify(next),
+                                        },
+                                      },
+                                    }));
+                                  }}
+                                />
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
                     ) : null}
                   </div>
                 );

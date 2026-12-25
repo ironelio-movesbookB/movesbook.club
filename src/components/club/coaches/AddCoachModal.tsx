@@ -18,7 +18,7 @@ type Props = {
 };
 
 const LIST_OPTIONS: { value: ListTarget; label: string }[] = [
-  { value: 'coaches', label: 'In the list of Coaches' },
+  { value: 'coaches', label: 'In the list of Personal Trainers & Coaches' },
   { value: 'instructors', label: 'In the list of Instructors' },
 ];
 

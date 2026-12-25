@@ -5413,7 +5413,7 @@ export default function DarkSidebar({
                                         [
                                           'All the Staff',
                                           'Instructors',
-                                          'Personal Trainers',
+                                          'Personal Trainers & Coaches',
                                           'Customer Care',
                                         ] as const
                                       ).map((subLabel, si, arr) => (

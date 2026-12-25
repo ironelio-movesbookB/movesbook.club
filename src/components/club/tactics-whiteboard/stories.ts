@@ -1,5 +1,5 @@
 export const WHITEBOARD_PATH = '/club/coaches/tactics-whiteboard';
-export const COACHES_PATH = '/club/staff?tab=coaches';
+export const COACHES_PATH = '/club/staff?tab=personal-trainers';
 
 type Position = readonly [x: number, y: number];
 

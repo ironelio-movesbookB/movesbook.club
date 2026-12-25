@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { SportType, UserType } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
+import { ensureDbColumn } from '@/lib/ensureDbColumn';
 import { ensureUserSettingsColumns } from '@/lib/userSettingsDb';
 import { getSubscriptionById, getSubscriptionEditData } from '@/lib/admin/subscriptionSettingsMock';
 import { getTripleSubscriptionPricing } from '@/lib/admin/subscriptionPricingPresentation';
@@ -203,6 +204,7 @@ export async function POST(request: NextRequest) {
     console.log(`Loading admin defaults for language: ${userLanguage}`);
 
     await ensureUserSettingsColumns();
+    await ensureDbColumn('workout_sections', 'archived TINYINT(1) NOT NULL DEFAULT 0');
     if (withSpecialOffer) await ensureSpecialOfferTables();
     if (withSpecialUpgrade) await ensureSpecialUpgradeTables();
 

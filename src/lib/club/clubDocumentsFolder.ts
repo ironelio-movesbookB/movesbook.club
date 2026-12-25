@@ -668,10 +668,10 @@ export function documentPublicHref(entityId: string, docId: string): string {
 
 export function documentsPagePublicHref(
   entityId: string,
-  category: DocumentCategory = 'management',
+  category: DocumentCategory | 'all' = 'management',
 ): string {
-  const cat = parseDocumentCategory(category);
-  return `/club/documents/shared?clubId=${encodeURIComponent(entityId)}&folder=${encodeURIComponent(cat)}`;
+  const folder = category === 'all' ? 'all' : parseDocumentCategory(category);
+  return `/club/documents/shared?clubId=${encodeURIComponent(entityId)}&folder=${encodeURIComponent(folder)}`;
 }
 
 export function sourceLabel(key: DocumentSourceKey): string {

@@ -13,11 +13,8 @@ import {
   IDENTIFICATION_DEVICES_INFO_DEFAULT_EN,
   IDENTIFICATION_DEVICES_INFO_TRANSLATION_KEY,
 } from './identificationDevicesInfoLongText';
-import {
-  PAYMENT_INFO_DEFAULT_EN,
-  PAYMENT_INFO_DEFAULT_IT,
-  PAYMENT_INFO_TRANSLATION_KEY,
-} from './paymentInfoLongText';
+import { PAYMENT_INFO_DEFAULTS } from './paymentInfoDefaults';
+import { PAYMENT_INFO_TRANSLATION_KEY } from './paymentInfoLongText';
 import { PAY_MODE_ALERT_EN, PAY_MODE_ALERT_IT, PAY_MODE_ALERT_KEY } from './payModeAlertLongText';
 import {
   EVENT_SIBLING_DISCOUNT_INFO_EN,
@@ -102,7 +99,7 @@ export const KNOWN_LONG_TEXT_ENTRIES: KnownLongTextEntry[] = [
     key: PAYMENT_INFO_TRANSLATION_KEY,
     category: 'management',
     descriptionEn: 'Member profile Settings — “Type of payments — method default” Info popup.',
-    values: { en: PAYMENT_INFO_DEFAULT_EN, it: PAYMENT_INFO_DEFAULT_IT },
+    values: { ...PAYMENT_INFO_DEFAULTS },
   },
   {
     key: PAY_MODE_ALERT_KEY,
@@ -200,6 +197,19 @@ export const KNOWN_LONG_TEXT_KEY_SET = new Set(
   KNOWN_LONG_TEXT_ENTRIES.map((e) => e.key),
 );
 
+/** Keep a stored value only when it has text; empty DB rows must not hide built-in defaults. */
+function mergeLongTextValues(
+  known: Record<string, string>,
+  existing: Record<string, string> | undefined,
+): Record<string, string> {
+  const merged: Record<string, string> = { ...known };
+  for (const [code, value] of Object.entries(existing || {})) {
+    if (typeof value === 'string' && value.trim()) merged[code] = value;
+    else if (!(code in merged)) merged[code] = typeof value === 'string' ? value : '';
+  }
+  return merged;
+}
+
 /** Merge DB/i18n keys with built-in long-text defaults (DB wins on conflict). */
 export function mergeKnownLongTexts(keys: TranslationKey[]): TranslationKey[] {
   const byKey = new Map(keys.map((k) => [k.key, k]));
@@ -211,7 +221,7 @@ export function mergeKnownLongTexts(keys: TranslationKey[]): TranslationKey[] {
         ...existing,
         category: (existing.category || known.category) as TranslationCategory,
         descriptionEn: existing.descriptionEn || known.descriptionEn,
-        values: { ...known.values, ...existing.values },
+        values: mergeLongTextValues(known.values, existing.values),
         isLongText: true,
       });
     } else {

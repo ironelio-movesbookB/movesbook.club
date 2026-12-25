@@ -48,7 +48,10 @@ const stats = (labels: readonly string[]): SportStatGroup[] => [statGroup('Stats
 
 const PROFILES: Record<EntitySportOption, AthleteSportProfile> = {
   Football: {
-    extra: [],
+    extra: [
+      field('Weak foot', ['Left', 'Right', 'Both']),
+      field('Playing phase', ['Attack', 'Defense', 'Both']),
+    ],
     stats: stats(['Rebounds', 'Steals', 'Blocks', 'Fouls']),
   },
   Basket: {
@@ -245,7 +248,7 @@ const PROFILES: Record<EntitySportOption, AthleteSportProfile> = {
   Volley: {
     footHand: false,
     role: 'Role (Position)',
-    extra: [],
+    extra: [field('Playing phase', ['Attack', 'Defense', 'Both'])],
     stats: stats(['Sets Played', 'Points', 'Blocks', 'Serves/Aces']),
   },
   Rowing: {
@@ -271,15 +274,75 @@ const PROFILES: Record<EntitySportOption, AthleteSportProfile> = {
   },
   Skiing: {
     ...INDIVIDUAL,
-    extra: [
-      field('Discipline', ['Alpine', 'Cross-Country', 'Ski Jump', 'Freestyle', 'Snowboard']),
-      field(
-        'Speciality',
-        ['Slalom', 'Giant Slalom', 'Super-G', 'Downhill', 'Combined', 'Other'],
-        true,
-      ),
-    ],
+    extra: [],
     stats: stats(['Races', 'Wins', 'Podiums', 'FIS Points']),
+    variant: {
+      field: field('Discipline', ['Alpine', 'Cross-Country', 'Ski Jump', 'Freestyle', 'Snowboard']),
+      byOption: {
+        Alpine: {
+          extra: [
+            field(
+              'Speciality',
+              ['Slalom', 'Giant Slalom', 'Super-G', 'Downhill', 'Combined', 'Other'],
+              true,
+            ),
+          ],
+          stats: stats(['Races', 'Wins', 'Podiums', 'FIS Points']),
+        },
+        'Cross-Country': {
+          extra: [
+            field(
+              'Speciality',
+              [
+                'Sprint 1.0-1.8 km',
+                'Team sprint 1.0-1.8 km',
+                'Individual interval start 10 km',
+                'Mass start 20 km',
+                'Mass start 50 km',
+                'Skiathlon 10km+10km',
+                'Relay 4 x 7.5 km',
+              ],
+              true,
+            ),
+          ],
+          stats: stats(['Races', 'Wins', 'Podiums', 'FIS Points']),
+        },
+        'Ski Jump': {
+          extra: [
+            field('Speciality', ['normal H106-109', 'long HS140', 'very long HS240'], true),
+          ],
+          stats: stats(['Races', 'Wins', 'Podiums', 'FIS Points']),
+        },
+        Freestyle: {
+          extra: [
+            field(
+              'Speciality',
+              [
+                'Moguls/Gobbe',
+                'Dual moguls',
+                'Aerials',
+                'Ski cross',
+                'Halfpipe',
+                'Slopestyle',
+                'Big air',
+              ],
+              true,
+            ),
+          ],
+          stats: stats(['Races', 'Wins', 'Podiums', 'FIS Points']),
+        },
+        Snowboard: {
+          extra: [
+            field(
+              'Speciality',
+              ['Halfpipe', 'Slopestyle', 'Big air', 'Snowboard cross', 'Giant Slalom parallel'],
+              true,
+            ),
+          ],
+          stats: stats(['Races', 'Wins', 'Podiums', 'FIS Points']),
+        },
+      },
+    },
   },
   Surf: {
     ...INDIVIDUAL,
@@ -300,7 +363,7 @@ const PROFILES: Record<EntitySportOption, AthleteSportProfile> = {
     footHand: 'Shoots',
     footHandOptions: RIGHT_LEFT,
     role: 'Role (Position)',
-    extra: [],
+    extra: [field('Playing phase', ['Offense', 'Defense', 'Both'])],
     stats: stats(['Goals', 'Assists', 'Points', 'PIM (Penalty Minutes)']),
   },
   Polo: {
@@ -340,12 +403,24 @@ const PROFILES: Record<EntitySportOption, AthleteSportProfile> = {
     subRoleOptions: ['Lead-out man', 'Mountain domestique'],
     jersey: false,
     extra: [
-      field('Discipline', ['Road', 'Track', 'MTB', 'BMX', 'Cyclo-cross', 'Gravel']),
-      field('UCI ranking / Category', ['WorldTour', 'ProTeam', 'Continental']),
+      field('Circuit', ['UCI WorldTour', 'ProTeam', 'Continental'], true),
+      field(
+        'Rider roles',
+        ['Leader (GC/Sprinter/Climber)', 'Domestique', 'Rouleur', 'Puncheur'],
+        true,
+      ),
+      field(
+        'Discipline',
+        ['Road', 'Track', 'MTB', 'Cyclocross', 'BMX', 'Gravel'],
+        true,
+      ),
+      field('UCI license level'),
+      field('Bikes / Equipment supplier'),
+      field('Federation (UCI)'),
+      field('Categories', ['Men', 'Women', 'U23'], true),
       field('FTP'),
       field('VO2max'),
       field('W/kg'),
-      field('Bike brand'),
       field('GC position'),
       field('KOM'),
       field('Points classification'),
@@ -676,14 +751,46 @@ const PROFILES: Record<EntitySportOption, AthleteSportProfile> = {
   },
   'Fitness\\Gym': {
     ...INDIVIDUAL,
-    extra: [],
+    extra: [
+      field('Experience level', ['Beginner', 'Intermediate', 'Advanced']),
+      field('Training goal'),
+    ],
     stats: [],
   },
 };
 
+/**
+ * Details about sport selected opens with these four fields for every sport.
+ * A sport that already has the same field keeps that field, including its
+ * options and multicheck, and the field moves up into this order.
+ */
+const DETAIL_PREFIX: { label: string; match: (def: SportFieldDef) => boolean }[] = [
+  { label: 'Federation', match: (def) => /^federation\b/i.test(def.label) },
+  {
+    label: 'Category',
+    match: (def) =>
+      /^(category|categories)\b/i.test(def.label) || /\/\s*category$/i.test(def.label),
+  },
+  { label: 'Discipline', match: (def) => /^discipline\b/i.test(def.label) },
+  { label: 'Equipment', match: (def) => /\bequipment\b/i.test(def.label) },
+];
+
+function withDetailPrefix(defs: SportFieldDef[]): SportFieldDef[] {
+  const used = new Set<string>();
+  const top = DETAIL_PREFIX.map((item) => {
+    const existing = defs.find((def) => !used.has(def.key) && item.match(def));
+    if (existing) {
+      used.add(existing.key);
+      return existing;
+    }
+    return field(item.label);
+  });
+  return [...top, ...defs.filter((def) => !used.has(def.key))];
+}
+
 /** Every English text of the athlete profiles, for the Section languages. */
 export function athleteSportProfileTexts(): string[] {
-  const out: string[] = [];
+  const out: string[] = ['Federation', 'Category', 'Discipline', 'Equipment'];
   const addFields = (defs: SportFieldDef[]) =>
     defs.forEach((d) => out.push(d.label, ...(d.options ?? [])));
   const addStats = (groups: SportStatGroup[]) =>
@@ -715,9 +822,13 @@ export function athleteSportExtraFields(
   profile: AthleteSportProfile,
   values: Record<string, string>,
 ): SportFieldDef[] {
-  if (!profile.variant) return profile.extra;
-  const picked = profile.variant.byOption[values[profile.variant.field.key] ?? ''];
-  return [profile.variant.field, ...profile.extra, ...(picked?.extra ?? [])];
+  const defs = profile.variant
+    ? (() => {
+        const picked = profile.variant.byOption[values[profile.variant.field.key] ?? ''];
+        return [profile.variant.field, ...profile.extra, ...(picked?.extra ?? [])];
+      })()
+    : profile.extra;
+  return withDetailPrefix(defs);
 }
 
 /** Stat groups; a chosen variant narrows them to its own list. */

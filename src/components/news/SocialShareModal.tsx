@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { X, Link2, MessageCircle, Send, Facebook, Mail } from 'lucide-react';
+import { getAuthHeaders } from '@/lib/club/servicePurchasesClient';
 import {
   buildTelegramSharePickerUrl,
   buildWhatsAppShareUrl,
@@ -24,7 +25,10 @@ interface SocialShareModalProps {
   onPostToMovesbook?: () => void;
   /** Hide the Facebook tile (e.g. invitation links). */
   showFacebook?: boolean;
-  /** Show a Mail tile that opens the mail client with this subject. */
+  /**
+   * Show a Mail tile. Opens the Movesbook Send mail box (To + message via
+   * the configured email service), not a mailto: draft in the local mail client.
+   */
   mailSubject?: string;
 }
 
@@ -41,10 +45,22 @@ export default function SocialShareModal({
   mailSubject,
 }: SocialShareModalProps) {
   const [copied, setCopied] = useState(false);
+  const [mailOpen, setMailOpen] = useState(false);
+  const [mailTo, setMailTo] = useState('');
+  const [mailSubjectValue, setMailSubjectValue] = useState('');
+  const [mailMessage, setMailMessage] = useState('');
+  const [mailSending, setMailSending] = useState(false);
+  const [mailError, setMailError] = useState('');
 
   useEffect(() => {
     if (!isOpen) {
       setCopied(false);
+      setMailOpen(false);
+      setMailTo('');
+      setMailSubjectValue('');
+      setMailMessage('');
+      setMailError('');
+      setMailSending(false);
     }
   }, [isOpen]);
 
@@ -89,7 +105,50 @@ export default function SocialShareModal({
 
   const handleMail = () => {
     if (!articleUrl) return;
-    window.location.href = `mailto:?subject=${encodeURIComponent(mailSubject ?? articleTitle)}&body=${encodeURIComponent(shareText)}`;
+    setMailError('');
+    setMailTo('');
+    setMailSubjectValue(mailSubject ?? articleTitle);
+    setMailMessage(shareText);
+    setMailOpen(true);
+  };
+
+  const handleSendMail = async () => {
+    const to = mailTo.trim();
+    const message = mailMessage.trim();
+    if (!to || !message) {
+      setMailError('Enter email and message.');
+      return;
+    }
+    if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(to)) {
+      setMailError('Enter a valid email address.');
+      return;
+    }
+    setMailSending(true);
+    setMailError('');
+    try {
+      const res = await fetch('/api/send-email', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          email: to,
+          subject: mailSubjectValue.trim() || mailSubject || articleTitle,
+          message,
+        }),
+      });
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok || result.success === false) {
+        throw new Error(
+          typeof result.error === 'string' ? result.error : 'Failed to send email',
+        );
+      }
+      setMailOpen(false);
+      onClose();
+      window.alert('Email sent successfully.');
+    } catch (e: unknown) {
+      setMailError(e instanceof Error ? e.message : 'Error sending email');
+    } finally {
+      setMailSending(false);
+    }
   };
 
   const handleCopyLink = async () => {
@@ -200,6 +259,72 @@ export default function SocialShareModal({
           </div>
         </div>
       </div>
+
+      {mailOpen ? (
+        <div className={`fixed inset-0 ${elevated ? 'z-[10000002]' : 'z-[10001]'} flex items-center justify-center bg-black/40 p-4`}>
+          <div className="relative w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
+            <button
+              type="button"
+              onClick={() => setMailOpen(false)}
+              disabled={mailSending}
+              className="absolute right-3 top-3 text-gray-400 hover:text-black disabled:opacity-50"
+              aria-label="Close"
+            >
+              <X className="h-5 w-5" />
+            </button>
+            <h2 className="mb-1 text-lg font-semibold text-gray-900">Send mail</h2>
+            <p className="mb-4 text-xs text-gray-500">
+              Mail is sent from Movesbook using the configured email service.
+            </p>
+            <label className="mb-2 block text-sm font-medium text-gray-700">Mail address</label>
+            <input
+              type="email"
+              autoFocus
+              value={mailTo}
+              onChange={(e) => setMailTo(e.target.value)}
+              placeholder="name@example.com"
+              className="mb-3 w-full rounded border border-gray-400 px-3 py-2 text-sm text-gray-900"
+              autoComplete="email"
+            />
+            <label className="mb-2 block text-sm font-medium text-gray-700">
+              Subject (optional)
+            </label>
+            <input
+              type="text"
+              value={mailSubjectValue}
+              onChange={(e) => setMailSubjectValue(e.target.value)}
+              className="mb-3 w-full rounded border border-gray-400 px-3 py-2 text-sm text-gray-900"
+            />
+            <label className="mb-2 block text-sm font-medium text-gray-700">Message</label>
+            <textarea
+              value={mailMessage}
+              onChange={(e) => setMailMessage(e.target.value)}
+              rows={5}
+              placeholder="Write your message…"
+              className="mb-3 w-full resize-none rounded border border-gray-400 px-3 py-2 text-sm text-gray-900"
+            />
+            {mailError ? <p className="mb-2 text-sm text-red-600">{mailError}</p> : null}
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setMailOpen(false)}
+                disabled={mailSending}
+                className="rounded border border-gray-400 px-4 py-2 text-sm hover:bg-gray-50 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleSendMail()}
+                disabled={mailSending}
+                className="rounded bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+              >
+                {mailSending ? 'Sending…' : 'Send mail'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </>
   );
 }

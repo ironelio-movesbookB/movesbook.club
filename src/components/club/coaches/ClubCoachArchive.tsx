@@ -41,14 +41,20 @@ const TABS: { id: ClubCoachStatus; label: string }[] = [
 
 const EMPTY_FILTERS: Filters = { search: '', groupId: '', role: '' };
 
-export default function ClubCoachArchive({ embedded = false }: { embedded?: boolean }) {
+export default function ClubCoachArchive({
+  embedded = false,
+  hideActiveList = false,
+}: {
+  embedded?: boolean;
+  hideActiveList?: boolean;
+}) {
   const router = useRouter();
   const { t } = useLanguage();
   const [meta, setMeta] = useState<Meta | null>(null);
   const [items, setItems] = useState<ClubCoach[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [tab, setTab] = useState<ClubCoachStatus>('active');
+  const [tab, setTab] = useState<ClubCoachStatus>(hideActiveList ? 'pending' : 'active');
   const [draft, setDraft] = useState<Filters>(EMPTY_FILTERS);
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
   const [ordering, setOrdering] = useState<Ordering>('name-asc');
@@ -298,7 +304,7 @@ export default function ClubCoachArchive({ embedded = false }: { embedded?: bool
 
       <div>
         <div className="flex flex-wrap gap-0">
-          {TABS.map((entry) => (
+          {(hideActiveList ? TABS.filter((entry) => entry.id !== 'active') : TABS).map((entry) => (
             <button
               key={entry.id}
               type="button"

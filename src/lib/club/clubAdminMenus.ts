@@ -161,7 +161,7 @@ export const CLUB_ADMIN_ARCHIVE_GROUPS: ClubAdminArchiveItem[][] = [
     {
       kind: 'child',
       label: 'Full list',
-      path: '/clubMembers/memberList?section=staff&nav=archive&tab=coaches',
+      path: '/clubMembers/memberList?section=staff&nav=archive&tab=personal-trainers',
     },
     { kind: 'child', label: 'Tactical Actions', path: '/club/coaches/tactics-whiteboard' },
   ],
