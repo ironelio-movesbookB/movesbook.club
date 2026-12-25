@@ -35,6 +35,7 @@ export const addProcedurePaymentSchema = z.object({
   requireOperatorPassword: z.boolean().optional(),
   payMode: z.string().optional().nullable(),
   paymentType: z.enum(['D', 'B']).optional().nullable(),
+  creditVoucherAmount: z.coerce.number().nonnegative().optional().nullable(),
   taxDoc: z.boolean().optional(),
   debtTotal: z.number().optional().nullable(),
   debtExpire: z.string().optional().nullable(),

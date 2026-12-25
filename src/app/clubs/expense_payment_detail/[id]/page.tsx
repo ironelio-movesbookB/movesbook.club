@@ -226,6 +226,7 @@ export default function ExpensePaymentDetailPage() {
           description: values.description,
           payMode: values.payMode,
           paymentType: values.paymentType,
+          creditVoucherAmount: distribution.creditVoucherAmount,
           taxDoc: values.taxDoc,
           operatorId: values.operatorId,
           operatorPassword: values.operatorPassword,

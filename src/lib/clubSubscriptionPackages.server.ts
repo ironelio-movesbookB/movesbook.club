@@ -33,6 +33,8 @@ const PACKAGE_COLUMN_DEFINITIONS: Record<string, string> = {
   package_cost: 'VARCHAR(80) NULL',
   /** Vertical position of the package in the "All subscription packages" table. */
   table_order: 'INT NULL',
+  /** Each list price can have up to MAX_PACKAGE_SLOTS Special Packages: 1, 2, 3 (old rows are package 1). */
+  package_slot: 'TINYINT NOT NULL DEFAULT 1',
   created: 'DATETIME DEFAULT CURRENT_TIMESTAMP',
   modified: 'DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP'
 };
@@ -59,9 +61,19 @@ export type PackageService = {
   orderPosition: number;
 };
 
+/** Special Packages a single list price (subscription) can have. */
+export const MAX_PACKAGE_SLOTS = 3;
+
+/** Package number 1..MAX_PACKAGE_SLOTS from a query/body value (anything else = 1). */
+export function parsePackageSlot(value: unknown): number {
+  const slot = Number.parseInt(String(value ?? ''), 10);
+  return Number.isInteger(slot) && slot >= 1 && slot <= MAX_PACKAGE_SLOTS ? slot : 1;
+}
+
 export type PackageRecord = {
   id: string | null;
   listpriceId: string;
+  slot: number;
   packageName: string;
   putTable: boolean;
   serviceIds: string[];
@@ -339,10 +351,11 @@ function parseViewOrder(value: unknown): Record<string, number> {
   return map;
 }
 
-function mapPackageRow(row: Record<string, unknown>, listpriceId: string): PackageRecord {
+function mapPackageRow(row: Record<string, unknown>, listpriceId: string, slot: number): PackageRecord {
   return {
     id: text(row.id) || null,
     listpriceId,
+    slot,
     packageName: text(row.package_name),
     putTable: isTruthyFlag(row.put_table),
     serviceIds: parseServiceIds(row.service_ids),
@@ -352,19 +365,26 @@ function mapPackageRow(row: Record<string, unknown>, listpriceId: string): Packa
   };
 }
 
-export async function fetchPackageByListprice(context: PackageContext, listpriceId: string): Promise<PackageRecord> {
+export async function fetchPackageByListprice(
+  context: PackageContext,
+  listpriceId: string,
+  slot = 1
+): Promise<PackageRecord> {
   const tableName = await ensurePackageTable();
   const rows = await prisma.$queryRawUnsafe<Record<string, unknown>[]>(
-    `SELECT * FROM \`${tableName}\` WHERE listprice_id = ? AND user_id IN (${placeholders(context.userIds)})
+    `SELECT * FROM \`${tableName}\` WHERE listprice_id = ? AND COALESCE(package_slot, 1) = ?
+       AND user_id IN (${placeholders(context.userIds)})
      ORDER BY id ASC LIMIT 1`,
     listpriceId,
+    slot,
     ...context.userIds
   );
   return rows[0]
-    ? mapPackageRow(rows[0], listpriceId)
+    ? mapPackageRow(rows[0], listpriceId, slot)
     : {
         id: null,
         listpriceId,
+        slot,
         packageName: '',
         putTable: false,
         serviceIds: [],
@@ -374,7 +394,31 @@ export async function fetchPackageByListprice(context: PackageContext, listprice
       };
 }
 
-/** Insert or update the package row linked to a list price (legacy upsert by listprice_id). */
+export type PackageSlotSummary = { slot: number; exists: boolean; packageName: string; putTable: boolean };
+
+/** The MAX_PACKAGE_SLOTS Special Packages of a list price (name + "in the table"), for the package selector. */
+export async function fetchPackageSlots(context: PackageContext, listpriceId: string): Promise<PackageSlotSummary[]> {
+  const tableName = await ensurePackageTable();
+  const rows = await prisma.$queryRawUnsafe<Record<string, unknown>[]>(
+    `SELECT id, COALESCE(package_slot, 1) AS slot, package_name, put_table FROM \`${tableName}\`
+     WHERE listprice_id = ? AND user_id IN (${placeholders(context.userIds)})
+     ORDER BY id ASC`,
+    listpriceId,
+    ...context.userIds
+  );
+  return Array.from({ length: MAX_PACKAGE_SLOTS }, (_, index) => {
+    const slot = index + 1;
+    const row = rows.find((r) => Number(r.slot) === slot);
+    return {
+      slot,
+      exists: Boolean(row),
+      packageName: row ? text(row.package_name) : '',
+      putTable: row ? isTruthyFlag(row.put_table) : false
+    };
+  });
+}
+
+/** Insert or update one of the Special Packages (1..MAX_PACKAGE_SLOTS) of a list price. */
 export async function upsertPackage(
   context: PackageContext,
   listpriceId: string,
@@ -385,10 +429,11 @@ export async function upsertPackage(
     view_order: string;
     package_feature: string;
     package_cost: string;
-  }>
+  }>,
+  slot = 1
 ) {
   const tableName = await ensurePackageTable();
-  const existing = await fetchPackageByListprice(context, listpriceId);
+  const existing = await fetchPackageByListprice(context, listpriceId, slot);
   const ownerValues = {
     user_id: context.userIds[context.userIds.length - 1] ?? context.userId,
     club_id: context.club?.id ?? null
@@ -412,7 +457,8 @@ export async function upsertPackage(
     package_feature: '',
     ...values,
     ...ownerValues,
-    listprice_id: listpriceId
+    listprice_id: listpriceId,
+    package_slot: slot
   };
   const columns = Object.keys(insertValues);
   await prisma.$executeRawUnsafe(

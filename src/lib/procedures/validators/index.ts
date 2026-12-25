@@ -211,6 +211,7 @@ export function parseAddPayment(
     requireOperatorPassword: data.requireOperatorPassword,
     payMode: data.payMode,
     paymentType: data.paymentType,
+    creditVoucherAmount: data.creditVoucherAmount,
     taxDoc: data.taxDoc,
     debtTotal: data.debtTotal,
     debtExpire: data.debtExpire,

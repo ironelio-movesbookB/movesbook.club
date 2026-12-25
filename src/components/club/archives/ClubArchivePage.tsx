@@ -22,12 +22,20 @@ type Props = {
   showFilters?: boolean;
   /** Show row checkboxes (without requiring delete handlers). */
   selectable?: boolean;
+  /** Controlled selected row id for row highlight. */
+  selectedId?: string | null;
+  /** Called when a row is clicked. */
+  onRowClick?: (row: Member) => void;
   /** Prefer this club when the admin owns more than one. */
   clubId?: string | null;
   /** Prefer this team when the admin is a Team Admin. */
   teamId?: string | null;
   /** Scope to one member (Member Overview → Mngmnt). Falls back to ?memberId=. */
   memberId?: string | null;
+  /** Optional lower date bound for period-specific archives. */
+  fromDate?: string;
+  /** Optional upper date bound for period-specific archives. */
+  toDate?: string;
   headerAction?: ReactNode;
   /** Bump to force a reload (e.g. after adding a member). */
   refreshKey?: number;
@@ -59,9 +67,13 @@ function ClubArchivePageInner({
   emptyMessage = 'No records found.',
   showFilters = true,
   selectable = false,
+  selectedId,
+  onRowClick,
   clubId,
   teamId,
   memberId: memberIdProp,
+  fromDate,
+  toDate,
   headerAction,
   refreshKey = 0,
   getRowClassName,
@@ -103,6 +115,8 @@ function ClubArchivePageInner({
         teamId: teamId || undefined,
         memberId: memberId || undefined,
         productId,
+        fromDate,
+        toDate,
         ...filters.applied,
       });
       setTotal(res.total);
@@ -159,6 +173,8 @@ function ClubArchivePageInner({
     teamId,
     memberId,
     productId,
+    fromDate,
+    toDate,
     refreshKey,
   ]);
 
@@ -243,6 +259,8 @@ function ClubArchivePageInner({
           bordered={bordered}
           columns={columns}
           rows={data}
+          selectedId={selectedId}
+          onRowClick={onRowClick}
           getRowClassName={getRowClassName}
           loading={loading}
           emptyMessage={emptyMessage}

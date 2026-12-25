@@ -371,6 +371,7 @@ export function createProcedureClient(code: ProcedureTypeCode) {
         description?: string;
         payMode?: string;
         paymentType?: string;
+        creditVoucherAmount?: number;
         taxDoc?: boolean;
         operatorId?: string;
         operatorPassword?: string;
@@ -396,6 +397,7 @@ export function createProcedureClient(code: ProcedureTypeCode) {
           notes: input.description ?? input.notes ?? null,
           payMode: input.payMode ?? null,
           paymentType: input.paymentType ?? null,
+          creditVoucherAmount: input.creditVoucherAmount ?? null,
           taxDoc: input.taxDoc ?? false,
           operatorId: input.operatorId ?? null,
           operatorPassword: input.operatorPassword ?? null,

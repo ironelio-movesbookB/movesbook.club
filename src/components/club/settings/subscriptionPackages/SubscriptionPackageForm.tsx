@@ -11,6 +11,7 @@ import ListpriceEditSubTabs, { PRICELIST_PATH } from './ListpriceEditSubTabs';
 import { authFetch, formatMoney, type PackageDetailResponse, type PackageService } from './types';
 import StatusToast, { type Toast } from './StatusToast';
 import TypologyBadge from './TypologyBadge';
+import PackageSlotTabs, { packageSlotLabel, withPackageSlot } from './PackageSlotTabs';
 
 type Draft = {
   packageName: string;
@@ -30,8 +31,23 @@ function draftFrom(data: PackageDetailResponse): Draft {
   };
 }
 
-/** "Subscription package" tab. Legacy: clubsetting_typology_subscription_package.ctp */
-export default function SubscriptionPackageForm({ listpriceId }: { listpriceId: string }) {
+/** Same content (order included): used to warn before leaving a package with unsaved changes. */
+function sameDraft(a: Draft, b: Draft): boolean {
+  return (
+    a.packageName === b.packageName &&
+    a.packageCost === b.packageCost &&
+    a.putTable === b.putTable &&
+    a.order.join() === b.order.join() &&
+    a.selected.size === b.selected.size &&
+    [...a.selected].every((id) => b.selected.has(id))
+  );
+}
+
+/**
+ * "Subscription package" tab. Legacy: clubsetting_typology_subscription_package.ctp
+ * `slot`: which of the 3 Special Packages of the list price is edited (1, 2, 3).
+ */
+export default function SubscriptionPackageForm({ listpriceId, slot = 1 }: { listpriceId: string; slot?: number }) {
   const router = useRouter();
   const [data, setData] = useState<PackageDetailResponse | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -47,7 +63,7 @@ export default function SubscriptionPackageForm({ listpriceId }: { listpriceId: 
     setLoading(true);
     setLoadError(null);
     authFetch<PackageDetailResponse>(
-      `/api/club/settings/subscription-package?listpriceId=${encodeURIComponent(listpriceId)}`
+      `/api/club/settings/subscription-package?listpriceId=${encodeURIComponent(listpriceId)}&slot=${slot}`
     )
       .then((response) => {
         if (cancelled) return;
@@ -59,7 +75,7 @@ export default function SubscriptionPackageForm({ listpriceId }: { listpriceId: 
     return () => {
       cancelled = true;
     };
-  }, [listpriceId]);
+  }, [listpriceId, slot]);
 
   const save = useCallback(
     async (next: Draft, successMessage = 'Updated successfully.') => {
@@ -69,6 +85,7 @@ export default function SubscriptionPackageForm({ listpriceId }: { listpriceId: 
           method: 'PUT',
           body: JSON.stringify({
             listpriceId,
+            slot,
             packageName: next.packageName,
             packageCost: next.packageCost,
             putTable: next.putTable,
@@ -77,13 +94,36 @@ export default function SubscriptionPackageForm({ listpriceId }: { listpriceId: 
           })
         });
         setToast({ type: 'success', message: successMessage });
+        // Keep the package selector and the "unsaved changes" check in step with what was saved.
+        setData((current) =>
+          current
+            ? {
+                ...current,
+                package: {
+                  ...current.package,
+                  packageName: next.packageName,
+                  packageCost: next.packageCost,
+                  putTable: next.putTable,
+                  serviceIds: next.order.filter((id) => next.selected.has(id))
+                },
+                services: next.order
+                  .map((id) => current.services.find((s) => s.id === id))
+                  .filter((s): s is PackageService => Boolean(s)),
+                slots: current.slots.map((item) =>
+                  item.slot === slot
+                    ? { ...item, exists: true, packageName: next.packageName, putTable: next.putTable }
+                    : item
+                )
+              }
+            : current
+        );
       } catch (e) {
         setToast({ type: 'error', message: e instanceof Error ? e.message : 'Failed to update' });
       } finally {
         setSaving(false);
       }
     },
-    [listpriceId]
+    [listpriceId, slot]
   );
 
   if (loading) {
@@ -127,7 +167,7 @@ export default function SubscriptionPackageForm({ listpriceId }: { listpriceId: 
     try {
       await authFetch('/api/club/settings/subscription-package', {
         method: 'PATCH',
-        body: JSON.stringify({ listpriceId, viewOrder: draft.order })
+        body: JSON.stringify({ listpriceId, slot, viewOrder: draft.order })
       });
       await authFetch('/api/club/settings/subscription-packages', {
         method: 'PUT',
@@ -139,6 +179,14 @@ export default function SubscriptionPackageForm({ listpriceId }: { listpriceId: 
     } finally {
       setCopyingOrder(false);
     }
+  };
+
+  /** Another of the 3 Special Packages: asks first if this one has unsaved changes. */
+  const selectSlot = (next: number) => {
+    if (!sameDraft(draft, draftFrom(data)) && !window.confirm(`${packageSlotLabel(slot)} has unsaved changes. Leave without saving?`)) {
+      return;
+    }
+    router.push(withPackageSlot(`${PRICELIST_PATH}/package/${encodeURIComponent(listpriceId)}`, next));
   };
 
   const toggleService = (id: string, checked: boolean) => {
@@ -212,7 +260,9 @@ export default function SubscriptionPackageForm({ listpriceId }: { listpriceId: 
           </div>
         </div>
 
-        <ListpriceEditSubTabs listpriceId={listpriceId} showAllPackagesLink />
+        <ListpriceEditSubTabs listpriceId={listpriceId} slot={slot} showAllPackagesLink />
+
+        <PackageSlotTabs slots={data.slots} active={slot} onSelect={selectSlot} />
 
         <div className="space-y-4 p-4">
           <div className="flex flex-wrap items-center gap-x-10 gap-y-3 text-sm">
@@ -255,6 +305,7 @@ export default function SubscriptionPackageForm({ listpriceId }: { listpriceId: 
                 className="h-5 w-5"
               />
               Put this typology of subscription among the &quot;Subscription packages&quot;
+              <span className="text-xs text-gray-500">({packageSlotLabel(slot)})</span>
             </label>
           </div>
 

@@ -185,14 +185,24 @@ async function fetchPackageNames(listpriceIds: string[], userIds: string[], club
   const userPlaceholders = userIds.map(() => '?').join(',');
   const idPlaceholders = listpriceIds.map(() => '?').join(',');
   const clubFilter = clubId && columns.has('club_id') ? ' AND club_id = ?' : '';
+  // A list price can have up to 3 Special Packages: their names, in package order ("Pool + protein | Gold").
+  const slotOrder = columns.has('package_slot') ? 'COALESCE(package_slot, 1), ' : '';
   const rows = await prisma.$queryRawUnsafe<{ listprice_id: string | number; package_name: string | null }[]>(
     `SELECT listprice_id, package_name FROM \`${packageTable}\`
-     WHERE listprice_id IN (${idPlaceholders}) AND user_id IN (${userPlaceholders}) ${clubFilter}`,
+     WHERE listprice_id IN (${idPlaceholders}) AND user_id IN (${userPlaceholders}) ${clubFilter}
+     ORDER BY ${slotOrder}id`,
     ...listpriceIds,
     ...userIds,
     ...(clubFilter ? [clubId] : [])
   );
-  for (const row of rows) result.set(String(row.listprice_id), text(row.package_name));
+  const names = new Map<string, string[]>();
+  for (const row of rows) {
+    const name = text(row.package_name);
+    if (!name) continue;
+    const key = String(row.listprice_id);
+    names.set(key, [...(names.get(key) ?? []), name]);
+  }
+  for (const [key, list] of names) result.set(key, list.join(' | '));
   return result;
 }
 

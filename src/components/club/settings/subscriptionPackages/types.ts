@@ -41,6 +41,8 @@ export type ListpriceSummary = {
 export type PackageDetail = {
   id: string | null;
   listpriceId: string;
+  /** Which of the 3 Special Packages of the list price (1, 2, 3). */
+  slot: number;
   packageName: string;
   putTable: boolean;
   serviceIds: string[];
@@ -52,8 +54,15 @@ export type PackageDetailResponse = {
   listprice: ListpriceSummary;
   pricelistOptions: { id: string; label: string }[];
   package: PackageDetail;
+  /** The 3 Special Packages of the list price, for the package selector. */
+  slots: PackageSlotSummary[];
   services: PackageService[];
 };
+
+export type PackageSlotSummary = { slot: number; exists: boolean; packageName: string; putTable: boolean };
+
+/** Special Packages a single list price (subscription) can have. */
+export const MAX_PACKAGE_SLOTS = 3;
 
 export type PackageTableRow = {
   id: string;

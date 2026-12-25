@@ -71,6 +71,11 @@ export async function deleteSingleDeadline(
       .filter((payment) => !payment.cancelledAt && !payment.reversalOfId && payment.payMode === 'card')
       .reduce((sum, payment) => sum + Number(payment.amount), 0)
   );
+  const voucherPaidAmount = round2(
+    payments
+      .filter((payment) => !payment.cancelledAt && !payment.reversalOfId && payment.payMode === 'credit_voucher')
+      .reduce((sum, payment) => sum + Number(payment.amount), 0)
+  );
   const rawInstallments = await prisma.procedureInstallment.findMany({
     where: { procedureRecordId: recordId },
     orderBy: [{ expireDate: 'asc' }, { paymentDate: 'asc' }, { createdAt: 'asc' }],
@@ -120,6 +125,9 @@ export async function deleteSingleDeadline(
 
     if (cardPaidAmount > 0) {
       await restoreCardCreditPayment(ctx.club.id, record.memberId, cardPaidAmount, ctx.userId, tx);
+    }
+    if (voucherPaidAmount > 0) {
+      await restoreCardCreditPayment(ctx.club.id, record.memberId, voucherPaidAmount, ctx.userId, tx);
     }
   });
 

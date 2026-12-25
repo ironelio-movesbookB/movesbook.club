@@ -20,6 +20,8 @@ export type ArchiveType =
   | 'product-sales-unified'
   | 'product-sale-lines'
   | 'credits'
+  | 'credit-historical'
+  | 'credit-payments'
   | 'cash-movements'
   | 'deadlines'
   | 'payments'
