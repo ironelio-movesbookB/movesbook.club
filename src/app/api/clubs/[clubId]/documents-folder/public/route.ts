@@ -41,7 +41,48 @@ export async function GET(
   const docId = request.nextUrl.searchParams.get('docId');
 
   if (!docId) {
-    const category = parseDocumentCategory(request.nextUrl.searchParams.get('folder'));
+    const folderParam = request.nextUrl.searchParams.get('folder');
+    const mapItem = (
+      item: ReturnType<typeof listDocumentsFolderItems>[number],
+      category: (typeof DOCUMENT_CATEGORIES)[number]['key'],
+      categoryLabel: string,
+    ) => ({
+      id: item.id,
+      title: item.title,
+      type: item.type,
+      category,
+      categoryLabel,
+      publicUrl: documentPublicHref(params.clubId, item.id),
+      filePath: clubDocumentFileHref(item.filePath) || item.filePath,
+    });
+
+    if (folderParam === 'all') {
+      const sections = DOCUMENT_CATEGORIES.filter((entry) => isCategoryShared(folder, entry.key));
+      if (sections.length === 0) {
+        return NextResponse.json(
+          { error: 'Documents page is not shared' },
+          { status: 403 },
+        );
+      }
+      const items = sections.flatMap((entry) =>
+        listDocumentsFolderItems(entity.description, {
+          sharedOnly: true,
+          category: entry.key,
+        }).map((item) => mapItem(item, entry.key, entry.label)),
+      );
+      return NextResponse.json({
+        mode: 'page',
+        clubId: params.clubId,
+        clubName: entity.entityName,
+        category: 'all',
+        categoryLabel: 'All sections',
+        logoUrl,
+        bannerUrl,
+        items,
+      });
+    }
+
+    const category = parseDocumentCategory(folderParam);
     if (!isCategoryShared(folder, category)) {
       return NextResponse.json(
         { error: 'Documents page is not shared' },
@@ -62,13 +103,7 @@ export async function GET(
       categoryLabel,
       logoUrl,
       bannerUrl,
-      items: items.map((item) => ({
-        id: item.id,
-        title: item.title,
-        type: item.type,
-        publicUrl: documentPublicHref(params.clubId, item.id),
-        filePath: clubDocumentFileHref(item.filePath) || item.filePath,
-      })),
+      items: items.map((item) => mapItem(item, category, categoryLabel)),
     });
   }
 

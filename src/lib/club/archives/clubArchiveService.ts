@@ -969,6 +969,7 @@ export async function listUnifiedProductSales(
       items.push({
         id: `proc-${row.id}`,
         procedureRecordId: row.id,
+        procedureType: PROCEDURE_TYPE_CODES.PRODUCT_SALE,
         memberId: row.memberId,
         userId: row.memberId,
         name: row.memberName,

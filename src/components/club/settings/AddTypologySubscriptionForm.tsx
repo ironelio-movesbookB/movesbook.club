@@ -1143,7 +1143,7 @@ export default function AddTypologySubscriptionForm(props: AddTypologySubscripti
                   options={staffOptions.technicalTeam}
                   loading={loadingStaff}
                   emptyText="No coaches, personal trainers or instructors in this club yet."
-                  manageHref="/club/staff?tab=coaches"
+                  manageHref="/club/staff?tab=personal-trainers"
                   onChange={(id) => setForm((current) => ({ ...current, coaches: id }))}
                   className="xl:col-span-2 xl:max-w-xl"
                 />

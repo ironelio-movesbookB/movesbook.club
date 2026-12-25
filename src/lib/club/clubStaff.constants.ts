@@ -72,15 +72,15 @@ export type ClubStaffUserLevel = (typeof CLUB_STAFF_USER_LEVELS)[number]['value'
 
 /**
  * Staff archive tab order (left → right):
- * Instructors · Coaches · List of the Staff · Board · Personal Trainers ·
+ * Instructors · List of the Staff · Board · Personal Trainers & Coaches ·
  * Customer Care · Company roles · Contracts · Groups & roles (last).
+ * Old `tab=coaches` links open Personal Trainers & Coaches.
  */
 export const CLUB_STAFF_TABS = [
   { id: 'instructors', label: 'Instructors', role: 'Instructor' },
-  { id: 'coaches', label: 'Coaches' },
   { id: 'all', label: 'List of the Staff' },
   { id: 'board-members', label: 'Board members' },
-  { id: 'personal-trainers', label: 'Personal Trainers', role: 'Personal trainer' },
+  { id: 'personal-trainers', label: 'Personal Trainers & Coaches', role: 'Personal trainer' },
   { id: 'customer-care', label: 'Customer Care', role: 'Customers Care' },
   { id: 'company-roles', label: 'Company roles' },
   { id: 'contracts', label: 'Contracts & Remunerations' },
@@ -88,6 +88,11 @@ export const CLUB_STAFF_TABS = [
 ] as const;
 
 export type ClubStaffTabId = (typeof CLUB_STAFF_TABS)[number]['id'];
+
+export function resolveClubStaffTab(requested: string | null | undefined): ClubStaffTabId {
+  if (requested === 'coaches') return 'personal-trainers';
+  return CLUB_STAFF_TABS.find((entry) => entry.id === requested)?.id ?? 'all';
+}
 
 /** Club/team memberships where this person is staff (for List of the Staff). */
 export type ClubStaffWorkspaceRef = {

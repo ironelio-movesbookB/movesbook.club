@@ -8,6 +8,7 @@ import ClubDocumentViewShell from '@/components/club/documents/ClubDocumentViewS
 import DocumentsInstructAiModal from '@/components/club/documents/DocumentsInstructAiModal';
 import { getAuthHeaders } from '@/lib/club/servicePurchasesClient';
 import {
+  DOCUMENT_CATEGORIES,
   parseDocumentCategory,
   type DocumentCategory,
 } from '@/lib/club/clubDocumentsFolder';
@@ -16,6 +17,8 @@ type SharedItem = {
   id: string;
   title: string;
   type: string;
+  category?: DocumentCategory;
+  categoryLabel?: string;
   publicUrl: string;
   filePath?: string;
 };
@@ -23,7 +26,9 @@ type SharedItem = {
 function ClubDocumentsSharedContent() {
   const searchParams = useSearchParams();
   const clubId = searchParams?.get('clubId') || '';
-  const category = parseDocumentCategory(searchParams?.get('folder'));
+  const folderParam = searchParams?.get('folder') || '';
+  const allSections = folderParam === 'all';
+  const category = allSections ? 'all' : parseDocumentCategory(folderParam);
   const [clubName, setClubName] = useState('');
   const [categoryLabel, setCategoryLabel] = useState('Documents');
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
@@ -80,7 +85,7 @@ function ClubDocumentsSharedContent() {
     return () => {
       cancelled = true;
     };
-  }, [clubId, category]);
+  }, [clubId, category, allSections]);
 
   const selectedDocs = useMemo(
     () => items.filter((item) => selectedIds.includes(item.id)),
@@ -105,7 +110,9 @@ function ClubDocumentsSharedContent() {
           method: 'PATCH',
           headers: getAuthHeaders(),
           body: JSON.stringify({
-            category,
+            category: allSections
+              ? selectedDocs[0]?.category || 'management'
+              : category,
             aiInstruction: {
               documentIds: selectedDocs.map((d) => d.id),
               documentTitles: selectedDocs.map((d) => d.title),
@@ -116,7 +123,7 @@ function ClubDocumentsSharedContent() {
         const data = (await res.json()) as { error?: string };
         if (!res.ok) throw new Error(data.error || 'Failed to save AI instruction');
       } else if (typeof window !== 'undefined') {
-        const key = `mb_docs_ai_${clubId}_${category as DocumentCategory}`;
+        const key = `mb_docs_ai_${clubId}_${allSections ? 'all' : category}`;
         window.sessionStorage.setItem(
           key,
           JSON.stringify({
@@ -206,25 +213,41 @@ function ClubDocumentsSharedContent() {
           No visible documents.
         </p>
       ) : (
-        <ul className="divide-y divide-gray-200 rounded border border-gray-300 bg-white">
-          {items.map((item) => (
-            <li key={item.id} className="flex items-center gap-3 px-4 py-3">
-              <input
-                type="checkbox"
-                checked={selectedIds.includes(item.id)}
-                onChange={() => toggleSelect(item.id)}
-                aria-label={`Select for Instruct AI: ${item.title}`}
-              />
-              <Link
-                href={item.publicUrl}
-                className="flex min-w-0 flex-1 items-center justify-between gap-3 text-sm font-medium text-teal-800 hover:underline"
-              >
-                <span className="truncate">{item.title}</span>
-                <span className="shrink-0 text-xs uppercase text-gray-500">{item.type}</span>
-              </Link>
-            </li>
+        <div className="space-y-4">
+          {(allSections
+            ? DOCUMENT_CATEGORIES.map((entry) => ({
+                key: entry.key,
+                label: entry.label,
+                rows: items.filter((item) => item.category === entry.key),
+              })).filter((group) => group.rows.length > 0)
+            : [{ key: 'section', label: '', rows: items }]
+          ).map((group) => (
+            <div key={group.key}>
+              {group.label ? (
+                <h2 className="mb-2 text-sm font-semibold text-gray-800">{group.label}</h2>
+              ) : null}
+              <ul className="divide-y divide-gray-200 rounded border border-gray-300 bg-white">
+                {group.rows.map((item) => (
+                  <li key={item.id} className="flex items-center gap-3 px-4 py-3">
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.includes(item.id)}
+                      onChange={() => toggleSelect(item.id)}
+                      aria-label={`Select for Instruct AI: ${item.title}`}
+                    />
+                    <Link
+                      href={item.publicUrl}
+                      className="flex min-w-0 flex-1 items-center justify-between gap-3 text-sm font-medium text-teal-800 hover:underline"
+                    >
+                      <span className="truncate">{item.title}</span>
+                      <span className="shrink-0 text-xs uppercase text-gray-500">{item.type}</span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
           ))}
-        </ul>
+        </div>
       )}
 
       <DocumentsInstructAiModal

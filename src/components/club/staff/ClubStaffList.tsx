@@ -17,6 +17,7 @@ import {
   CLUB_STAFF_USER_LEVELS,
   MAX_STAFF_EMPLOYMENT_AREAS,
   notifyClubStaffChanged,
+  resolveClubStaffTab,
   parseEmploymentAreas,
   staffHasEmploymentArea,
   staffRowTextClass,
@@ -167,12 +168,8 @@ function matchesSpecializedTab(item: ClubStaffListItem, tab: ClubStaffTabId): bo
         (item.remunerationCount != null && item.remunerationCount > 0),
     );
   }
-  if (tab === 'coaches') {
-    return Boolean(item.isCoach);
-  }
   if (tab === 'personal-trainers') {
-    if (item.isCoach) return false;
-    return staffHasEmploymentArea(item.role, 'Personal trainer');
+    return Boolean(item.isCoach) || staffHasEmploymentArea(item.role, 'Personal trainer');
   }
   if (item.isCoach) return false;
   const tabMeta = CLUB_STAFF_TABS.find((entry) => entry.id === tab);
@@ -224,10 +221,7 @@ export default function ClubStaffList() {
   const searchParams = useSearchParams();
   const { t } = useLanguage();
   const preset = searchParams?.get('preset') ?? '';
-  const [tab, setTab] = useState<ClubStaffTabId>(() => {
-    const requested = searchParams?.get('tab') ?? '';
-    return CLUB_STAFF_TABS.find((entry) => entry.id === requested)?.id ?? 'all';
-  });
+  const [tab, setTab] = useState<ClubStaffTabId>(() => resolveClubStaffTab(searchParams?.get('tab')));
   const [people, setPeople] = useState<ClubStaffListItem[]>([]);
   const [memberships, setMemberships] = useState<ClubStaffListItem[]>([]);
   const [ownedWorkspaces, setOwnedWorkspaces] = useState<ClubOwnedWorkspace[]>([]);
@@ -248,7 +242,7 @@ export default function ClubStaffList() {
     name: string;
     levels: ClubStaffUserLevel[];
   } | null>(null);
-  const showCoachesSection = tab === 'coaches' && canManageCoaches;
+  const showCoachesSection = tab === 'personal-trainers' && canManageCoaches;
   const showClubTeamColumn = isSpecializedTab(tab);
 
   useEffect(() => {
@@ -357,6 +351,13 @@ export default function ClubStaffList() {
       tab === 'all'
         ? source.filter(matchesListOfStaff)
         : source.filter((item) => matchesSpecializedTab(item, tab));
+
+    if (tab === 'personal-trainers') {
+      const trainerUserIds = new Set(
+        rows.filter((item) => !item.isCoach && item.userId).map((item) => item.userId),
+      );
+      rows = rows.filter((item) => !item.isCoach || !item.userId || !trainerUserIds.has(item.userId));
+    }
 
     if (workspaceFilter !== 'all') {
       rows = rows.filter((item) => {
@@ -530,9 +531,9 @@ export default function ClubStaffList() {
     <div className="flex h-full w-full flex-col p-4">
       <StaffTabsBar tab={tab} onTabChange={setTab} />
 
-      {tab === 'personal-trainers' || tab === 'coaches' ? (
+      {tab === 'personal-trainers' ? (
         <div className="border border-gray-200 border-b-0 bg-[#efe7b3] px-4 py-2 text-sm font-semibold text-gray-900">
-          {tab === 'coaches' ? 'Coaches' : 'Personal Trainers'}
+          Personal Trainers & Coaches
         </div>
       ) : null}
 
@@ -893,10 +894,10 @@ export default function ClubStaffList() {
       {showCoachesSection ? (
         <div className="mt-4 overflow-hidden rounded-md border border-gray-200 bg-white">
           <div className="border-b border-gray-200 bg-[#efe7b3] px-4 py-2 text-sm font-semibold text-gray-900">
-            Coaches
+            Personal Trainers & Coaches
           </div>
           <div className="p-3">
-            <ClubCoachArchive embedded />
+            <ClubCoachArchive embedded hideActiveList />
           </div>
         </div>
       ) : null}

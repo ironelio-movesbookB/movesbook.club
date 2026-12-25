@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useState, type ReactNode } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { Pencil, Trash2 } from 'lucide-react';
 import ProcedureArchiveShell from '@/components/procedures/ProcedureArchiveShell';
@@ -45,6 +45,8 @@ type Props = {
   onPhotoModeChange?: (mode: 'with' | 'without') => void;
   onEditItem?: (item: Member) => void;
   onDeleteItem?: (item: Member) => void;
+  /** When set, Delete selected calls this once instead of once per row. */
+  onDeleteSelectedItems?: (items: Member[]) => void;
   bordered?: boolean;
   /** Hide the "Filter · …" title for a tighter toolbar (Administration). */
   compactFilters?: boolean;
@@ -79,6 +81,7 @@ function ClubArchivePageInner({
   onPhotoModeChange,
   onEditItem,
   onDeleteItem,
+  onDeleteSelectedItems,
   bordered = false,
   compactFilters = false,
   maxVisibleRows,
@@ -95,6 +98,10 @@ function ClubArchivePageInner({
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(initialPageSize);
   const [total, setTotal] = useState(0);
+  const onEditItemRef = useRef(onEditItem);
+  const onDeleteItemRef = useRef(onDeleteItem);
+  onEditItemRef.current = onEditItem;
+  onDeleteItemRef.current = onDeleteItem;
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -114,16 +121,16 @@ function ClubArchivePageInner({
       });
       setTotal(res.total);
       const items = res.items as Member[];
-      if (onEditItem || onDeleteItem) {
+      if (onEditItemRef.current || onDeleteItemRef.current) {
         setData(
           items.map((item) => ({
             ...item,
-            edit: onEditItem ? (
+            edit: onEditItemRef.current ? (
               <button
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  onEditItem(item);
+                  onEditItemRef.current?.(item);
                 }}
                 className="text-blue-600 hover:text-blue-800"
                 title="Edit"
@@ -131,12 +138,12 @@ function ClubArchivePageInner({
                 <Pencil className="w-4 h-4" />
               </button>
             ) : undefined,
-            delete: onDeleteItem ? (
+            delete: onDeleteItemRef.current ? (
               <button
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  onDeleteItem(item);
+                  onDeleteItemRef.current?.(item);
                 }}
                 className="text-red-500 hover:text-red-700"
                 title="Delete"
@@ -168,8 +175,6 @@ function ClubArchivePageInner({
     productId,
     fromDate,
     toDate,
-    onEditItem,
-    onDeleteItem,
     refreshKey,
   ]);
 
@@ -182,12 +187,16 @@ function ClubArchivePageInner({
   }, [filters.applied, memberId, archiveType, productId]);
 
   function handleDeleteSelected() {
-    if (!onDeleteItem) return;
+    if (!onDeleteItem && !onDeleteSelectedItems) return;
     const items = data.filter((r) => r.id && selectedIds.has(r.id));
     if (items.length === 0) return;
     if (!window.confirm(`Delete ${items.length} selected record(s)?`)) return;
-    for (const item of items) {
-      onDeleteItem(item);
+    if (onDeleteSelectedItems) {
+      onDeleteSelectedItems(items);
+    } else {
+      for (const item of items) {
+        onDeleteItem?.(item);
+      }
     }
     setSelectedIds(new Set());
   }
@@ -230,8 +239,8 @@ function ClubArchivePageInner({
         pagination={pagination}
         photoMode={photoMode}
         onPhotoModeChange={onPhotoModeChange}
-        selectedCount={onDeleteItem ? selectedIds.size : undefined}
-        onDeleteSelected={onDeleteItem ? handleDeleteSelected : undefined}
+        selectedCount={onDeleteItem || onDeleteSelectedItems ? selectedIds.size : undefined}
+        onDeleteSelected={onDeleteItem || onDeleteSelectedItems ? handleDeleteSelected : undefined}
       />
       <div
         className={
@@ -255,11 +264,11 @@ function ClubArchivePageInner({
           getRowClassName={getRowClassName}
           loading={loading}
           emptyMessage={emptyMessage}
-          selectable={selectable || !!onDeleteItem}
+          selectable={selectable || !!onDeleteItem || !!onDeleteSelectedItems}
           selectOnlyOpenRest={false}
-          selectedIds={selectable || onDeleteItem ? selectedIds : undefined}
+          selectedIds={selectable || onDeleteItem || onDeleteSelectedItems ? selectedIds : undefined}
           onToggleSelect={
-            selectable || onDeleteItem
+            selectable || onDeleteItem || onDeleteSelectedItems
               ? (row) => {
                   if (!row.id) return;
                   setSelectedIds((prev) => {
@@ -272,7 +281,7 @@ function ClubArchivePageInner({
               : undefined
           }
           onToggleSelectAll={
-            selectable || onDeleteItem
+            selectable || onDeleteItem || onDeleteSelectedItems
               ? (checked) => {
                   if (!checked) {
                     setSelectedIds(new Set());

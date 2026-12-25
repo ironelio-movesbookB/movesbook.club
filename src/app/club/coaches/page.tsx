@@ -7,7 +7,7 @@ import { useRouter } from 'next/navigation';
 export default function ClubCoachesPage() {
   const router = useRouter();
   useEffect(() => {
-    router.replace('/clubMembers/memberList?section=staff&nav=archive&tab=coaches');
+    router.replace('/clubMembers/memberList?section=staff&nav=archive&tab=personal-trainers');
   }, [router]);
   return (
     <p className="p-6 text-sm text-gray-600">

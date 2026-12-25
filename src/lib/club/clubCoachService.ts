@@ -6,6 +6,7 @@ import type { ClubAuthContext } from '@/lib/procedures/types';
 import { listTeamMemberGroups } from '@/lib/club/teamMemberLists';
 import {
   CLUB_COACH_STATUSES,
+  EMPTY_CLUB_COACH_INPUT,
   normalizeCoachClubRoles,
   type ClubCoach,
   type ClubCoachGroupOption,
@@ -619,6 +620,124 @@ const EMPTY_INPUT_FOR_EXISTING = {
   clubRoles: [{ role: '', groupId: '' }],
   notes: '',
 };
+
+function firstText(...values: unknown[]): string {
+  for (const value of values) {
+    const text = String(value ?? '').trim();
+    if (text) return text;
+  }
+  return '';
+}
+
+function ymd(value: unknown): string {
+  if (!value) return '';
+  if (value instanceof Date && !Number.isNaN(value.getTime())) return value.toISOString().slice(0, 10);
+  const text = String(value).trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(text)) return text.slice(0, 10);
+  const parsed = new Date(text);
+  return Number.isNaN(parsed.getTime()) ? '' : parsed.toISOString().slice(0, 10);
+}
+
+function jsonObject(raw: string | null | undefined): Record<string, unknown> {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function nested(obj: Record<string, unknown>, key: string): Record<string, unknown> {
+  const value = obj[key];
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+}
+
+/**
+ * Registration fields taken from the verified coach account: the latest coach
+ * record linked to that user, then the shared owner profile, then the user row.
+ * Missing values stay empty so the coach can complete them before sending.
+ */
+export async function coachRegistrationProfile(userId: string): Promise<ClubCoachInput> {
+  await ensureTable();
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      email: true,
+      username: true,
+      name: true,
+      firstName: true,
+      surname: true,
+      birthdate: true,
+      country: true,
+    },
+  });
+  if (!user) throw new ClubCoachError('Account not found', 401);
+
+  const coachRows = await prisma.$queryRawUnsafe<
+    {
+      surname: string;
+      first_name: string;
+      tax_code: string;
+      email: string | null;
+      phone: string | null;
+      birth_date: Date | string | null;
+      membership_number: string | null;
+      iban: string | null;
+      address: string | null;
+      city: string | null;
+      province: string | null;
+      zip: string | null;
+      birth_country: string | null;
+      birth_city: string | null;
+      birth_province: string | null;
+    }[]
+  >(
+    `SELECT surname, first_name, tax_code, email, phone, birth_date, membership_number, iban,
+            address, city, province, zip, birth_country, birth_city, birth_province
+       FROM \`${TABLE}\`
+      WHERE user_id = ?
+      ORDER BY updated_at DESC
+      LIMIT 1`,
+    userId,
+  );
+  const coach = coachRows[0];
+
+  let owner: Record<string, unknown> = {};
+  try {
+    const extras = await prisma.$queryRawUnsafe<{ ownerJson: string | null }[]>(
+      `SELECT ownerJson FROM user_profile_extras WHERE userId = ? LIMIT 1`,
+      userId,
+    );
+    owner = jsonObject(extras[0]?.ownerJson);
+  } catch {
+    owner = {};
+  }
+  const login = nested(owner, 'login');
+  const address = nested(owner, 'address');
+  const personal = nested(owner, 'personal');
+  const administrative = nested(owner, 'administrative');
+  const nameParts = (user.name ?? '').trim().split(/\s+/).filter(Boolean);
+
+  return {
+    ...EMPTY_CLUB_COACH_INPUT,
+    surname: firstText(coach?.surname, user.surname, login.lastName, nameParts.slice(1).join(' ')),
+    firstName: firstText(coach?.first_name, user.firstName, login.firstName, nameParts[0]),
+    taxCode: firstText(coach?.tax_code, administrative.fiscalCode).toUpperCase(),
+    email: firstText(coach?.email, user.email, login.email),
+    phone: firstText(coach?.phone, address.mobile1, address.phone, address.mobile2),
+    birthDate: firstText(ymd(coach?.birth_date), ymd(user.birthdate), ymd(personal.dateOfBirth)),
+    membershipNumber: firstText(coach?.membership_number),
+    iban: firstText(coach?.iban, administrative.iban),
+    address: firstText(coach?.address, address.address),
+    city: firstText(coach?.city, address.city),
+    province: firstText(coach?.province, address.province),
+    zip: firstText(coach?.zip, address.zipCode),
+    birthCountry: firstText(coach?.birth_country, personal.countryOfBirth, user.country, 'Italy'),
+    birthCity: firstText(coach?.birth_city, personal.locationOfBirth),
+    birthProvince: firstText(coach?.birth_province, personal.provinceOfBirth),
+  };
+}
 
 /** Resolves the `society` id of an invite link to the club or team it belongs to. */
 export async function resolveSociety(societyId: string): Promise<CoachWorkspace | null> {

@@ -1,4 +1,5 @@
 import { fetchTranslationValues } from './infoRepsLongText';
+import { PAYMENT_INFO_DEFAULTS } from './paymentInfoDefaults';
 import { normalizeToolsLanguage } from '@/utils/toolsProfileLanguage';
 
 /** DB / Language settings → Long texts key (Settings → Language → Long texts → Management). */
@@ -45,22 +46,89 @@ export const PAYMENT_INFO_DEFAULT_IT = `<h3>TIPI DI PAGAMENTI AUTOMATICI</h3>
 <p><strong>SÌ (Automatico ma gestito da te): Ordine permanente / Bonifico programmato.</strong><br>La tua banca invia i fondi nella data esatta che scegli (es. affitto).</p>
 <p><strong>NO (Manuale e una tantum): CBILL, MAV, F24 e assegni.</strong><br>Tutti richiedono un’azione manuale per ogni singolo pagamento.<br>Al massimo l’home banking permette di “programmare” il pagamento alcuni giorni prima così che parta alla scadenza, ma il processo termina lì e non si ripete automaticamente al ciclo successivo.</p>`;
 
+const CLOSE_LABELS: Record<string, string> = {
+  en: 'Close',
+  fr: 'Fermer',
+  de: 'Schließen',
+  it: 'Chiudi',
+  es: 'Cerrar',
+  pt: 'Fechar',
+  ru: 'Закрыть',
+  hi: 'बंद करें',
+  zh: '关闭',
+  ar: 'إغلاق',
+  ja: '閉じる',
+  id: 'Tutup',
+};
+
+const LOADING_LABELS: Record<string, string> = {
+  en: 'Loading…',
+  fr: 'Chargement…',
+  de: 'Laden…',
+  it: 'Caricamento…',
+  es: 'Cargando…',
+  pt: 'A carregar…',
+  ru: 'Загрузка…',
+  hi: 'लोड हो रहा है…',
+  zh: '加载中…',
+  ar: 'جارٍ التحميل…',
+  ja: '読み込み中…',
+  id: 'Memuat…',
+};
+
+export function paymentInfoCloseLabel(language: string): string {
+  const lang = normalizeToolsLanguage(language);
+  return CLOSE_LABELS[lang] || CLOSE_LABELS.en;
+}
+
+export function paymentInfoLoadingLabel(language: string): string {
+  const lang = normalizeToolsLanguage(language);
+  return LOADING_LABELS[lang] || LOADING_LABELS.en;
+}
+
 function paymentInfoFallback(language: string): string {
-  return normalizeToolsLanguage(language) === 'it'
-    ? PAYMENT_INFO_DEFAULT_IT
-    : PAYMENT_INFO_DEFAULT_EN;
+  const lang = normalizeToolsLanguage(language);
+  return (
+    PAYMENT_INFO_DEFAULTS[lang]?.trim() ||
+    (lang === 'it' ? PAYMENT_INFO_DEFAULT_IT : '') ||
+    PAYMENT_INFO_DEFAULTS.en?.trim() ||
+    PAYMENT_INFO_DEFAULT_EN
+  );
+}
+
+async function fetchPublicPaymentInfoValues(
+  language: string,
+): Promise<Record<string, string> | null> {
+  try {
+    const res = await fetch(`/api/translations?lang=${encodeURIComponent(language)}`, {
+      cache: 'no-store',
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { strings?: Record<string, Record<string, string>> };
+    const localized = data.strings?.[language]?.[PAYMENT_INFO_TRANSLATION_KEY]?.trim() || '';
+    const english = data.strings?.en?.[PAYMENT_INFO_TRANSLATION_KEY]?.trim() || '';
+    if (!localized && !english) return null;
+    return {
+      ...(english ? { en: english } : {}),
+      ...(localized ? { [language]: localized } : {}),
+    };
+  } catch {
+    return null;
+  }
 }
 
 export async function fetchPaymentInfoText(language: string): Promise<string> {
   const lang = normalizeToolsLanguage(language);
-  const values = await fetchTranslationValues(PAYMENT_INFO_TRANSLATION_KEY);
+  const values =
+    (await fetchPublicPaymentInfoValues(lang)) ||
+    (await fetchTranslationValues(PAYMENT_INFO_TRANSLATION_KEY));
   const localized = values?.[lang]?.trim();
   if (localized) return localized;
   if (lang !== 'en') {
-    const builtIn = paymentInfoFallback(lang);
-    if (builtIn !== PAYMENT_INFO_DEFAULT_EN) return builtIn;
+    const builtIn = PAYMENT_INFO_DEFAULTS[lang]?.trim();
+    if (builtIn) return builtIn;
   }
   const en = values?.en?.trim();
   if (en) return en;
-  return PAYMENT_INFO_DEFAULT_EN;
+  return paymentInfoFallback('en');
 }

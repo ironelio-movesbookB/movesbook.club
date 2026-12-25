@@ -42,6 +42,8 @@ export type TeamSportProfile = {
   venue: string;
   rename?: Partial<Record<BaseKey, string>>;
   remove?: BaseKey[];
+  /** Swap a base field in its original position, for example a multicheck replacement. */
+  replace?: Partial<Record<BaseKey, SportFieldDef>>;
   add: SportFieldDef[];
   seasonStats: SportStatGroup[];
 };
@@ -659,18 +661,20 @@ const PROFILES: Record<EntitySportOption, TeamSportProfile> = {
       honors: 'Palmares / Titles / Trophies',
       bTeam: 'Junior team',
     },
-    remove: ['championship', 'formation', 'typicalLineup', 'marketValue'],
-    add: [
-      field(
+    remove: ['typicalLineup', 'marketValue'],
+    replace: {
+      championship: field(
         'Championship / Regatta circuit',
         ["America's Cup", 'SailGP', 'The Ocean Race'],
         true,
       ),
-      field(
+      formation: field(
         'Crew roles',
         ['Helmsman', 'Tactician', 'Trimmer', 'Grinder', 'Bow'],
         true,
       ),
+    },
+    add: [
       field(
         'Boat class',
         ['AC75', 'F50', 'IMOCA', 'ILCA', '470', '49er'],
@@ -698,13 +702,15 @@ const PROFILES: Record<EntitySportOption, TeamSportProfile> = {
       bTeam: 'Development team',
       marketValue: 'UCI points value',
     },
-    remove: ['formation', 'typicalLineup'],
-    add: [
-      field(
+    remove: ['typicalLineup'],
+    replace: {
+      formation: field(
         'Rider roles',
-        ['Leader (GC)', 'Sprinter', 'Climber', 'Domestique', 'Rouleur', 'Puncheur'],
+        ['Leader (GC/Sprinter/Climber)', 'Domestique', 'Rouleur', 'Puncheur'],
         true,
       ),
+    },
+    add: [
       field('Kit'),
       field(
         'Discipline',
@@ -1014,6 +1020,9 @@ export function teamSportProfileTexts(): string[] {
   ];
   for (const p of Object.values(PROFILES)) {
     out.push(p.venue, ...Object.values(p.rename ?? {}));
+    Object.values(p.replace ?? {}).forEach((d) => {
+      if (d) out.push(d.label, ...(d.options ?? []));
+    });
     p.add.forEach((d) => out.push(d.label, ...(d.options ?? [])));
     p.seasonStats.forEach((g) => out.push(g.title, ...g.items.map((i) => i.label)));
   }
@@ -1031,7 +1040,7 @@ function resolveBase(
   const removed = new Set(profile.remove ?? []);
   return base
     .filter((f) => !removed.has(f.key))
-    .map((f) => ({ key: f.key, label: profile.rename?.[f.key] ?? f.label }));
+    .map((f) => profile.replace?.[f.key] ?? { key: f.key, label: profile.rename?.[f.key] ?? f.label });
 }
 
 /** Fields of the "Sport profile" card on the Team Profile tab. */
