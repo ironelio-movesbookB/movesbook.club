@@ -53,6 +53,7 @@ import {
   subscriptionPurchaseDescription,
   type PurchaseProductCode,
 } from '@/lib/admin/purchaseProducts';
+import { getAdminBearerToken } from '@/lib/admin/clientAdminAuth';
 
 export type AdminUserSegment = 'all' | 'single-user' | 'coaches' | 'groups' | 'teams' | 'clubs';
 
@@ -80,7 +81,7 @@ export interface AdminRegisteredUsersListProps {
   specialOfferVersionId?: number | null;
   /** Only users registered with the special upgrade of this subscription version. */
   specialUpgradeVersionId?: number | null;
-  /** subscriptions = /admin/all. payments = List of payments. products = products purchased. */
+  /** subscriptions = /admin/all. payments = Archive of Payments. products = products purchased. */
   listPurpose?: 'subscriptions' | 'payments' | 'products';
 }
 
@@ -610,16 +611,71 @@ export default function AdminRegisteredUsersList({
       : segment;
   const profileIsClubsSegment = profileSegment === 'clubs';
 
+  const advertisingProductSelected = appliedFilters.productType === 'advertising';
   const productFilterHidesRows =
     listPurpose !== 'subscriptions' &&
     appliedFilters.productType !== '' &&
-    appliedFilters.productType !== RECORDED_MEMBERSHIP_PRODUCT;
-  const tableRows = useMemo(
-    () => (productFilterHidesRows ? [] : rows),
-    [productFilterHidesRows, rows],
-  );
-  const shownPayments = productFilterHidesRows ? { count: 0, totalEur: 0 } : payments;
+    appliedFilters.productType !== RECORDED_MEMBERSHIP_PRODUCT &&
+    !(listPurpose === 'products' && advertisingProductSelected);
+  const hideTableRows = productFilterHidesRows || advertisingProductSelected;
+  const tableRows = useMemo(() => (hideTableRows ? [] : rows), [hideTableRows, rows]);
+  const shownPayments = hideTableRows ? { count: 0, totalEur: 0 } : payments;
   const gridCardGroups = useMemo(() => groupRowsForAdminGrid(tableRows), [tableRows]);
+
+  type AdvPurchaseRow = {
+    id: string;
+    workspaceLabel: string;
+    product: string;
+    description: string;
+    cost: number;
+    dateStart: string;
+    dateEnd: string;
+    amountPaid: number;
+    rest: number;
+    status: string;
+  };
+  const [advPurchases, setAdvPurchases] = useState<AdvPurchaseRow[]>([]);
+  const [advLoading, setAdvLoading] = useState(false);
+
+  useEffect(() => {
+    const urlProduct = (searchParams?.get('product') || '').trim();
+    if (
+      listPurpose === 'products' &&
+      urlProduct === 'advertising' &&
+      appliedFilters.productType !== 'advertising'
+    ) {
+      setDraftFilters((f) => ({ ...f, productType: 'advertising' }));
+      setAppliedFilters((f) => ({ ...f, productType: 'advertising' }));
+    }
+  }, [listPurpose, searchParams, appliedFilters.productType]);
+
+  useEffect(() => {
+    if (listPurpose !== 'products' || !advertisingProductSelected) {
+      setAdvPurchases([]);
+      return;
+    }
+    let active = true;
+    setAdvLoading(true);
+    const token = getAdminBearerToken();
+    void fetch('/api/admin/adv-space-purchases', {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      cache: 'no-store',
+    })
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data?.error || 'Failed to load Advertising purchases');
+        if (active) setAdvPurchases(Array.isArray(data.items) ? data.items : []);
+      })
+      .catch(() => {
+        if (active) setAdvPurchases([]);
+      })
+      .finally(() => {
+        if (active) setAdvLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [listPurpose, advertisingProductSelected]);
 
   // Seed filters from statistics bar deep-link (?statsBar=1&country=&statsKind=&subscriptionVersion=).
   useEffect(() => {
@@ -1572,7 +1628,21 @@ export default function AdminRegisteredUsersList({
         ] as ListColumn[])),
     ...(listPurpose === 'payments'
       ? ([
-          { id: 'paymentFor', label: 'Payment for', thClass: thBase, sortKey: 'paymentFor', cell: () => <td className={tdBase}>{purchaseProductLabel(RECORDED_MEMBERSHIP_PRODUCT)}</td> },
+          {
+            id: 'paymentFor',
+            label: 'PRODUCT',
+            thClass: thBase,
+            sortKey: 'paymentFor',
+            cell: () => <td className={tdBase}>{purchaseProductLabel(RECORDED_MEMBERSHIP_PRODUCT)}</td>,
+          },
+          {
+            id: 'paymentDescription',
+            label: 'DESCRIPTION',
+            thClass: thBase,
+            cell: (r) => (
+              <td className={tdBase}>{subscriptionPurchaseDescription(r.userType, r.version, 1)}</td>
+            ),
+          },
           { id: 'payMode', label: 'Pay mode', thClass: thBase, sortKey: 'payMode', cell: (r) => <td className={`${tdBase} whitespace-nowrap`}>{listPaymentModeLabel(rowPaymentMode(r))}</td> },
         ] as ListColumn[])
       : []),
@@ -1608,7 +1678,13 @@ export default function AdminRegisteredUsersList({
           ),
         }]
       : []),
-    { id: 'amount', label: 'E', thClass: 'px-2 py-2 text-left font-semibold border-r border-[#3d7a80] w-14', cell: (r) => <AmountCell row={r} /> },
+    {
+      id: 'amount',
+      label: 'E',
+      thClass: 'px-2 py-2 text-left font-semibold border-r border-[#3d7a80] w-14',
+      sortKey: 'amount',
+      cell: (r) => <AmountCell row={r} />,
+    },
     {
       id: 'status',
       label: 'Status',
@@ -1702,7 +1778,7 @@ export default function AdminRegisteredUsersList({
           <div className="bg-[#b8b8b8] px-4 py-3 border border-gray-400">
             <h1 className="text-lg sm:text-xl font-semibold text-gray-800">
               {listPurpose === 'payments'
-                ? 'List of payments'
+                ? 'Archive of Payments'
                 : listPurpose === 'products'
                   ? 'Archive of the products purchased'
                   : 'Details of subscription'}
@@ -2531,7 +2607,50 @@ export default function AdminRegisteredUsersList({
         <div className="mt-3 p-3 bg-red-50 text-red-800 text-sm border border-red-200 rounded">{error}</div>
       )}
 
-      {loading ? (
+      {listPurpose === 'products' && advertisingProductSelected ? (
+        <div className="mt-3 overflow-x-auto border border-gray-300">
+          {advLoading ? (
+            <div className="py-16 text-center text-gray-600">Loading Advertising purchases…</div>
+          ) : (
+            <table className="w-full min-w-[900px] text-sm">
+              <thead>
+                <tr className="bg-[#4a8f96] text-white">
+                  <th className="px-2 py-2 text-left font-semibold border-r border-[#3d7a80]">Date</th>
+                  <th className="px-2 py-2 text-left font-semibold border-r border-[#3d7a80]">Club / Team</th>
+                  <th className="px-2 py-2 text-left font-semibold border-r border-[#3d7a80]">Product</th>
+                  <th className="px-2 py-2 text-left font-semibold border-r border-[#3d7a80]">Description</th>
+                  <th className="px-2 py-2 text-left font-semibold border-r border-[#3d7a80]">E</th>
+                  <th className="px-2 py-2 text-left font-semibold border-r border-[#3d7a80]">Paid</th>
+                  <th className="px-2 py-2 text-left font-semibold border-r border-[#3d7a80]">Rest</th>
+                  <th className="px-2 py-2 text-left font-semibold">Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {advPurchases.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="px-3 py-8 text-center text-gray-600">
+                      No Advertising (ADV space) purchases yet.
+                    </td>
+                  </tr>
+                ) : (
+                  advPurchases.map((row) => (
+                    <tr key={row.id} className="border-t border-gray-200 bg-white hover:bg-teal-50/40">
+                      <td className="px-2 py-2 whitespace-nowrap">{row.dateStart}</td>
+                      <td className="px-2 py-2">{row.workspaceLabel}</td>
+                      <td className="px-2 py-2">{row.product}</td>
+                      <td className="px-2 py-2">{row.description}</td>
+                      <td className="px-2 py-2">€{Number(row.cost).toFixed(2)}</td>
+                      <td className="px-2 py-2">€{Number(row.amountPaid).toFixed(2)}</td>
+                      <td className="px-2 py-2">€{Number(row.rest).toFixed(2)}</td>
+                      <td className="px-2 py-2 capitalize">{row.status}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          )}
+        </div>
+      ) : loading ? (
         <div className="py-16 text-center text-gray-600">Loading…</div>
       ) : viewMode === 'grid' ? (
         <div className={`${profileState === 'idle' ? 'print-area ' : ''}grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 mt-3`}>

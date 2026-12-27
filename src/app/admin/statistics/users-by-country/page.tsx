@@ -63,6 +63,8 @@ export default function UsersByCountryBarsPage() {
   const [search, setSearch] = useState('');
   const [detail, setDetail] = useState<DetailView | null>(null);
   const [excluded, setExcluded] = useState<StatsDetailKind[]>([]);
+  /** Previous Type of user values — used by Back after clicking a bar/legend. */
+  const [typeHistory, setTypeHistory] = useState<Array<StatsUserKind | 'all'>>([]);
   const searchRef = useRef<HTMLInputElement>(null);
   const detailRef = useRef<HTMLDivElement>(null);
 
@@ -136,9 +138,31 @@ export default function UsersByCountryBarsPage() {
     setDetail(null);
   };
 
+  const goToUserType = (userType: StatsUserKind | 'all', pushHistory: boolean) => {
+    if (pushHistory) {
+      const current: StatsUserKind | 'all' =
+        onlyKind === 'all' || STATS_USER_KINDS.includes(onlyKind as StatsUserKind)
+          ? (onlyKind as StatsUserKind | 'all')
+          : 'all';
+      setTypeHistory((h) => [...h, current]);
+    } else {
+      setTypeHistory([]);
+    }
+    resetSelection();
+    setFilters((f) => ({ ...f, userType }));
+  };
+
+  const goBack = () => {
+    const prev = typeHistory.length > 0 ? typeHistory[typeHistory.length - 1]! : 'all';
+    setTypeHistory((h) => h.slice(0, -1));
+    resetSelection();
+    setFilters((f) => ({ ...f, userType: prev }));
+  };
+
   if (!authChecked) return null;
 
   const versionScope = version === 'all' ? null : (version as StatsVersionBucket);
+  const showBack = isSingleType || typeHistory.length > 0;
 
   return (
     <StatisticsPageShell
@@ -148,6 +172,7 @@ export default function UsersByCountryBarsPage() {
       incomeEuro={totals.income}
       loading={loading}
       error={error}
+      onBack={showBack ? goBack : undefined}
       filters={
         <div className="flex flex-wrap items-end gap-3">
           <StatisticsSelect
@@ -155,8 +180,7 @@ export default function UsersByCountryBarsPage() {
             label="Type of user"
             value={onlyKind}
             onChange={(userType) => {
-              resetSelection();
-              setFilters((f) => ({ ...f, userType: userType as StatsUserKind | 'all' }));
+              goToUserType(userType as StatsUserKind | 'all', false);
             }}
             options={usersByCountryFilterOptions()}
           />
@@ -239,8 +263,7 @@ export default function UsersByCountryBarsPage() {
         onLabelClick={(label) => setDetail({ label, view: 'table' })}
         onLabelDoubleClick={(label) => setDetail({ label, view: 'pies' })}
         onKindSelect={(kind) => {
-          resetSelection();
-          setFilters((f) => ({ ...f, userType: kind }));
+          goToUserType(kind, true);
         }}
         onCountrySelect={(country) => {
           setSelectedCountry(country);

@@ -329,7 +329,7 @@ const baseMenuSections: MenuSection[] = [
       },
       {
         label: "FAQ",
-        href: "#",
+        href: "/faqs",
         icon: HelpCircle,
       },
     ],

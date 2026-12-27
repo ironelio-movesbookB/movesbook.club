@@ -8,6 +8,8 @@ export const SPONSOR_SECTIONS = [
   { key: 'events_page', label: 'Events page' },
   { key: 'fee_payments', label: 'Digital Payments' },
   { key: 'members_app', label: 'Members app' },
+  /** Athlete / user MY PAGE (banner column + right sidebar). */
+  { key: 'user_homepage', label: 'User Homepage' },
   { key: 'online_shop', label: 'Online shop' },
   { key: 'email_medical_expiry', label: 'Email: medical certificate expiry' },
   { key: 'email_payment_reminder', label: 'Email: payment reminders' },
@@ -17,6 +19,54 @@ export const SPONSOR_SECTIONS = [
 export type SponsorSectionKey = (typeof SPONSOR_SECTIONS)[number]['key'];
 export type SponsorMediaKind = 'logo' | 'banner';
 export type SponsorPlacements = Partial<Record<SponsorSectionKey, SponsorMediaKind>>;
+
+/** Per-sponsor options for User Homepage display. */
+export type SponsorHomepageSettings = {
+  /** Seconds each sponsor stays on screen when rotating. */
+  delaySec: number;
+  /** When false, the picture does not open the landing URL. */
+  clickOpens: boolean;
+  /** One-at-a-time mode: logo, wide banner, or embedded video/HTML. */
+  media: 'logo' | 'banner' | 'embed';
+  /** HTML/iframe embed code when media is embed. */
+  embedCode: string;
+};
+
+export const DEFAULT_SPONSOR_HOMEPAGE: SponsorHomepageSettings = {
+  delaySec: 5,
+  clickOpens: true,
+  media: 'logo',
+  embedCode: '',
+};
+
+export function parseSponsorHomepage(raw: unknown): SponsorHomepageSettings {
+  const src =
+    typeof raw === 'string'
+      ? (() => {
+          try {
+            return JSON.parse(raw) as Record<string, unknown>;
+          } catch {
+            return {};
+          }
+        })()
+      : raw && typeof raw === 'object'
+        ? (raw as Record<string, unknown>)
+        : {};
+  const delay = Math.round(Number(src.delaySec));
+  return {
+    delaySec: Number.isFinite(delay) ? Math.min(120, Math.max(1, delay)) : DEFAULT_SPONSOR_HOMEPAGE.delaySec,
+    clickOpens: src.clickOpens !== false,
+    media:
+      src.media === 'embed'
+        ? 'embed'
+        : src.media === 'banner'
+          ? 'banner'
+          : src.media === 'logo' || src.media === 'picture'
+            ? 'logo'
+            : DEFAULT_SPONSOR_HOMEPAGE.media,
+    embedCode: typeof src.embedCode === 'string' ? src.embedCode.slice(0, 8000) : '',
+  };
+}
 
 export type SponsorContractStatus = 'active' | 'expiring' | 'expired' | 'future' | 'none';
 export type SponsorPaymentsStatus = 'paid' | 'pending' | 'overdue' | 'none';
@@ -44,7 +94,10 @@ export type SponsorContract = {
 
 export type SponsorPayment = {
   id: string;
+  /** Original deadline cost — never reduced by partial payments. */
   amount: number;
+  /** Cumulative amount paid against this deadline. */
+  amountPaid: number;
   dueDate: string;
   reminderDays: number;
   note: string;
@@ -52,6 +105,8 @@ export type SponsorPayment = {
   payMode: string;
   operatorUsername: string;
   annotations: string;
+  receiptNumber: string | null;
+  receiptSentAt: string | null;
   createdAt: string;
 };
 
@@ -67,6 +122,7 @@ export type SponsorProfile = {
   email: string;
   phone: string;
   address: string;
+  homepage: SponsorHomepageSettings;
 };
 
 export type Sponsor = SponsorProfile & {
@@ -161,9 +217,10 @@ export function contractStatusOf(contract: SponsorContract | null, today = today
 
 export function paymentsStatusOf(payments: SponsorPayment[], today = todayYmd()): SponsorPaymentsStatus {
   if (payments.length === 0) return 'none';
-  const unpaid = payments.filter((p) => !p.paidAt);
-  if (unpaid.length === 0) return 'paid';
-  return unpaid.some((p) => p.dueDate < today) ? 'overdue' : 'pending';
+  // Partial pay: Cost stays fixed; rest = amount - amountPaid (do not treat paidAt alone as fully paid).
+  const withRest = payments.filter((p) => Math.max(0, p.amount - (p.amountPaid || 0)) > 0.001);
+  if (withRest.length === 0) return 'paid';
+  return withRest.some((p) => p.dueDate < today) ? 'overdue' : 'pending';
 }
 
 /** Contract in force today, else the next one, else the most recent. */

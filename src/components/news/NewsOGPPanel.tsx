@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import { X } from 'lucide-react';
 import NewsTopicBar, { type NewsTopic, ALL_TOPICS } from '@/app/news/components/NewsTopicBar';
 import NewTopicModal from '@/app/news/components/NewTopicModal';
@@ -10,6 +10,7 @@ import NewsArticlesList, {
   type ArticlePasted,
   type OgpNewsGroupCard,
 } from '@/app/news/components/NewsArticlesList';
+import { defaultSettings } from '@/app/news/components/NewsSettingModal';
 import { useAuth } from '@/hooks/useAuth';
 import { useNewsData } from '@/hooks/useNewsData';
 import { isClubAccountUserType } from '@/utils/dashboardRouting';
@@ -54,6 +55,7 @@ export default function NewsOGPPanel({
     removePastedArticle,
     updatePastedArticleSettings,
     updatePastedArticleTopic,
+    updatePastedArticle,
     saveOgpNewsGroup,
     removeOgpNewsGroup,
     updateOgpNewsGroup,
@@ -76,6 +78,8 @@ export default function NewsOGPPanel({
   const [topicModalEditing, setTopicModalEditing] = useState<string | null>(null);
   const [topicModalEditingId, setTopicModalEditingId] = useState<string | null>(null);
   const [showOgpForm, setShowOgpForm] = useState(false);
+  /** OGP News being edited (pencil) — the Add article form opens prefilled with all its fields. */
+  const [editingArticle, setEditingArticle] = useState<ArticlePasted | null>(null);
 
   // On reload: select the first topic from the user's sorted list so the OGP area shows its OGPs.
   // Club shared view defaults to All so every shared article is visible regardless of topic.
@@ -305,8 +309,61 @@ export default function NewsOGPPanel({
     }
   }, [topicModalEditingId, topicModalEditing, activeTopic, topics, deleteTopic]);
 
+  const closeOgpForm = useCallback(() => {
+    setShowOgpForm(false);
+    setEditingArticle(null);
+  }, []);
+
+  const handleEditPasted = useCallback((article: ArticlePasted) => {
+    setEditingArticle(article);
+    setShowOgpForm(true);
+  }, []);
+
+  /** Real topics for the edit form's Topic select (no "All" pseudo-topic). */
+  const editTopicOptions = useMemo(() => topics.filter((t) => t !== ALL_TOPICS), [topics]);
+
+  /** Full edit of an OGP News (pencil). In the club view, also saves the club audience. */
+  const handleUpdateEditedArticle = useCallback(
+    async (
+      article: ArticlePasted,
+      data: Parameters<Parameters<typeof OGPForm>[0]['onPastedArticle']>[0]
+    ) => {
+      await updatePastedArticle(article.id, data);
+      const inClubView = Boolean(sharedWithClubOnly && clubId);
+      const nextAudience = data.visibility?.clubAudienceMode;
+      if (inClubView && clubId && isClubAdmin && nextAudience && nextAudience !== article.clubAudienceMode) {
+        try {
+          const token = localStorage.getItem('token');
+          const res = await fetch(`/api/clubs/shared-news/ogp/${encodeURIComponent(article.id)}`, {
+            method: 'PATCH',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ clubId, audienceMode: nextAudience }),
+          });
+          if (!res.ok) throw new Error('Failed to save club audience mode');
+        } catch (e) {
+          console.error(e);
+        }
+      }
+      // The club view lists its own copy of the shared articles: reload it to show the changes.
+      if (inClubView) await reloadClubSharedArticles();
+    },
+    [updatePastedArticle, sharedWithClubOnly, clubId, isClubAdmin, reloadClubSharedArticles]
+  );
+
   const handlePastedArticle = useCallback(
     async (data: Parameters<Parameters<typeof OGPForm>[0]['onPastedArticle']>[0]) => {
+      if (editingArticle) {
+        try {
+          await handleUpdateEditedArticle(editingArticle, data);
+          closeOgpForm();
+        } catch (e) {
+          console.error(e);
+        }
+        return;
+      }
       try {
         const topicForSave =
           activeTopic && activeTopic !== ALL_TOPICS
@@ -332,6 +389,9 @@ export default function NewsOGPPanel({
       clubId,
       isClubAdmin,
       reloadClubSharedArticles,
+      editingArticle,
+      handleUpdateEditedArticle,
+      closeOgpForm,
     ]
   );
 
@@ -565,7 +625,7 @@ export default function NewsOGPPanel({
         {showOgpForm && (
           <div
             className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
-            onClick={() => setShowOgpForm(false)}
+            onClick={closeOgpForm}
             role="dialog"
             aria-modal="true"
             aria-labelledby="ogp-modal-title"
@@ -573,15 +633,15 @@ export default function NewsOGPPanel({
             <div
               className="bg-white rounded-xl shadow-xl max-w-3xl w-full max-h-[90vh] overflow-y-auto p-6"
               onClick={(e) => e.stopPropagation()}
-              onKeyDown={(e) => e.key === 'Escape' && setShowOgpForm(false)}
+              onKeyDown={(e) => e.key === 'Escape' && closeOgpForm()}
             >
               <div className="flex justify-between items-center mb-4">
                 <h2 id="ogp-modal-title" className="text-lg font-semibold text-gray-900">
-                  Add article
+                  {editingArticle ? 'Edit article' : 'Add article'}
                 </h2>
                 <button
                   type="button"
-                  onClick={() => setShowOgpForm(false)}
+                  onClick={closeOgpForm}
                   className="p-1 rounded-lg text-gray-500 hover:bg-gray-100 hover:text-gray-700 transition-colors"
                   aria-label="Close"
                 >
@@ -589,9 +649,35 @@ export default function NewsOGPPanel({
                 </button>
               </div>
               <OGPForm
+                key={editingArticle?.id ?? 'new-news'}
+                initialValues={
+                  editingArticle
+                    ? {
+                        url: editingArticle.url,
+                        description: editingArticle.customDescription ?? '',
+                        languageCode: editingArticle.languageCode ?? '',
+                        topic: editingArticle.topic ?? null,
+                        visibility: {
+                          ...(editingArticle.visibility ?? defaultSettings),
+                          ...(sharedWithClubOnly && clubId && isClubAdmin
+                            ? { clubAudienceMode: editingArticle.clubAudienceMode ?? 'me-and-club-members' }
+                            : {}),
+                        },
+                        og: {
+                          title: editingArticle.title,
+                          image: editingArticle.image,
+                          description: editingArticle.description,
+                          url: editingArticle.url,
+                          siteName: editingArticle.siteName,
+                          type: editingArticle.type,
+                        },
+                      }
+                    : null
+                }
+                topicOptions={editingArticle ? editTopicOptions : undefined}
                 onPastedArticle={handlePastedArticle}
-                onSaveTyped={handleSaveTyped}
-                onCancel={() => setShowOgpForm(false)}
+                onSaveTyped={editingArticle ? undefined : handleSaveTyped}
+                onCancel={closeOgpForm}
                 showClubAudienceRadios={Boolean(
                   sharedWithClubOnly && clubId && isClubAdmin
                 )}
@@ -612,10 +698,14 @@ export default function NewsOGPPanel({
           currentUserCountry={user?.country ?? null}
           onUpdatePastedSettings={handleUpdatePastedSettings}
           onUpdatePastedTopic={handleUpdatePastedTopic}
+          onEditPasted={handleEditPasted}
           onAddClick={
             filterToClubShared && !isClubAdmin
               ? undefined
-              : () => setShowOgpForm((prev) => !prev)
+              : () => {
+                  setEditingArticle(null);
+                  setShowOgpForm((prev) => !prev);
+                }
           }
           addButtonDisabled={activeTopic === ALL_TOPICS}
           ogpNewsGroups={visibleGroups}

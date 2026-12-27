@@ -18,6 +18,7 @@
       "seed-outcomes.ts",
       "seed-procedure-types.ts",
       "seed-payment-info.ts",
+      "seed-expense-payment-examples.ts",
       "../scripts/migrate-outcomes-from-legacy.ts",
       "../src/lib/news/contentParser.ts",
       "../src/constants/**/*.ts",

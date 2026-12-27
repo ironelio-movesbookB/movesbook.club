@@ -8,7 +8,10 @@ import { readEntityDescription } from '@/lib/club/clubDocuments';
 import { buildPdfBufferFromHtmlContent } from '@/lib/club/clubDocumentsGenerate';
 import { isMemberUnderage } from '@/lib/club/memberProfileDefaults';
 import { escapeHtml, isValidEmail } from '@/lib/club/memberArchiveActions';
-import { parentsAcceptanceMailCopy } from '@/lib/club/parentsAcceptanceMailCopy';
+import {
+  normalizeParentsMailLanguage,
+  parentsAcceptanceMailCopy,
+} from '@/lib/club/parentsAcceptanceMailCopy';
 import type { ParentData } from '@/lib/club/memberProfileTypes';
 
 export const dynamic = 'force-dynamic';
@@ -29,12 +32,6 @@ function safeFileName(value: string): string {
   return value.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Document';
 }
 
-function normalizeLang(code: string | null | undefined): string {
-  const raw = String(code || '').trim().toLowerCase();
-  if (!raw) return '';
-  return raw.split(/[-_]/)[0] || '';
-}
-
 export async function POST(
   request: NextRequest,
   { params }: { params: { clubId: string; memberId: string } },
@@ -43,14 +40,6 @@ export async function POST(
   const viewerUserId = token ? verifyToken(token)?.userId : null;
   if (!viewerUserId) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
-
-  let bodyLanguage = '';
-  try {
-    const body = (await request.json()) as { language?: string };
-    bodyLanguage = normalizeLang(body?.language);
-  } catch {
-    bodyLanguage = '';
   }
 
   const bundle = await loadMemberProfileBundle({
@@ -95,25 +84,20 @@ export async function POST(
     );
   }
 
-  const [owner, settings] = await Promise.all([
+  const owner =
     kind === 'team'
-      ? prisma.team.findUnique({
+      ? await prisma.team.findUnique({
           where: { id: bundle.clubId },
-          select: { admin: { select: { email: true } } },
+          select: { admin: { select: { email: true, settings: { select: { language: true } } } } },
         })
-      : prisma.club.findUnique({
+      : await prisma.club.findUnique({
           where: { id: bundle.clubId },
-          select: { admin: { select: { email: true } } },
-        }),
-    prisma.userSettings.findUnique({
-      where: { userId: String(viewerUserId) },
-      select: { language: true },
-    }),
-  ]);
+          select: { admin: { select: { email: true, settings: { select: { language: true } } } } },
+        });
   const ownerEmail = owner?.admin?.email?.trim() ?? '';
   const replyTo = isValidEmail(ownerEmail) ? ownerEmail : undefined;
-  const language =
-    bodyLanguage || normalizeLang(settings?.language) || 'en';
+  // Mail text follows the club/team admin profile language, not the page language.
+  const language = normalizeParentsMailLanguage(owner?.admin?.settings?.language) || 'en';
 
   const entityName = bundle.clubName.trim() || (kind === 'team' ? 'Team' : 'Club');
   const copy = parentsAcceptanceMailCopy(language, kind, entityName);

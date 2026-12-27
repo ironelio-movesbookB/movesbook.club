@@ -7,7 +7,12 @@ import {
   loadOgpGroupViewer,
   loadOgpGroupViewerByUsername,
 } from '@/lib/ogpGroupVisibility';
-import { requireAuthWithUser, requireAuthForNews, getOrCreateUserForSuperAdmin } from '../auth';
+import {
+  requireAuthWithUser,
+  requireAuthForNews,
+  getOrCreateUserForSuperAdmin,
+  getSuperAdminCreatorIds,
+} from '../auth';
 
 function mapGroupResponse(
   g: {
@@ -49,7 +54,9 @@ function mapGroupResponse(
     }>;
   },
   currentUserId: string,
-  superAdminEffectiveUserId: string | null
+  superAdminEffectiveUserId: string | null,
+  /** Ids that count as "Movesbook" (super admins + news system user), for the "posted by Movesbook" filter. */
+  superAdminCreatorIds: readonly string[] = [],
 ) {
   const sortedItems = [...g.items].sort((a, b) => a.sortOrder - b.sortOrder || a.addedAt.getTime() - b.addedAt.getTime());
   const first = sortedItems[0]?.ogpArticle ?? null;
@@ -84,6 +91,8 @@ function mapGroupResponse(
     creatorName,
     creatorCountry: g.user?.country ?? null,
     createdByCurrentUser,
+    /** When true, group was created by a Super Admin account (same rule as single OGP News). */
+    createdBySuperAdmin: superAdminCreatorIds.includes(g.userId),
     customDescription: g.customDescription ?? first?.customDescription ?? null,
     coverImage: g.coverImage ?? null,
     deletedAt: g.deletedAt?.toISOString() ?? null,
@@ -174,6 +183,7 @@ export async function GET(request: NextRequest) {
     const globalById = new Map(
       globalFlags.map((r) => [r.id, r.inGlobalNews === true || r.inGlobalNews === 1]),
     );
+    const superAdminCreatorIds = await getSuperAdminCreatorIds();
 
     return NextResponse.json(
       groups.map((g) =>
@@ -181,6 +191,7 @@ export async function GET(request: NextRequest) {
           { ...g, inGlobalNews: globalById.get(g.id) === true },
           currentUserId,
           superAdminEffectiveUserId,
+          superAdminCreatorIds,
         ),
       ),
     );
@@ -203,6 +214,7 @@ export async function POST(request: NextRequest) {
   const userId = auth.userId;
 
   try {
+    const superAdminCreatorIds = await getSuperAdminCreatorIds();
     const body = await request.json();
     const name = typeof body.name === 'string' ? body.name.trim() : '';
     const topic = typeof body.topic === 'string' ? body.topic.trim() : '';
@@ -246,7 +258,7 @@ export async function POST(request: NextRequest) {
         {
           exists: true,
           message: `A group named "${name}" already exists. Confirm to add the selected OGP News to it, or change the name.`,
-          group: mapGroupResponse(existing, userId, null),
+          group: mapGroupResponse(existing, userId, null, superAdminCreatorIds),
         },
         { status: 409 }
       );
@@ -287,7 +299,7 @@ export async function POST(request: NextRequest) {
         where: { id: existing.id },
         include: groupInclude,
       });
-      return NextResponse.json({ ok: true, merged: true, group: mapGroupResponse(updated, userId, null) });
+      return NextResponse.json({ ok: true, merged: true, group: mapGroupResponse(updated, userId, null, superAdminCreatorIds) });
     }
 
     const created = await prisma.ogpNewsGroup.create({
@@ -309,7 +321,7 @@ export async function POST(request: NextRequest) {
     });
 
     return NextResponse.json(
-      { ok: true, merged: false, group: mapGroupResponse(created, userId, null) },
+      { ok: true, merged: false, group: mapGroupResponse(created, userId, null, superAdminCreatorIds) },
       { status: 201 }
     );
   } catch (e) {

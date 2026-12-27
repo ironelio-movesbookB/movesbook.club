@@ -251,9 +251,24 @@ export function StaffCompanyRoleFields({ value, onChange, disabled }: DetailsPro
           ))}
         </select>
       </Field>
-      <Check checked={value.boardMember} disabled={disabled} onChange={(boardMember) => onChange({ boardMember })}>
+      <Check
+        checked={value.boardMember}
+        disabled={disabled}
+        onChange={(boardMember) =>
+          onChange(boardMember ? { boardMember } : { boardMember: false, putInStaffList: false })
+        }
+      >
         Board member
       </Check>
+      {value.boardMember ? (
+        <Check
+          checked={value.putInStaffList}
+          disabled={disabled}
+          onChange={(putInStaffList) => onChange({ putInStaffList })}
+        >
+          Put in list of Staff
+        </Check>
+      ) : null}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <Field label="Start of activity">
           <DateInput
@@ -269,13 +284,13 @@ export function StaffCompanyRoleFields({ value, onChange, disabled }: DetailsPro
       <Check checked={value.volunteer} disabled={disabled} onChange={(volunteer) => onChange({ volunteer })}>
         Volunteer
       </Check>
-      <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
+      <div className="max-w-xl space-y-3 rounded-md border border-gray-200 bg-slate-50/80 p-3">
         <Check checked={value.isMember} disabled={disabled} onChange={(isMember) => onChange({ isMember })}>
-          <span className="font-semibold uppercase">Set as member</span>
+          <span className="font-semibold uppercase">Set as not member</span>
         </Check>
         {value.isMember ? (
-          <div>
-            <div className="flex items-end justify-between gap-2">
+          <div className="space-y-2 pl-6">
+            <div className="flex flex-wrap items-end justify-between gap-2">
               <span className="text-sm font-medium text-gray-700">
                 Member no.<span> *</span>
               </span>
@@ -297,16 +312,14 @@ export function StaffCompanyRoleFields({ value, onChange, disabled }: DetailsPro
               onChange={(e) => onChange({ memberNumber: e.target.value })}
               className={inputClass}
             />
-            <div className="mt-2">
-              <Check
-                checked={value.storeMemberNumber}
-                disabled={disabled}
-                onChange={(storeMemberNumber) => onChange({ storeMemberNumber })}
-              >
-                Store the member no. for the progressive counter
-              </Check>
-            </div>
-            {counterError ? <p className="mt-1 text-xs text-red-600">{counterError}</p> : null}
+            <Check
+              checked={value.storeMemberNumber}
+              disabled={disabled}
+              onChange={(storeMemberNumber) => onChange({ storeMemberNumber })}
+            >
+              Store the member no. for the progressive counter
+            </Check>
+            {counterError ? <p className="text-xs text-red-600">{counterError}</p> : null}
           </div>
         ) : null}
       </div>
@@ -314,7 +327,7 @@ export function StaffCompanyRoleFields({ value, onChange, disabled }: DetailsPro
   );
 }
 
-/** Groups (Groups of work) linked to the staff member, each with a role. Saved immediately. */
+/** Archive of Members groups linked to the staff member, each with a role. Saved immediately. */
 export function StaffGroupRoles({ staffId, disabled }: { staffId?: string; disabled?: boolean }) {
   const [items, setItems] = useState<StaffGroupLink[]>([]);
   const [groups, setGroups] = useState<StaffGroupOption[]>([]);
@@ -452,7 +465,7 @@ export function StaffGroupRoles({ staffId, disabled }: { staffId?: string; disab
           <div>
             <p className="font-semibold text-gray-900">Link the staff member to a group and assign a role.</p>
             {groups.length === 0 ? (
-              <p className="mt-2 text-sm text-gray-500">There are no groups yet. Create them in Groups of work.</p>
+              <p className="mt-2 text-sm text-gray-500">There are no groups yet. Create them in Archive of Members → Groups.</p>
             ) : (
               <div className="mt-2 grid grid-cols-1 items-end gap-3 md:grid-cols-[1fr_1fr_auto]">
                 <Field label="Select a group">
@@ -545,13 +558,18 @@ const emptyDraft = (): RemunerationDraft => ({
   notes: '',
 });
 
-/** Hiring/contract dates (saved with the profile) and the yearly list of remunerations (saved immediately). */
+type ContractSectionMode = 'contract' | 'remunerations' | 'all';
+
+/** Hiring/contract dates (profile save) and/or yearly remunerations (saved immediately — Cash Out). */
 export function StaffContractSection({
   value,
   onChange,
   staffId,
   disabled,
-}: DetailsProps & { staffId?: string }) {
+  mode = 'all',
+}: DetailsProps & { staffId?: string; mode?: ContractSectionMode }) {
+  const showContract = mode === 'contract' || mode === 'all';
+  const showRemunerations = mode === 'remunerations' || mode === 'all';
   const [items, setItems] = useState<StaffRemuneration[]>([]);
   const [year, setYear] = useState(new Date().getFullYear());
   const [draft, setDraft] = useState<RemunerationDraft | null>(null);
@@ -562,7 +580,7 @@ export function StaffContractSection({
   const { t } = useLanguage();
 
   const load = useCallback(async () => {
-    if (!staffId) return;
+    if (!staffId || !showRemunerations) return;
     try {
       const data = await clubApiFetch<{ items: StaffRemuneration[] }>(
         `/api/club/staff/${encodeURIComponent(staffId)}/remunerations`,
@@ -571,7 +589,7 @@ export function StaffContractSection({
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to load remunerations');
     }
-  }, [staffId]);
+  }, [staffId, showRemunerations]);
 
   useEffect(() => {
     void load();
@@ -627,39 +645,56 @@ export function StaffContractSection({
   const kindLabel = (kind: RemunerationKind) => REMUNERATION_KINDS.find((k) => k.value === kind)?.label ?? kind;
 
   return (
-    <SectionCard title="Contract and remunerations">
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <Field label="Hiring date">
-          <DateInput value={value.hireDate} disabled={disabled} onChange={(hireDate) => onChange({ hireDate })} />
-        </Field>
-        <Field label="Contract expiry date">
-          <DateInput
-            value={value.contractExpiry}
-            disabled={disabled}
-            onChange={(contractExpiry) => onChange({ contractExpiry })}
-          />
-        </Field>
-      </div>
-      <label className="flex items-start gap-3 rounded-lg bg-violet-50 p-4 text-sm text-gray-800">
-        <input
-          type="checkbox"
-          checked={value.otherSocialSecurity}
-          disabled={disabled}
-          onChange={(e) => onChange({ otherSocialSecurity: e.target.checked })}
-          className={`${checkboxClass} mt-0.5`}
-        />
-        <span>
-          <span className="block font-semibold">Has other social security coverage?</span>
-          <span className="block text-gray-600">
-            (e.g. employment or pension) - affects the social security percentage of the remuneration
-          </span>
-        </span>
-      </label>
-
-      {!staffId ? (
-        <p className="text-sm text-gray-500">Save the profile first, then add the remunerations.</p>
-      ) : (
+    <SectionCard title={showRemunerations && !showContract ? 'Remunerations' : showContract && !showRemunerations ? 'Contract' : 'Contract and remunerations'}>
+      {showContract ? (
         <>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <Field label="Hiring date">
+              <DateInput value={value.hireDate} disabled={disabled} onChange={(hireDate) => onChange({ hireDate })} />
+            </Field>
+            <Field label="Contract expiry date">
+              <DateInput
+                value={value.contractExpiry}
+                disabled={disabled}
+                onChange={(contractExpiry) => onChange({ contractExpiry })}
+              />
+            </Field>
+          </div>
+          <label className="flex items-start gap-3 rounded-lg bg-violet-50 p-4 text-sm text-gray-800">
+            <input
+              type="checkbox"
+              checked={value.otherSocialSecurity}
+              disabled={disabled}
+              onChange={(e) => onChange({ otherSocialSecurity: e.target.checked })}
+              className={`${checkboxClass} mt-0.5`}
+            />
+            <span>
+              <span className="block font-semibold">Has other social security coverage?</span>
+              <span className="block text-gray-600">
+                (e.g. employment or pension) - affects the social security percentage of the remuneration
+              </span>
+            </span>
+          </label>
+        </>
+      ) : null}
+
+      {showRemunerations && !staffId ? (
+        <p className="text-sm text-gray-500">Save the profile first, then add the remunerations.</p>
+      ) : null}
+
+      {showRemunerations && staffId ? (
+        <>
+          <p className="text-xs text-gray-600">
+            These are <strong>outgoing payments</strong>. They also appear in Archive of Payments →{' '}
+            <a href="/clubs/movement_cash_details/OUT" className="font-semibold text-violet-800 underline">
+              Cash Out
+            </a>{' '}
+            and{' '}
+            <a href="/clubs/movement_cash_details" className="font-semibold text-violet-800 underline">
+              Cash (all movements)
+            </a>
+            .
+          </p>
           <div className="flex flex-wrap items-end justify-between gap-3">
             <Field label="Reference year">
               <select value={year} onChange={(e) => setYear(Number(e.target.value))} className={`${inputClass} w-40`}>
@@ -745,7 +780,7 @@ export function StaffContractSection({
             </div>
           </div>
         </>
-      )}
+      ) : null}
       {error ? <p className="text-sm text-red-600">{error}</p> : null}
 
       {draft && typeof document !== 'undefined'

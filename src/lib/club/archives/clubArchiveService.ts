@@ -9,6 +9,7 @@ import {
 import { getProcedureDirection, procedureTypologyFor } from '@/lib/procedures/registry';
 import { procedureSubscriber } from '@/lib/procedures/subscriberOverride';
 import { loadToBeVerifiedPaymentIds } from '@/lib/procedures/paymentVerification';
+import { loadMoneyTransferSummaries } from '@/lib/procedures/moneyTransferStorage';
 import { PROCEDURE_TYPE_CODES } from '@/lib/procedures/types';
 import type { ClubAuthContext } from '@/lib/procedures/types';
 import { fetchClubStaffOperators } from '@/lib/procedures/clubOperators';
@@ -58,6 +59,10 @@ function metadataHasProduct(meta: Record<string, unknown>, productId: string): b
     if (!line || typeof line !== 'object') return false;
     return text((line as Record<string, unknown>).productId) === productId;
   });
+}
+
+function roundMoney(value: number): number {
+  return Math.round(value * 100) / 100;
 }
 
 function formatArchiveDate(value: Date | null | undefined): string {
@@ -525,6 +530,7 @@ export async function listCoachAthletesArchive(
       sport: ownerSportByUser.get(athlete.id) || '-',
       groupTrained: groupNames.join(', ') || '-',
       groupTrainedId: link.groupIds[0] ?? '',
+      groupIds: link.groupIds,
       casual: 'No',
     });
   }
@@ -810,6 +816,20 @@ export async function listClubSubscriptionsArchive(
     for (const row of rows) {
       const uid = String(row.user_id ?? '');
       const user = userMap.get(uid);
+      const dateStart = row.start_date ? String(row.start_date).slice(0, 10) : '';
+      const rawEnd = row.end_date ? String(row.end_date).slice(0, 10) : '';
+      // Date END defaults to 1 year after Date START when not set.
+      const dateEnd =
+        rawEnd ||
+        (dateStart
+          ? (() => {
+              const [y, m, d] = dateStart.split('-').map((v) => Number(v));
+              if (!y || !m || !d) return '';
+              const dt = new Date(Date.UTC(y, m - 1, d));
+              dt.setUTCFullYear(dt.getUTCFullYear() + 1);
+              return dt.toISOString().slice(0, 10);
+            })()
+          : '');
       items.push({
         id: String(row.id),
         memberId: uid || undefined,
@@ -817,11 +837,13 @@ export async function listClubSubscriptionsArchive(
         name: user ? formatName(user.firstName, user.surname, user.name) : '-',
         image: user?.image ?? null,
         service: text(row.subscription_name) || '-',
-        insertDate: row.start_date ? String(row.start_date).slice(0, 10) : '-',
-        dateEnd: row.end_date ? String(row.end_date).slice(0, 10) : '-',
+        insertDate: dateStart || '-',
+        dateStart: dateStart || '-',
+        dateEnd: dateEnd || '-',
         value: num(row.amount),
         installment: text(row.installments) || '-',
         typology: 'Subscription',
+        status: '-',
       });
     }
   }
@@ -935,14 +957,19 @@ export async function listUnifiedProductSales(
             name,
             quantity: quantity > 0 ? quantity : 1,
             productId: text(item.productId) || undefined,
+            price: num(item.price),
           };
         })
-        .filter((line): line is { name: string; quantity: number; productId?: string } => Boolean(line));
+        .filter(
+          (line): line is { name: string; quantity: number; productId?: string; price: number } =>
+            Boolean(line),
+        );
       const productCount = num(meta.productCount) || purchaseLines.reduce((sum, line) => sum + line.quantity, 0);
       const online = text(meta.source).toLowerCase() === 'online';
       items.push({
         id: `proc-${row.id}`,
         procedureRecordId: row.id,
+        procedureType: PROCEDURE_TYPE_CODES.PRODUCT_SALE,
         memberId: row.memberId,
         userId: row.memberId,
         name: row.memberName,
@@ -1074,8 +1101,15 @@ export async function listProductSaleLines(
         lines.push({ productId: text(meta.productId), name: text(meta.productName) || '-', quantity: 1, price: row.totalAmount });
       }
       const subtotal = lines.reduce((sum, line) => sum + line.price * line.quantity, 0);
-      const paidRatio = subtotal > 0 ? row.totalAmount / subtotal : 1;
+      const orderTotal = row.totalAmount > 0 ? row.totalAmount : subtotal;
+      const paidRatio = orderTotal > 0 ? row.paidAmount / orderTotal : 0;
+      const restRatio = orderTotal > 0 ? row.balanceAmount / orderTotal : 0;
       const saleSector = text(meta.sector) || text(meta.sectorName);
+      const customerMeta =
+        meta.customer && typeof meta.customer === 'object' && !Array.isArray(meta.customer)
+          ? (meta.customer as Record<string, unknown>)
+          : null;
+      const customerPhoto = customerMeta ? text(customerMeta.photoUrl) : '';
 
       lines.forEach((line, index) => {
         if (productId && line.productId !== productId) return;
@@ -1087,7 +1121,7 @@ export async function listProductSaleLines(
           memberId: row.memberId,
           userId: row.memberId,
           name: row.memberName,
-          image: row.memberImage,
+          image: customerPhoto || row.memberImage,
           description: product?.imageUrl || '',
           course: line.quantity > 1 ? `${line.name} × ${line.quantity}` : line.name,
           insertDate: row.recordDate,
@@ -1098,7 +1132,7 @@ export async function listProductSaleLines(
           category: displaySellingNumber(meta.sellingNumber) || '-',
           service: invoiceByRecord.get(row.id) || text(meta.invoiceNumber) || '-',
           operator: online ? 'Online shop' : row.operatorName || '-',
-          rest: row.balanceAmount,
+          rest: Math.round(value * restRatio * 100) / 100,
           status: sellingListStatus(row),
           source: 'procedure',
         });
@@ -1474,7 +1508,48 @@ export async function listCashMovements(
   await pushPayments(PROCEDURE_TYPE_CODES.MEMBERSHIP, 'min-');
   await pushPayments(PROCEDURE_TYPE_CODES.COURSE_SUBSCRIPTION, 'cin-');
   await pushPayments(PROCEDURE_TYPE_CODES.EVENT_SUBSCRIPTION, 'evin-');
+  await pushPayments(PROCEDURE_TYPE_CODES.MEMBER_CREDIT, 'mcout-');
   await pushPayments(PROCEDURE_TYPE_CODES.EXPENSE, 'out-');
+
+  // To-be-verified payments stay out of Cash movements
+  // until confirmed (Archive of Payments still lists them).
+  const cashPaymentIds = items
+    .map((row) => String(row.paymentId ?? ''))
+    .filter(Boolean);
+  const unverifiedCash = await loadToBeVerifiedPaymentIds(cashPaymentIds);
+  if (unverifiedCash.size > 0) {
+    for (let i = items.length - 1; i >= 0; i -= 1) {
+      const pid = String(items[i]?.paymentId ?? '');
+      if (pid && unverifiedCash.has(pid)) items.splice(i, 1);
+    }
+  }
+
+  // Attach money-transfer summary; show bank name in the Operator column when present.
+  const cashMt = await loadMoneyTransferSummaries(
+    items.map((row) => String(row.paymentId ?? '')).filter(Boolean),
+  );
+  for (const row of items) {
+    const mt = cashMt.get(String(row.paymentId ?? ''));
+    if (!mt) continue;
+    row.moneyTransfer = mt;
+    if (mt.bankName) row.operator = mt.bankName;
+  }
+
+  if (direction === 'all' || direction === 'OUT') {
+    try {
+      const { listStaffArchiveCash } =
+        await import('@/lib/club/clubStaffAdminService');
+      const staffCash = await listStaffArchiveCash({
+        kind: ctx.workspaceKind === 'team' ? 'team' : 'club',
+        id: ctx.club.id,
+        name: ctx.club.name,
+      });
+      // Staff remunerations = Payments OUT (also listed under Staff Profile → Remunerations).
+      items.push(...staffCash);
+    } catch (err) {
+      console.error('listCashMovements: staff remunerations unavailable', err);
+    }
+  }
 
   if (direction === 'all' || direction === 'IN') {
     try {
@@ -1498,6 +1573,21 @@ export async function listCashMovements(
       items.push(...eventCash);
     } catch {
       /* event tables may be unavailable */
+    }
+  }
+
+  if (direction === 'all' || direction === 'OUT') {
+    try {
+      const { listAdvSpaceArchiveCash } = await import(
+        '@/lib/club/advSpaces/advSpaceService'
+      );
+      const advCash = await listAdvSpaceArchiveCash({
+        kind: ctx.workspaceKind === 'team' ? 'team' : 'club',
+        id: ctx.club.id,
+      });
+      items.push(...advCash);
+    } catch {
+      /* adv tables may be unavailable */
     }
   }
 
@@ -1556,62 +1646,446 @@ export async function listCashMovements(
   return paginate(applyFilters(items, params), page, pageSize);
 }
 
+function firstExistingColumn(
+  columns: Set<string>,
+  candidates: readonly string[],
+): string | null {
+  return candidates.find((candidate) => columns.has(candidate)) ?? null;
+}
+
+function historicalColumnValue(
+  row: Record<string, unknown>,
+  candidates: readonly string[],
+): unknown {
+  for (const candidate of candidates) {
+    if (row[candidate] !== undefined && row[candidate] !== null) {
+      return row[candidate];
+    }
+  }
+  return null;
+}
+
+export async function listCreditHistorical(
+  ctx: ClubAuthContext,
+  params: ArchiveQueryParams = {},
+): Promise<PaginatedArchive<Record<string, unknown>>> {
+  const page = params.page ?? 1;
+  const pageSize = params.pageSize ?? 25;
+  const table = await findExistingTable(['insert_credit']);
+  if (!table) return paginate([], page, pageSize);
+
+  const columns = await prisma.$queryRawUnsafe<{ Field: string }[]>(
+    `SHOW COLUMNS FROM \`${table}\``,
+  );
+  const columnNames = new Set(columns.map((column) => column.Field));
+  const clubColumn = firstExistingColumn(columnNames, ['club_id', 'clubId']);
+  const dateColumn = firstExistingColumn(columnNames, [
+    'created',
+    'modified',
+    'insert_date',
+    'insertDate',
+    'date',
+  ]);
+  const where = clubColumn ? ` WHERE ${clubColumn} = ?` : '';
+  const order = dateColumn ? ` ORDER BY ${dateColumn} DESC` : ' ORDER BY id DESC';
+  const rows = await prisma.$queryRawUnsafe<Record<string, unknown>[]>(
+    `SELECT * FROM \`${table}\`${where}${order} LIMIT 500`,
+    ...(clubColumn ? [ctx.club.id] : []),
+  );
+
+  const memberIds = rows
+    .map((row) =>
+      String(historicalColumnValue(row, ['user_id', 'member_id', 'memberId']) ?? ''),
+    )
+    .filter(Boolean);
+  const users = memberIds.length
+    ? await prisma.user.findMany({
+        where: { id: { in: Array.from(new Set(memberIds)) } },
+        select: { id: true, firstName: true, surname: true, name: true, image: true },
+      })
+    : [];
+  const operatorIds = rows
+    .map((row) =>
+      String(historicalColumnValue(row, ['operator_id', 'operatorId']) ?? ''),
+    )
+    .filter(Boolean);
+  const operators = operatorIds.length
+    ? await prisma.user.findMany({
+        where: { id: { in: Array.from(new Set(operatorIds)) } },
+        select: { id: true, firstName: true, surname: true, name: true },
+      })
+    : [];
+  const userMap = new Map(users.map((user) => [user.id, user]));
+  const operatorMap = new Map(operators.map((operator) => [operator.id, operator]));
+
+  const items = rows.map((row) => {
+    const memberId = String(
+      historicalColumnValue(row, ['user_id', 'member_id', 'memberId']) ?? '',
+    );
+    const operatorId = String(
+      historicalColumnValue(row, ['operator_id', 'operatorId']) ?? '',
+    );
+    const member = userMap.get(memberId);
+    const operator = operatorMap.get(operatorId);
+    const added = historicalColumnValue(row, [
+      'value_in',
+      'valueIn',
+      'pay',
+      'value',
+    ]);
+    const currentVoucher = historicalColumnValue(row, [
+      'credit_available',
+      'creditAvailable',
+      'last_annotations',
+      'lastAnnotations',
+    ]);
+    const date = historicalColumnValue(row, [
+      'created',
+      'modified',
+      'insert_date',
+      'insertDate',
+      'date',
+    ]);
+    return {
+      id: String(row.id ?? ''),
+      memberId,
+      image: member?.image ?? null,
+      name: member ? formatName(member.firstName, member.surname, member.name) : '-',
+      typology: historicalColumnValue(row, ['typology', 'type']) ?? 'Credit voucher',
+      section: historicalColumnValue(row, [
+        'section_course',
+        'sectionCourse',
+        'section',
+        'course',
+        'sector',
+      ]) ?? 'Credit loaded',
+      operator: operator
+        ? formatName(operator.firstName, operator.surname, operator.name)
+        : '-',
+      date: date ? String(date).slice(0, 10) : '-',
+      dateIso:
+        date instanceof Date
+          ? date.toISOString().slice(0, 10)
+          : String(date ?? '').slice(0, 10),
+      insertDate: date ? String(date).slice(0, 10) : '',
+      valueIn: num(added),
+      currentVoucher: num(currentVoucher ?? added),
+      category: historicalColumnValue(row, ['category']) ?? 'Credit',
+      description: historicalColumnValue(row, [
+        'description',
+        'annotations',
+        'last_annotations',
+        'lastAnnotations',
+      ]) ?? '-',
+    };
+  });
+
+  return paginate(applyFilters(items, params), page, pageSize);
+}
+
+export async function listCreditPayments(
+  ctx: ClubAuthContext,
+  params: ArchiveQueryParams = {},
+): Promise<PaginatedArchive<Record<string, unknown>>> {
+  const page = params.page ?? 1;
+  const pageSize = params.pageSize ?? 25;
+  const items: Record<string, unknown>[] = [];
+
+  if (!params.memberId) return paginate([], page, pageSize);
+
+  const ledgers = await prisma.$queryRawUnsafe<
+    Array<{
+      registrationAssigned: number | string | null;
+      membershipAssigned: number | string | null;
+      subscriptionAssigned: number | string | null;
+    }>
+  >(
+    `SELECT registrationAssigned, membershipAssigned, subscriptionAssigned
+     FROM club_member_credit_ledgers
+     WHERE clubId = ? AND memberUserId = ?
+     LIMIT 1`,
+    ctx.club.id,
+    params.memberId,
+  ).catch(() => [] as Array<{ registrationAssigned: number | string | null; membershipAssigned: number | string | null; subscriptionAssigned: number | string | null }>);
+  const ledger = ledgers[0];
+  const currentVoucher = ledger
+    ? num(ledger.registrationAssigned) +
+      num(ledger.membershipAssigned) +
+      num(ledger.subscriptionAssigned)
+    : 0;
+
+  const member = await prisma.user.findUnique({
+    where: { id: params.memberId },
+    select: { id: true, firstName: true, surname: true, name: true, image: true },
+  });
+
+  const deskRows = await prisma.$queryRawUnsafe<
+    Array<{
+      id: string;
+      amount: number | string;
+      paymentDate: Date | string;
+      notes: string | null;
+      metadata: unknown;
+    }>
+  >(
+    `SELECT pp.id AS id, pp.amount AS amount, pp.paymentDate AS paymentDate,
+            pp.notes AS notes, pr.metadata AS metadata
+     FROM procedure_payments pp
+     INNER JOIN procedure_records pr ON pr.id = pp.procedureRecordId
+     WHERE pr.clubId = ? AND pr.memberId = ? AND pp.payMode = 'credit_voucher'
+       AND pp.cancelledAt IS NULL
+       AND (? IS NULL OR pp.paymentDate >= ?)
+       AND (? IS NULL OR pp.paymentDate <= ?)
+     ORDER BY pp.paymentDate DESC, pp.createdAt DESC
+     LIMIT 500`,
+    ctx.club.id,
+    params.memberId,
+    params.fromDate ?? null,
+    params.fromDate ?? null,
+    params.toDate ?? null,
+    params.toDate ?? null,
+  ).catch(() => [] as Array<{ id: string; amount: number | string; paymentDate: Date | string; notes: string | null; metadata: unknown }>);
+
+  for (const row of deskRows) {
+    const date = row.paymentDate instanceof Date
+      ? row.paymentDate
+      : row.paymentDate
+        ? new Date(String(row.paymentDate))
+        : null;
+    let description = row.notes ? String(row.notes) : '';
+    if (!description) {
+      try {
+        const metadata = typeof row.metadata === 'string'
+          ? JSON.parse(row.metadata)
+          : row.metadata;
+        if (metadata && typeof metadata === 'object') {
+          const data = metadata as Record<string, unknown>;
+          description = String(data.serviceName ?? data.description ?? data.notes ?? '');
+        }
+      } catch {
+        description = '';
+      }
+    }
+    items.push({
+      id: String(row.id),
+      memberId: params.memberId,
+      name: member ? formatName(member.firstName, member.surname, member.name) : params.memberId,
+      image: member?.image ?? null,
+      date: date && !Number.isNaN(date.getTime())
+        ? date.toISOString().slice(0, 10)
+        : '-',
+      dateIso: date && !Number.isNaN(date.getTime())
+        ? date.toISOString().slice(0, 10)
+        : '',
+      description: description || '-',
+      paid: num(row.amount),
+      currentVoucher,
+      info: 'Payment made with credit voucher',
+    });
+  }
+
+  try {
+    const onlineRows = await prisma.$queryRawUnsafe<
+      Array<{
+        id: string;
+        member_user_id: string;
+        member_name: string;
+        description: string;
+        paid_at: Date | string | null;
+        settlement_json: string | null;
+      }>
+    >(
+      `SELECT id, member_user_id, member_name, description, paid_at, settlement_json
+       FROM club_member_online_payments
+       WHERE entity_id = ? AND member_user_id = ? AND status = 'paid'
+         AND settlement_json IS NOT NULL
+         AND (? IS NULL OR paid_at >= ?)
+         AND (? IS NULL OR paid_at <= ?)
+       ORDER BY paid_at DESC
+       LIMIT 500`,
+      ctx.club.id,
+      params.memberId,
+      params.fromDate ?? null,
+      params.fromDate ?? null,
+      params.toDate ?? null,
+      params.toDate ?? null,
+    );
+    for (const row of onlineRows) {
+      let settlement: Record<string, unknown> | null = null;
+      try {
+        settlement = JSON.parse(String(row.settlement_json ?? '{}')) as Record<string, unknown>;
+      } catch {
+        settlement = null;
+      }
+      const credits = settlement?.credits;
+      if (!credits || typeof credits !== 'object') continue;
+      const spent = num((credits as Record<string, unknown>).spent);
+      if (spent <= 0) continue;
+      const date = row.paid_at instanceof Date
+        ? row.paid_at
+        : row.paid_at
+          ? new Date(String(row.paid_at))
+          : null;
+      items.push({
+        id: String(row.id),
+        memberId: row.member_user_id,
+        name: row.member_name,
+        image: member?.image ?? null,
+        date: date && !Number.isNaN(date.getTime())
+          ? date.toISOString().slice(0, 10)
+          : '-',
+        dateIso: date && !Number.isNaN(date.getTime())
+          ? date.toISOString().slice(0, 10)
+          : '',
+        description: row.description ? String(row.description) : '-',
+        paid: spent,
+        currentVoucher,
+        info: 'Payment made with member credit',
+      });
+    }
+  } catch {
+    // The online-payment table is optional and may not exist.
+  }
+
+  items.sort((a, b) => String(b.dateIso).localeCompare(String(a.dateIso)));
+  return paginate(applyFilters(items, params), page, pageSize);
+}
+
 export async function listInsertCredits(
   ctx: ClubAuthContext,
   params: ArchiveQueryParams = {},
 ): Promise<PaginatedArchive<Record<string, unknown>>> {
   const page = params.page ?? 1;
   const pageSize = params.pageSize ?? 25;
-  const table = await findExistingTable(['insert_credits', 'insert_credit']);
+  const historicalTable = await findExistingTable(['insert_credit']);
+  const currentTable = await findExistingTable(['insert_credits']);
   const items: Record<string, unknown>[] = [];
 
-  if (table) {
+  const currentBalances = new Map<string, number>();
+  if (currentTable) {
+    const currentRows = await prisma.$queryRawUnsafe<
+      { user_id: string | number | null; credit_available: string | number | null }[]
+    >(
+      `SELECT user_id, credit_available FROM \`${currentTable}\`
+       WHERE club_id = ?`,
+      ctx.club.id,
+    );
+    for (const row of currentRows) {
+      const memberId = String(row.user_id ?? '');
+      if (memberId) currentBalances.set(memberId, num(row.credit_available));
+    }
+  }
+
+  if (historicalTable) {
     const rows = await prisma.$queryRawUnsafe<
       {
         id: bigint | number;
-        user_id: bigint | number | null;
+        user_id: string | number | null;
+        value_in: string | number | null;
         credit_available: string | number | null;
-        last_annotations: string | number | null;
+        created: string | Date | null;
         modified: string | Date | null;
-        operator_id: bigint | number | null;
+        description: string | null;
       }[]
-    >(`SELECT id, user_id, credit_available, last_annotations, modified, operator_id
-       FROM \`${table}\` ORDER BY modified DESC LIMIT 500`);
+    >(
+      `SELECT id, user_id, value_in, credit_available, created, modified, description
+       FROM \`${historicalTable}\` WHERE club_id = ?
+       ORDER BY created DESC, modified DESC LIMIT 500`,
+      ctx.club.id,
+    );
 
-    const userIds = rows
-      .flatMap((r) => [String(r.user_id ?? ''), String(r.operator_id ?? '')])
-      .filter(Boolean);
-    const users =
-      userIds.length > 0
-        ? await prisma.user.findMany({
-            where: { id: { in: Array.from(new Set(userIds)) } },
-            select: {
-              id: true,
-              firstName: true,
-              surname: true,
-              name: true,
-              image: true,
-            },
-          })
-        : [];
-    const userMap = new Map(users.map((u) => [u.id, u]));
-
+    const grouped = new Map<
+      string,
+      {
+        id: string;
+        valueIn: number;
+        residual: number;
+        insertDate: string;
+        description: string;
+      }
+    >();
     for (const row of rows) {
-      const member = userMap.get(String(row.user_id ?? ''));
-      const operator = userMap.get(String(row.operator_id ?? ''));
+      const memberId = String(row.user_id ?? '');
+      if (!memberId) continue;
+      const date = row.created ?? row.modified;
+      const dateText = date ? String(date).slice(0, 10) : '';
+      const existing = grouped.get(memberId);
+      if (existing) {
+        existing.valueIn = roundMoney(existing.valueIn + num(row.value_in));
+        if (!existing.description && row.description) {
+          existing.description = String(row.description);
+        }
+      } else {
+        grouped.set(memberId, {
+          id: memberId,
+          valueIn: num(row.value_in),
+          residual: num(row.credit_available),
+          insertDate: dateText,
+          description: row.description ? String(row.description) : '',
+        });
+      }
+    }
+
+    const memberIds = [...grouped.keys()];
+    const users = memberIds.length
+      ? await prisma.user.findMany({
+          where: { id: { in: memberIds } },
+          select: { id: true, firstName: true, surname: true, name: true, image: true },
+        })
+      : [];
+    const userMap = new Map(users.map((user) => [user.id, user]));
+
+    for (const [memberId, summary] of grouped) {
+      const member = userMap.get(memberId);
       items.push({
-        id: String(row.id),
+        id: summary.id,
+        memberId,
         name: member
           ? formatName(member.firstName, member.surname, member.name)
           : '-',
         image: member?.image ?? null,
-        value: num(row.credit_available),
-        paid: num(row.last_annotations),
-        insertDate: row.modified ? String(row.modified).slice(0, 10) : '-',
-        operator: operator
-          ? formatName(operator.firstName, operator.surname, operator.name)
+        valueIn: summary.valueIn,
+        residual: currentBalances.get(memberId) ?? summary.residual,
+        insertDate: summary.insertDate,
+        description: summary.description || '-',
+      });
+    }
+  } else if (currentTable) {
+    const rows = await prisma.$queryRawUnsafe<
+      {
+        id: bigint | number;
+        user_id: string | number | null;
+        credit_available: string | number | null;
+        last_annotations: string | number | null;
+        modified: string | Date | null;
+      }[]
+    >(
+      `SELECT id, user_id, credit_available, last_annotations, modified
+       FROM \`${currentTable}\` WHERE club_id = ? ORDER BY modified DESC LIMIT 500`,
+      ctx.club.id,
+    );
+    const userIds = rows.map((row) => String(row.user_id ?? '')).filter(Boolean);
+    const users = userIds.length
+      ? await prisma.user.findMany({
+          where: { id: { in: Array.from(new Set(userIds)) } },
+          select: { id: true, firstName: true, surname: true, name: true, image: true },
+        })
+      : [];
+    const userMap = new Map(users.map((user) => [user.id, user]));
+    for (const row of rows) {
+      const memberId = String(row.user_id ?? '');
+      const member = userMap.get(memberId);
+      items.push({
+        id: String(row.id),
+        memberId,
+        name: member
+          ? formatName(member.firstName, member.surname, member.name)
           : '-',
-        typology: 'Credit voucher',
+        image: member?.image ?? null,
+        valueIn: num(row.last_annotations),
+        residual: num(row.credit_available),
+        insertDate: row.modified ? String(row.modified).slice(0, 10) : '',
+        description: '-',
       });
     }
   }
@@ -1626,6 +2100,7 @@ const UNIFIED_PROCEDURE_TYPES = [
   PROCEDURE_TYPE_CODES.MEMBER_DEBT,
   PROCEDURE_TYPE_CODES.MEMBERSHIP,
   PROCEDURE_TYPE_CODES.COURSE_SUBSCRIPTION,
+  PROCEDURE_TYPE_CODES.MEMBER_CREDIT,
   PROCEDURE_TYPE_CODES.EVENT_SUBSCRIPTION,
 ] as const;
 
@@ -1644,12 +2119,35 @@ function deadlineRecordRow(
   r: UnifiedDeadlineRecord,
 ): Record<string, unknown> {
   const meta = r.metadata ?? {};
+  // Product deadlines: show selling number — not the long product-name list.
   const primary =
-    String(
-      meta.serviceName ?? meta.productName ?? meta.expenseName ?? meta.debtLabel ?? meta.eventName ?? ''
-    ).trim() || '-';
+    procedureType === PROCEDURE_TYPE_CODES.PRODUCT_SALE
+      ? displaySellingNumber(meta.sellingNumber) || '-'
+      : String(
+          meta.serviceName ??
+            meta.productName ??
+            meta.expenseName ??
+            meta.debtLabel ??
+            meta.eventName ??
+            '',
+        ).trim() || '-';
   const subscriber = procedureSubscriber(meta);
   const secondary = String(meta.sectorName ?? meta.typologyName ?? '').trim() || '';
+  const purchaseLines = Array.isArray(meta.products)
+    ? meta.products.flatMap((entry) => {
+        if (!entry || typeof entry !== 'object') return [];
+        const line = entry as Record<string, unknown>;
+        const name = String(line.name ?? '').trim();
+        if (!name) return [];
+        return [
+          {
+            name,
+            quantity: Math.max(1, Math.floor(Number(line.quantity) || 1)),
+            price: Number.isFinite(Number(line.price)) ? Number(line.price) : undefined,
+          },
+        ];
+      })
+    : [];
   const recurrence = meta.expenseRecurrence;
   const isScheduledExpense =
     recurrence !== null &&
@@ -1663,6 +2161,7 @@ function deadlineRecordRow(
     memberId: r.memberId,
     name: r.memberName,
     image: subscriber ? null : r.memberImage,
+    email: subscriber?.email || undefined,
     subscriberEmail: subscriber?.email || undefined,
     typology: procedureTypologyFor(procedureType, meta),
     procedureType,
@@ -1687,6 +2186,10 @@ function deadlineRecordRow(
       (meta.isRecurringOccurrence === true || isScheduledExpense),
     procedureRecordId: r.id,
     service: primary,
+    category:
+      procedureType === PROCEDURE_TYPE_CODES.PRODUCT_SALE ? primary : undefined,
+    purchaseLines:
+      procedureType === PROCEDURE_TYPE_CODES.PRODUCT_SALE ? purchaseLines : undefined,
     course: secondary || undefined,
     insertDate: r.recordDate,
     expirationDate: r.dueDate ?? r.recordDate,
@@ -1804,21 +2307,74 @@ export async function listUnifiedDeadlines(
     );
   }
 
-  try {
-    const { listSponsorArchiveDeadlines } =
-      await import('@/lib/club/sponsors/sponsorService');
-    let sponsorDeadlines = await listSponsorArchiveDeadlines({
-      kind: ctx.workspaceKind === 'team' ? 'team' : 'club',
-      id: ctx.club.id,
-    });
-    if (!params.includePaid) {
-      sponsorDeadlines = sponsorDeadlines.filter(
-        (row) => Number(row.rest) > 0.005,
-      );
+  const sponsorViewSelected =
+    params.procedureType === 'sponsor_advertising';
+  const sponsorIncludedInView =
+    !params.procedureType || sponsorViewSelected;
+
+  if (
+    params.direction !== 'OUT' &&
+    (sponsorIncludedInView || sponsorViewSelected)
+  ) {
+    try {
+      const { listSponsorArchiveDeadlines } =
+        await import('@/lib/club/sponsors/sponsorService');
+      let sponsorDeadlines = await listSponsorArchiveDeadlines({
+        kind: ctx.workspaceKind === 'team' ? 'team' : 'club',
+        id: ctx.club.id,
+      });
+      if (!params.includePaid) {
+        sponsorDeadlines = sponsorDeadlines.filter(
+          (row) => Number(row.rest) > 0.005,
+        );
+      }
+      items.push(...sponsorDeadlines);
+    } catch {
+      /* sponsor tables may be unavailable */
     }
-    items.push(...sponsorDeadlines);
+  }
+
+  /** ADV capacity bought from Movesbook = club expense OUT (never mixed with sponsor IN). */
+  const advViewSelected = params.procedureType === 'adv_space_purchase';
+  const advIncludedInView = !params.procedureType || advViewSelected;
+  if (params.direction !== 'IN' && (advIncludedInView || advViewSelected)) {
+    try {
+      const { listAdvSpaceArchiveDeadlines } = await import(
+        '@/lib/club/advSpaces/advSpaceService'
+      );
+      let advDeadlines = await listAdvSpaceArchiveDeadlines({
+        kind: ctx.workspaceKind === 'team' ? 'team' : 'club',
+        id: ctx.club.id,
+      });
+      if (!params.includePaid) {
+        advDeadlines = advDeadlines.filter((row) => Number(row.rest) > 0.005);
+      }
+      items.push(...advDeadlines);
+    } catch {
+      /* adv tables may be unavailable */
+    }
+  }
+
+  // Open pay links: show "Pending by PayPal" / "Pending by link sent" in Last payment.
+  try {
+    const { pendingOnlineLabelsForRecords } = await import('@/lib/club/memberOnlinePayments');
+    const idsForLookup = [
+      ...new Set(
+        items
+          .map((row) => String(row.procedureRecordId ?? row.id ?? ''))
+          .filter((id) => id && !String(id).includes('-inst-')),
+      ),
+    ];
+    const pending = await pendingOnlineLabelsForRecords(ctx.club.id, idsForLookup);
+    if (pending.size > 0) {
+      for (const row of items) {
+        const recordId = String(row.procedureRecordId ?? row.id ?? '');
+        const label = recordId ? pending.get(recordId) : undefined;
+        if (label) row.dateEnd = label;
+      }
+    }
   } catch {
-    /* sponsor tables may be unavailable */
+    /* online payments table may be unavailable */
   }
 
   // Stable sort keeps the deadlines of one record together, oldest expire date first.
@@ -1878,10 +2434,20 @@ export async function listUnifiedPayments(
     }
   }
 
-  const unverified = await loadToBeVerifiedPaymentIds(
-    items.map((row) => String(row.id)),
-  );
-  for (const row of items) row.toBeVerified = unverified.has(String(row.id));
+  const paymentIds = items.map((row) => String(row.id));
+  const [unverified, moneyTransfers] = await Promise.all([
+    loadToBeVerifiedPaymentIds(paymentIds),
+    loadMoneyTransferSummaries(paymentIds),
+  ]);
+  for (const row of items) {
+    const id = String(row.id);
+    row.toBeVerified = unverified.has(id);
+    const mt = moneyTransfers.get(id);
+    if (!mt) continue;
+    row.moneyTransfer = mt;
+    // Operator column shows the bank name from money-transfer details when present.
+    if (mt.bankName) row.operator = mt.bankName;
+  }
   const listed = params.toBeVerified
     ? items.filter((row) => row.toBeVerified)
     : items;
@@ -1924,6 +2490,7 @@ export async function listUnifiedReceipts(
         procedureRecordId: r.procedureRecordId,
         procedureType,
         name: r.memberName,
+        email: r.memberEmail ?? undefined,
         typology: r.typology,
         service: r.serviceName ?? '-',
         insertDate: r.receiptDate,
@@ -1937,6 +2504,7 @@ export async function listUnifiedReceipts(
         residualDebt: r.residualDebt ?? Math.max(0, r.amount - r.paymentAmount),
         casual: r.annotations ?? '',
         operator: r.operatorName,
+        payMod: r.payMode ?? '',
         isDuplicate: r.isDuplicate ?? false,
       });
     }

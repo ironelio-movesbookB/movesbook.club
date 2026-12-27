@@ -185,14 +185,24 @@ async function fetchPackageNames(listpriceIds: string[], userIds: string[], club
   const userPlaceholders = userIds.map(() => '?').join(',');
   const idPlaceholders = listpriceIds.map(() => '?').join(',');
   const clubFilter = clubId && columns.has('club_id') ? ' AND club_id = ?' : '';
+  // A list price can have up to 3 Special Packages: their names, in package order ("Pool + protein | Gold").
+  const slotOrder = columns.has('package_slot') ? 'COALESCE(package_slot, 1), ' : '';
   const rows = await prisma.$queryRawUnsafe<{ listprice_id: string | number; package_name: string | null }[]>(
     `SELECT listprice_id, package_name FROM \`${packageTable}\`
-     WHERE listprice_id IN (${idPlaceholders}) AND user_id IN (${userPlaceholders}) ${clubFilter}`,
+     WHERE listprice_id IN (${idPlaceholders}) AND user_id IN (${userPlaceholders}) ${clubFilter}
+     ORDER BY ${slotOrder}id`,
     ...listpriceIds,
     ...userIds,
     ...(clubFilter ? [clubId] : [])
   );
-  for (const row of rows) result.set(String(row.listprice_id), text(row.package_name));
+  const names = new Map<string, string[]>();
+  for (const row of rows) {
+    const name = text(row.package_name);
+    if (!name) continue;
+    const key = String(row.listprice_id);
+    names.set(key, [...(names.get(key) ?? []), name]);
+  }
+  for (const [key, list] of names) result.set(key, list.join(' | '));
   return result;
 }
 
@@ -218,9 +228,14 @@ async function fetchListpriceRows(userIds: string[], clubId: string | null, typo
     userIds,
     clubId
   );
-  return rows.map((row) =>
-    mapDbRowToListpriceListRow(row, text(row.typology_name), packageNames.get(text(row.id)) ?? '')
-  );
+  // Always alphabetical by description (subscription name), independent of the packages' sorting.
+  return rows
+    .map((row) => mapDbRowToListpriceListRow(row, text(row.typology_name), packageNames.get(text(row.id)) ?? ''))
+    .sort(
+      (a, b) =>
+        a.subscriptionName.localeCompare(b.subscriptionName, undefined, { sensitivity: 'base', numeric: true }) ||
+        Number(a.id) - Number(b.id)
+    );
 }
 
 async function fetchListpriceById(id: string, userIds: string[], clubId: string | null) {
@@ -237,6 +252,8 @@ async function fetchListpriceById(id: string, userIds: string[], clubId: string 
   return rows[0] ?? null;
 }
 
+// Subscription names are NOT unique: different courses can have list prices with the same name,
+// so saving does not check them. This is only used to give a copy a free name ("X copy", "X copy 2", ...).
 async function hasDuplicateName(name: string, userIds: string[], excludeId?: string) {
   const table = await getListpriceTable();
   const userPlaceholders = userIds.map(() => '?').join(',');
@@ -394,12 +411,6 @@ export async function POST(request: NextRequest) {
     if (Object.keys(fieldErrors).length > 0) {
       return NextResponse.json({ error: 'Validation failed', fieldErrors }, { status: 400 });
     }
-    if (await hasDuplicateName(form.subscriptionName, context.userIds)) {
-      return NextResponse.json({
-        error: 'Validation failed',
-        fieldErrors: { subscriptionName: 'This subscription name already exists.' }
-      }, { status: 400 });
-    }
     const id = await insertListprice(form, context.userIds, context.club?.id ?? null);
     if (!id) return NextResponse.json({ error: 'Create failed' }, { status: 500 });
     return NextResponse.json({ success: true, id });
@@ -423,12 +434,6 @@ export async function PUT(request: NextRequest) {
     const fieldErrors = validateForm(form);
     if (Object.keys(fieldErrors).length > 0) {
       return NextResponse.json({ error: 'Validation failed', fieldErrors }, { status: 400 });
-    }
-    if (await hasDuplicateName(form.subscriptionName, context.userIds, id)) {
-      return NextResponse.json({
-        error: 'Validation failed',
-        fieldErrors: { subscriptionName: 'This subscription name already exists.' }
-      }, { status: 400 });
     }
     await updateListprice(id, form, context.userIds, context.club?.id ?? null);
     return NextResponse.json({ success: true, id });

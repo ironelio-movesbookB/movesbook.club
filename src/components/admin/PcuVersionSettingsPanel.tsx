@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Loader2 } from 'lucide-react';
-import SubscriptionEditSettingsForm from '@/components/admin/subscriptions/SubscriptionEditSettingsForm';
+import SubscriptionEditSettingsForm, {
+  type PcuLimitUsageCounts,
+} from '@/components/admin/subscriptions/SubscriptionEditSettingsForm';
 import { getAdminBearerToken } from '@/lib/admin/clientAdminAuth';
 import {
   getSubscriptionRowsByUserType,
@@ -20,6 +22,13 @@ type VersionSettingsPayload = {
   updatedAt: string;
 };
 
+type MemberSlotsPayload = {
+  granted: number;
+  first: number;
+  renewal: number;
+  unlimited: boolean;
+} | null;
+
 function formatDate(iso: string): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleString();
@@ -29,6 +38,8 @@ function formatDate(iso: string): string {
 export default function PcuVersionSettingsPanel({ userId }: { userId: string }) {
   const [payload, setPayload] = useState<VersionSettingsPayload | null>(null);
   const [draft, setDraft] = useState<SubscriptionEditData | null>(null);
+  const [limitUsage, setLimitUsage] = useState<PcuLimitUsageCounts | null>(null);
+  const [memberSlots, setMemberSlots] = useState<MemberSlotsPayload>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -37,10 +48,16 @@ export default function PcuVersionSettingsPanel({ userId }: { userId: string }) 
 
   const endpoint = `/api/admin/registered-users/${encodeURIComponent(userId)}/version-settings`;
 
-  const apply = (next: VersionSettingsPayload) => {
-    setPayload(next);
-    setDraft(next.data);
-    setCopyVersionId(next.versionId ?? '');
+  const apply = (body: {
+    versionSettings: VersionSettingsPayload;
+    limitUsage?: PcuLimitUsageCounts | null;
+    memberSlots?: MemberSlotsPayload;
+  }) => {
+    setPayload(body.versionSettings);
+    setDraft(body.versionSettings.data);
+    setCopyVersionId(body.versionSettings.versionId ?? '');
+    if (body.limitUsage !== undefined) setLimitUsage(body.limitUsage ?? null);
+    if (body.memberSlots !== undefined) setMemberSlots(body.memberSlots ?? null);
   };
 
   const load = useCallback(async () => {
@@ -54,7 +71,11 @@ export default function PcuVersionSettingsPanel({ userId }: { userId: string }) 
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(body.error || 'Could not load version settings');
-      apply(body.versionSettings as VersionSettingsPayload);
+      apply(body as {
+        versionSettings: VersionSettingsPayload;
+        limitUsage?: PcuLimitUsageCounts | null;
+        memberSlots?: MemberSlotsPayload;
+      });
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not load version settings');
     } finally {
@@ -90,7 +111,11 @@ export default function PcuVersionSettingsPanel({ userId }: { userId: string }) 
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Could not save version settings');
-      apply(data.versionSettings as VersionSettingsPayload);
+      apply(data as {
+        versionSettings: VersionSettingsPayload;
+        limitUsage?: PcuLimitUsageCounts | null;
+        memberSlots?: MemberSlotsPayload;
+      });
       setNotice(okMessage);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save version settings');
@@ -139,8 +164,9 @@ export default function PcuVersionSettingsPanel({ userId }: { userId: string }) 
       </div>
 
       <p className="text-xs text-gray-500">
-        These values belong to this user only. Limits (companies the admin can create, sharing
-        limits) are read from here, not from the version settings.
+        These values belong to this user only. Companies / sharing limits and Archive Total available
+        slots are read from here. 1th / renewal allotments are locked and feed Total available slots;
+        use Add manually to increase slots without changing those allotments.
       </p>
 
       <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -176,6 +202,13 @@ export default function PcuVersionSettingsPanel({ userId }: { userId: string }) 
         userType={payload.userType}
         variant={variant}
         daysValue={draft.general.renewalDays || draft.general.firstSubscriptionDays}
+        pcuMode
+        limitUsage={limitUsage}
+        memberSlotsGranted={memberSlots?.granted ?? draft.settings.memberSlotsGranted ?? null}
+        addManualSlotsBusy={saving}
+        onAddManualSlots={(slots) =>
+          save({ addManualSlots: slots }, `Added ${slots} to Total available slots.`)
+        }
         onChange={(settings) => setDraft({ ...draft, settings })}
       />
 

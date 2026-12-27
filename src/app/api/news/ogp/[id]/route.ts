@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuthWithUser } from '../../auth';
+import { normalizeLanguageCodeInput } from '@/lib/ogpLanguageCodes';
 
 function parseJsonArray(value: unknown): string[] {
   if (value == null) return [];
@@ -91,6 +92,13 @@ export async function PATCH(
     const body = await request.json().catch(() => ({}));
     const data: {
       topic?: string;
+      url?: string;
+      title?: string | null;
+      image?: string | null;
+      description?: string | null;
+      siteName?: string | null;
+      type?: string | null;
+      languageCode?: string | null;
       customDescription?: string | null;
       visibilityUserTypes?: string;
       visibilityCountries?: string;
@@ -101,6 +109,31 @@ export async function PATCH(
 
     if (body.topic !== undefined && typeof body.topic === 'string' && body.topic.trim()) {
       data.topic = body.topic.trim();
+    }
+    // Full edit (pencil → "Edit article"): URL and its Open Graph preview, language.
+    if (body.url !== undefined) {
+      if (typeof body.url !== 'string' || !body.url.trim()) {
+        return NextResponse.json({ error: 'URL is required' }, { status: 400 });
+      }
+      data.url = body.url.trim();
+    }
+    if (body.title !== undefined) {
+      data.title = typeof body.title === 'string' ? body.title : null;
+    }
+    if (body.image !== undefined) {
+      data.image = typeof body.image === 'string' ? body.image : null;
+    }
+    if (body.description !== undefined) {
+      data.description = typeof body.description === 'string' ? body.description : null;
+    }
+    if (body.siteName !== undefined) {
+      data.siteName = typeof body.siteName === 'string' ? body.siteName : null;
+    }
+    if (body.type !== undefined) {
+      data.type = typeof body.type === 'string' ? body.type : null;
+    }
+    if (body.languageCode !== undefined) {
+      data.languageCode = normalizeLanguageCodeInput(body.languageCode);
     }
     if (body.customDescription !== undefined) {
       data.customDescription = typeof body.customDescription === 'string'

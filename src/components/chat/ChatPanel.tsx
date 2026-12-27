@@ -386,9 +386,12 @@ export default function ChatPanel({
           name: string;
           adminId?: string | null;
           admin?: MemberClubForAdminChat['admin'];
+          hasClubProfile?: boolean;
         }>;
+        // Same rule as the sidebar's My Companies: hide auto-created placeholder clubs.
+        const visible = usesOwnedClubs ? raw.filter((c) => c.hasClubProfile) : raw;
         setMemberClubs(
-          raw.map((c) => ({
+          visible.map((c) => ({
             id: c.id,
             name: c.name,
             adminId: c.adminId ?? null,

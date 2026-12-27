@@ -12,6 +12,7 @@ import {
 } from '@/lib/dashboard/managedEntityDashboardLabels';
 import EntityImageFileInput from '@/lib/entity/EntityImageFileInput';
 import { useEntityImageInput, type EntityVisualEdit } from '@/lib/entity/useEntityVisual';
+import HomepageSponsorsPanel from '@/components/club/sponsors/HomepageSponsorsPanel';
 
 interface ManagedEntityDashboardBannerProps {
   entityKind: ManagedEntityDashboardKind;
@@ -152,38 +153,15 @@ export default function ManagedEntityDashboardBanner({
           </div>
         </div>
 
-        {showSponsored && (
+        {showSponsored ? (
           <aside className="w-full lg:w-64 xl:w-72 flex-shrink-0 bg-[#e8e8e8] border-t lg:border-t-0 lg:border-l border-gray-300 flex flex-col min-h-[140px] lg:min-h-0">
-            <div className="bg-[#222] text-white text-center text-xs font-bold tracking-widest py-2 px-2">
-              {t('sidebar_sponsored')}
-            </div>
-            <div className="flex-1 overflow-y-auto p-2 space-y-2">
-              {[0, 1].map((i) => (
-                <div
-                  key={i}
-                  className="flex gap-2 bg-white/80 p-2 rounded border border-gray-200/80"
-                >
-                  <div className="w-12 h-12 flex-shrink-0 bg-gray-300 overflow-hidden relative">
-                    <SafeCoverImage
-                      src={src}
-                      width={48}
-                      height={48}
-                      className="object-cover w-full h-full opacity-80"
-                    />
-                  </div>
-                  <div className="min-w-0 text-xs leading-snug">
-                    <a href="#" className="text-blue-700 font-medium hover:underline block truncate">
-                      {t('athlete_sponsor_placeholder_title')}
-                    </a>
-                    <span className="text-gray-500">{t('athlete_sponsor_placeholder_domain')}</span>
-                    <br />
-                    <span className="text-gray-600">{t('athlete_sponsor_placeholder_desc')}</span>
-                  </div>
-                </div>
-              ))}
-            </div>
+            <HomepageSponsorsPanel
+              orgId={entityId}
+              variant="banner"
+              className="flex flex-1 flex-col min-h-0"
+            />
           </aside>
-        )}
+        ) : null}
       </div>
 
       {showCentralToolbar && (
@@ -208,6 +186,8 @@ export default function ManagedEntityDashboardBanner({
               </button>
               <button
                 type="button"
+                onClick={() => window.open('/faqs', '_blank', 'noopener')}
+                title="Open the FAQs"
                 className="text-gray-300 hover:text-white transition-colors whitespace-nowrap shrink-0"
               >
                 FAQ

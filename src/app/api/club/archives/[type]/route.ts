@@ -15,6 +15,8 @@ import {
   listTeamParentsArchive,
   listClubSubscriptionsArchive,
   listEventsArchive,
+  listCreditHistorical,
+  listCreditPayments,
   listInsertCredits,
   listMarketingContactsArchive,
   listPollsArchive,
@@ -69,7 +71,12 @@ function parseArchiveParams(
       return undefined;
     })(),
     toBeVerified: sp.get('toBeVerified') === '1',
-    includePaid: sp.get('includePaid') === '1' || sp.get('includePaid') === 'true',
+    includePaid: (() => {
+      const raw = sp.get('includePaid');
+      if (raw === '1' || raw === 'true') return true;
+      if (raw === '0' || raw === 'false') return false;
+      return undefined;
+    })(),
     expandDeadlines: sp.get('expandDeadlines') === '1' || sp.get('expandDeadlines') === 'true',
   };
 }
@@ -123,6 +130,12 @@ export async function GET(request: NextRequest, { params }: RouteContext) {
         break;
       case 'credits':
         result = await listInsertCredits(auth.ctx, archiveParams);
+        break;
+      case 'credit-historical':
+        result = await listCreditHistorical(auth.ctx, archiveParams);
+        break;
+      case 'credit-payments':
+        result = await listCreditPayments(auth.ctx, archiveParams);
         break;
       case 'cash-movements':
         result = await listCashMovements(auth.ctx, direction, archiveParams);

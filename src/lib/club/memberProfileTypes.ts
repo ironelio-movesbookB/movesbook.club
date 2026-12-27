@@ -127,6 +127,31 @@ export type ContactsData = {
   website?: string;
 };
 
+/** Keys eligible for Create-link public contacts page. */
+export const PUBLIC_CONTACT_LINK_KEYS = [
+  { key: 'myWebsite', label: 'My Website' },
+  { key: 'whatsapp', label: 'Whatsapp' },
+  { key: 'instagram', label: 'Instagram' },
+  { key: 'youtube', label: 'You tube' },
+  { key: 'linkedin', label: 'LinkedIn' },
+  { key: 'blogSite', label: 'My blog site' },
+  { key: 'googleMap', label: 'Google map' },
+] as const;
+
+export type PublicMemberContactLink = {
+  key: (typeof PUBLIC_CONTACT_LINK_KEYS)[number]['key'];
+  label: string;
+  url: string;
+};
+
+export type PublicMemberContactsPayload = {
+  userId: string;
+  username: string;
+  displayName: string;
+  image: string | null;
+  links: PublicMemberContactLink[];
+};
+
 export type ActivitiesData = {
   notes: string;
   preferredDays: string[];
@@ -409,6 +434,11 @@ export type MemberProfileBundle = {
     birthdate: string | null;
     country: string | null;
     image: string | null;
+    /** Personal cover used on QR / shared view-mode chrome. */
+    profileBanner?: string | null;
+    profileBannerAlignment?: string | null;
+    profileBannerSequence?: string | null;
+    profileBannerVideo?: string | null;
   };
   owner: OwnerProfileData;
   contacts: ContactsData;

@@ -136,9 +136,9 @@ const SystemDashboardSidebarContent = ({ isOpen, onToggle }: SystemDashboardSide
     technical: false,
     general: false,
     management: false,
-    apps: false,
+    apps: !!pathname?.startsWith('/admin/app-settings') || !!pathname?.startsWith('/admin/mobile-users'),
     countries: false,
-    operative: false,
+    operative: !!pathname?.startsWith('/admin/subjects'),
     passwords: false,
     other: false,
     club_options: false,
@@ -146,7 +146,13 @@ const SystemDashboardSidebarContent = ({ isOpen, onToggle }: SystemDashboardSide
   });
 
   // State for open sub-sections (nested menus)
-  const [openSubSections, setOpenSubSections] = useState<Record<string, boolean>>({});
+  const [openSubSections, setOpenSubSections] = useState<Record<string, boolean>>((): Record<string, boolean> =>
+    pathname?.startsWith('/admin/subjects')
+      ? { back_office: true }
+      : pathname?.startsWith('/admin/app-settings')
+        ? { apps_app_settings: true }
+        : {},
+  );
 
   useEffect(() => {
     if (foodsPanelActive) {
@@ -506,9 +512,9 @@ const SystemDashboardSidebarContent = ({ isOpen, onToggle }: SystemDashboardSide
           hasSubmenu: true,
           id: 'promo_ads',
           subItems: [
-            { label: 'Price list setting' },
-            { label: 'Ad plans purchased' },
-            { label: 'Ad spaces for clubs' }
+            { label: 'Price list setting', href: '/admin/advertisings/price-list' },
+            { label: 'Ad plans purchased', href: '/admin/products-purchased?product=advertising' },
+            { label: 'Ad spaces for clubs', href: '/admin/products-purchased?product=advertising' },
           ]
         }
       ]
@@ -608,6 +614,25 @@ const SystemDashboardSidebarContent = ({ isOpen, onToggle }: SystemDashboardSide
       id: 'apps',
       label: 'Movesbook Apps',
       items: [
+        {
+          // CMS for the FitAI Coach mobile app (src/app/admin/app-settings).
+          label: 'App settings',
+          icon: Smartphone,
+          hasSubmenu: true,
+          id: 'apps_app_settings',
+          subItems: [
+            { label: 'Home', href: '/admin/app-settings/home' },
+            { label: 'Feature', href: '/admin/app-settings/feature' },
+            { label: 'Features titles', href: '/admin/app-settings/features-titles' },
+            { label: 'Overview', href: '/admin/app-settings/overview' },
+            { label: 'Colors', href: '/admin/app-settings/colors' },
+            { label: 'Languages', href: '/admin/app-settings/languages' },
+            { label: 'Generals', href: '/admin/app-settings/generals' },
+            { label: 'Marketing', href: '/admin/app-settings/marketing' }
+          ]
+        },
+        // Accounts created in the FitAI Coach mobile app (app_mobile_users).
+        { label: 'Mobile users', icon: Users, href: '/admin/mobile-users' },
         { label: 'Subscription setting' },
         { label: 'Html editor for app' },
         { label: 'Terms & Conditions' },
@@ -627,9 +652,9 @@ const SystemDashboardSidebarContent = ({ isOpen, onToggle }: SystemDashboardSide
           hasSubmenu: true,
           id: 'lang_main',
           subItems: [
-            { label: 'Set official languages' },
-            { label: 'Languages settings' },
-            { label: 'Languages long texts' }
+            { label: 'Set official languages', href: '/settings/language?tab=official' },
+            { label: 'Languages settings', href: '/settings/language?tab=settings' },
+            { label: 'Languages long texts', href: '/settings/language?tab=texts' },
           ]
         }
       ]
@@ -638,7 +663,18 @@ const SystemDashboardSidebarContent = ({ isOpen, onToggle }: SystemDashboardSide
       id: 'operative',
       label: 'Operative Tools',
       items: [
-        { label: 'Back Office', icon: Database },
+        {
+          // Back Office "Subjects": a clone of the Management Of FAQS tools.
+          label: 'Back Office',
+          icon: Database,
+          hasSubmenu: true,
+          id: 'back_office',
+          subItems: [
+            { label: 'Editor', href: '/admin/subjects/new' },
+            { label: 'Management', href: '/admin/subjects' },
+            { label: 'Display', href: '/subjects' },
+          ],
+        },
         { label: 'CK Editor plugin' },
         { label: 'CK-Finder media folder' },
         { label: 'Newsletters editor' },

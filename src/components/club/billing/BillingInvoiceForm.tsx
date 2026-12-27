@@ -20,6 +20,8 @@ import {
   type BillingParty,
 } from '@/lib/club/clubBilling.constants';
 import { Field, SectionCard, inputClass } from '@/components/club/billing/BillingFormBits';
+import BillingDirectionColorSwitch from '@/components/club/billing/BillingDirectionColorSwitch';
+import { useBillingDirectionColors } from '@/components/club/billing/useBillingDirectionColors';
 
 type Props = {
   invoiceId?: string;
@@ -42,6 +44,7 @@ export default function BillingInvoiceForm({ invoiceId, direction = 'outgoing', 
   const [loading, setLoading] = useState(Boolean(invoiceId));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const { directionColors } = useBillingDirectionColors();
 
   useEffect(() => {
     void clubApiFetch<{ items: BillingParty[] }>('/api/club/billing/parties?kind=all').then((data) =>
@@ -191,25 +194,31 @@ export default function BillingInvoiceForm({ invoiceId, direction = 'outgoing', 
           {!invoiceId ? (
             <div className="flex flex-wrap items-center gap-3 rounded-xl border border-gray-200 bg-white px-5 py-3 shadow-sm">
               <span className="text-sm font-semibold text-gray-900">Type</span>
-              {BILLING_INVOICE_DIRECTIONS.map((d) => (
-                <button
-                  key={d.value}
-                  type="button"
-                  onClick={() => {
-                    if (d.value === value.direction) return;
-                    const qs = new URLSearchParams({ type: d.value });
-                    if (initialPartyId) qs.set('partyId', initialPartyId);
-                    router.replace(`/club/billing/invoices/new?${qs}`);
-                  }}
-                  className={`rounded-md border px-4 py-1.5 text-sm font-semibold ${
-                    d.value === value.direction
-                      ? 'border-violet-700 bg-violet-700 text-white'
-                      : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50'
-                  }`}
-                >
-                  {d.value === 'outgoing' ? 'Issued invoice' : 'Received invoice'}
-                </button>
-              ))}
+              {BILLING_INVOICE_DIRECTIONS.map((d) => {
+                const active = d.value === value.direction;
+                const color = directionColors[d.value];
+                return (
+                  <button
+                    key={d.value}
+                    type="button"
+                    onClick={() => {
+                      if (d.value === value.direction) return;
+                      const qs = new URLSearchParams({ type: d.value });
+                      if (initialPartyId) qs.set('partyId', initialPartyId);
+                      router.replace(`/club/billing/invoices/new?${qs}`);
+                    }}
+                    className="rounded-md border px-4 py-1.5 text-sm font-semibold"
+                    style={
+                      active
+                        ? { backgroundColor: color, borderColor: color, color: '#fff' }
+                        : { backgroundColor: '#fff', borderColor: color, color }
+                    }
+                  >
+                    {d.value === 'outgoing' ? 'Issued invoice' : 'Received invoice'}
+                  </button>
+                );
+              })}
+              <BillingDirectionColorSwitch />
             </div>
           ) : null}
           <SectionCard title={outgoing ? 'Recipient' : 'Information'}>
@@ -251,13 +260,20 @@ export default function BillingInvoiceForm({ invoiceId, direction = 'outgoing', 
                 </select>
               </Field>
             ) : (
-              <Field
-                label={
-                  outgoing
-                    ? 'Select customer * (only those with VAT number or Fiscal code linked)'
-                    : 'Select supplier * (only those with VAT number or Fiscal code linked)'
-                }
-              >
+              <div className="block text-sm font-medium text-gray-700">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                  <span>
+                    {outgoing
+                      ? 'Select customer * (only those with VAT number or Fiscal code linked)'
+                      : 'Select supplier * (only those with VAT number or Fiscal code linked)'}
+                  </span>
+                  <Link
+                    href={`/club/billing/parties/new?kind=${outgoing ? 'customer' : 'supplier'}`}
+                    className="shrink-0 text-xs font-normal text-blue-700 hover:underline"
+                  >
+                    {outgoing ? 'New customer? Click here to create it' : 'New supplier? Click here to create it'}
+                  </Link>
+                </div>
                 <select value={value.partyId} onChange={(e) => patch({ partyId: e.target.value })} className={inputClass}>
                   <option value="">{outgoing ? 'Select a customer' : 'Select a supplier'}</option>
                   {partyOptions.map((p) => (
@@ -267,16 +283,8 @@ export default function BillingInvoiceForm({ invoiceId, direction = 'outgoing', 
                     </option>
                   ))}
                 </select>
-              </Field>
+              </div>
             )}
-            <p className="text-sm">
-              <Link
-                href={`/club/billing/parties/new?kind=${outgoing ? 'customer' : 'supplier'}`}
-                className="text-blue-700 hover:underline"
-              >
-                {outgoing ? 'New customer? Click here to create it' : 'New supplier? Click here to create it'}
-              </Link>
-            </p>
             <Field
               label={
                 outgoing

@@ -27,11 +27,14 @@ export type SearchableMembershipListRow = {
 };
 
 export type TextSearchOptions = {
-  /** Also match the "Type of User" label (e.g. "Athlete") and the country (admin payment/subscription lists). */
+  /**
+   * Also match country name.
+   * Does NOT match "Type of User" labels — use the Type of user filter for Athlete/Club/….
+   */
   matchUserTypeAndCountry?: boolean;
 };
 
-/** User types whose list label ("Athlete", "Team manager", …) contains the search text. */
+/** @deprecated Prefer the dedicated Type of user filter; kept for callers that still need type-label match. */
 export function userTypesMatchingSearch(q: string): UserType[] {
   const needle = normalizeTextSearchValue(q);
   if (!needle) return [];
@@ -54,11 +57,7 @@ export function rowMatchesTextSearch(
     textMatchesSearch(row.companyName, needle) ||
     textMatchesSearch(row.email, needle) ||
     textMatchesSearch(row.location, needle) ||
-    Boolean(
-      opts?.matchUserTypeAndCountry &&
-        ((row.userType && textMatchesSearch(typeBadgeLabel(row.userType as UserType), needle)) ||
-          textMatchesSearch(row.country, needle)),
-    )
+    Boolean(opts?.matchUserTypeAndCountry && textMatchesSearch(row.country, needle))
   );
 }
 
@@ -92,9 +91,8 @@ export function buildMovesbookUserTextSearchOr(
   ];
 
   if (opts?.matchUserTypeAndCountry) {
+    // Country only — "Athlete" in Search user must not act as a Type of user filter.
     or.push({ country: { contains: q } });
-    const types = userTypesMatchingSearch(q);
-    if (types.length > 0) or.push({ userType: { in: types } });
   }
 
   if (opts?.matchOwnedClubs) {

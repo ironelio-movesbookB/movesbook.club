@@ -76,12 +76,19 @@ export async function createStripeCheckoutSession(
     }
   }
   if (input.customerEmail) form.customer_email = input.customerEmail;
-  const session = await stripeRequest<{ id: string; url: string | null }>(
-    creds,
-    'POST',
-    '/checkout/sessions',
-    form,
-  );
+  // Club member payments are not Managed Payments products. Newer Stripe accounts enable
+  // Managed Payments by default and then require a product tax_code; turn it off first.
+  form['managed_payments[enabled]'] = 'false';
+  let session: { id: string; url: string | null };
+  try {
+    session = await stripeRequest<{ id: string; url: string | null }>(creds, 'POST', '/checkout/sessions', form);
+  } catch (error) {
+    // Older Stripe accounts reject the unknown managed_payments parameter: retry without it.
+    const message = error instanceof Error ? error.message : '';
+    if (!/managed[ _]payments|unknown parameter/i.test(message)) throw error;
+    const { ['managed_payments[enabled]']: _ignored, ...withoutManaged } = form;
+    session = await stripeRequest<{ id: string; url: string | null }>(creds, 'POST', '/checkout/sessions', withoutManaged);
+  }
   if (!session.url) throw new Error('Stripe: checkout session has no URL');
   return { id: session.id, url: session.url };
 }

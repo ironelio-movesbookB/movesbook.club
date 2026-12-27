@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Bell, Loader2, LogOut } from 'lucide-react';
+import { prepareRichHtmlForDisplay } from '@/lib/sanitizeRichHtml';
+import { rewriteUploadUrlsInHtml } from '@/lib/uploadMediaUrl';
 
 export type MemberNoticeMoment = 'login' | 'logout';
 
@@ -150,16 +152,12 @@ export default function MemberLoginLogoutNoticesPanel({ moment }: Props) {
                 </div>
                 <div className="flex flex-1 flex-col px-3 py-3">
                   {open ? (
-                    item.bodyIsHtml ? (
-                      <div
-                        className="prose prose-sm max-w-none text-gray-800"
-                        dangerouslySetInnerHTML={{ __html: item.body }}
-                      />
-                    ) : (
-                      <p className="whitespace-pre-wrap text-sm text-gray-800">
-                        {item.body}
-                      </p>
-                    )
+                    <div
+                      className="prose prose-sm max-w-none text-gray-800 [&_a]:break-all [&_a]:text-blue-600 [&_a]:underline"
+                      dangerouslySetInnerHTML={{
+                        __html: rewriteUploadUrlsInHtml(prepareRichHtmlForDisplay(item.body)),
+                      }}
+                    />
                   ) : (
                     <p className="line-clamp-4 text-sm text-gray-700">
                       {preview || '—'}

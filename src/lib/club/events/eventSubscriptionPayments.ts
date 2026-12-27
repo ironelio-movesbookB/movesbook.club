@@ -124,7 +124,7 @@ export async function createEventPayLink(input: {
   provider?: string | null;
   origin: string;
 }): Promise<{ id: string; url: string } | null> {
-  const ready = await readyMemberProviders(input.ws.id);
+  const ready = await readyMemberProviders(input.ws.id, input.currency);
   const provider: MemberOnlineProvider | undefined =
     ready.find((p) => p === input.provider) ?? ready[0];
   if (!provider) return null;
@@ -157,6 +157,7 @@ export async function createEventPayLink(input: {
 
 export async function emailEventPayLink(input: {
   to: string;
+  entityId?: string;
   entityName: string;
   memberUserId: string;
   amount: number;
@@ -167,6 +168,7 @@ export async function emailEventPayLink(input: {
   try {
     await emailMemberPayLink({
       memberUserId: input.memberUserId,
+      entityId: input.entityId,
       entityName: input.entityName,
       amountEur: input.amount,
       payUrl: input.url,

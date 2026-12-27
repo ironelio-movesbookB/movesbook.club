@@ -103,7 +103,7 @@ export const CLUB_ADMIN_INSERT_NEW_ITEM_GROUPS: ClubAdminInsertItem[][] = [
     { kind: 'icon', Icon: CircleSlash, label: 'Quick door block' },
   ],
   [
-    { kind: 'icon', Icon: Users, label: 'New Employee/Operator' },
+    { kind: 'icon', Icon: Users, label: 'New Employee/Operator', path: '/club/staff/new' },
     { kind: 'icon', Icon: Presentation, label: 'New Poll' },
     { kind: 'icon', Icon: Megaphone, label: 'New Advertising campaign' },
   ],
@@ -157,8 +157,13 @@ export const CLUB_ADMIN_ARCHIVE_GROUPS: ClubAdminArchiveItem[][] = [
   ],
   [
     { kind: 'group', Icon: UserCog, label: 'Coaches' },
-    { kind: 'child', label: '+ Create new', path: '/club/coaches/new' },
-    { kind: 'child', label: 'Full list', path: '/club/coaches' },
+    { kind: 'child', label: '+ Create new coach', path: '/club/coaches/new' },
+    {
+      kind: 'child',
+      label: 'Full list',
+      path: '/clubMembers/memberList?section=staff&nav=archive&tab=personal-trainers',
+    },
+    { kind: 'child', label: 'Tactical Actions', path: '/club/coaches/tactics-whiteboard' },
   ],
   [
     { kind: 'group', Icon: Users, label: 'Groups of work' },
@@ -190,22 +195,32 @@ export const CLUB_ADMIN_ARCHIVE_GROUPS: ClubAdminArchiveItem[][] = [
     {
       kind: 'child',
       label: 'Medical certifications of the members',
-      path: '/clubs/archive_deadlines?kind=medical-members',
+      path: '/clubs/document-expiry?kind=medical-members',
     },
     {
       kind: 'child',
       label: 'Medical certifications of the staff',
-      path: '/clubs/archive_deadlines?kind=medical-staff',
+      path: '/clubs/document-expiry?kind=medical-staff',
     },
     {
       kind: 'child',
       label: 'ID card expirations',
-      path: '/clubs/archive_deadlines?kind=id-card',
+      path: '/clubs/document-expiry?kind=id-card',
+    },
+    {
+      kind: 'child',
+      label: 'Passport expirations',
+      path: '/clubs/document-expiry?kind=passport',
     },
     {
       kind: 'child',
       label: 'Sports membership card expiration',
-      path: '/clubs/archive_deadlines?kind=sports-membership',
+      path: '/clubs/document-expiry?kind=sports-membership',
+    },
+    {
+      kind: 'child',
+      label: 'Membership to the Club',
+      path: '/clubs/document-expiry?kind=membership',
     },
   ],
   [
@@ -231,7 +246,7 @@ export const CLUB_ADMIN_ARCHIVE_GROUPS: ClubAdminArchiveItem[][] = [
   ],
   [
     { kind: 'icon', Icon: Hourglass, label: 'Archive of Deadlines', path: '/clubs/archive_deadlines' },
-    { kind: 'icon', Icon: Award, label: 'Credit voucher', path: '/clubSettings/creditCustomer' },
+    { kind: 'icon', Icon: Award, label: 'Credit voucher', path: '/clubSettings/creditHistorical/all' },
     { kind: 'icon', Icon: Hourglass, label: 'Other debts', path: '/clubs/other_debts' },
     { kind: 'icon', Icon: Hourglass, label: 'Planned expenses', path: '/clubs/arc_expenses' },
   ],
@@ -276,9 +291,12 @@ export const CLUB_ADMIN_ARCHIVE_GROUPS: ClubAdminArchiveItem[][] = [
 
 /** Coaches and Groups of work are managed by clubs and teams only. Billing is available to Club, Team and Coach. */
 const CLUB_TEAM_ONLY_GROUPS = new Set(['Coaches', 'Groups of work', 'Administration']);
-export const COACH_ADMIN_ARCHIVE_GROUPS = CLUB_ADMIN_ARCHIVE_GROUPS.filter(
-  (group) => !group.some((item) => item.kind === 'group' && CLUB_TEAM_ONLY_GROUPS.has(item.label)),
-);
+export const COACH_ADMIN_ARCHIVE_GROUPS: ClubAdminArchiveItem[][] = [
+  ...CLUB_ADMIN_ARCHIVE_GROUPS.filter(
+    (group) => !group.some((item) => item.kind === 'group' && CLUB_TEAM_ONLY_GROUPS.has(item.label)),
+  ),
+  [{ kind: 'icon', Icon: ClipboardCheck, label: 'Tactical Actions', path: '/club/coaches/tactics-whiteboard' }],
+];
 
 /** Insert-data rows hidden on Member Overview only. */
 export const MEMBER_OVERVIEW_OMIT_INSERT_LABELS = new Set([

@@ -7,6 +7,10 @@ export type OtherPaymentSettings = {
   operatorPassStatus: string;
   calTaxStatus: boolean;
   notEnterCustData: boolean;
+  primaryHeading?: string;
+  primaryAddress?: string;
+  primaryCity?: string;
+  primaryVat?: string;
 };
 
 export async function fetchOtherSettings(): Promise<OtherPaymentSettings> {

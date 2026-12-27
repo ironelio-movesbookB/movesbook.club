@@ -5,10 +5,14 @@ import Link from 'next/link';
 import { Loader2, Plus, X } from 'lucide-react';
 import NewsList from '@/components/news/NewsList';
 import GetSocialBlock from '@/components/news/GetSocialBlock';
-import NewsToolbox from '@/components/news/NewsToolbox';
+import NewsArchiveFilterPanel, {
+  EMPTY_NEWS_ARCHIVE_FILTERS,
+  type NewsArchiveFilters,
+} from '@/components/news/NewsArchiveFilterPanel';
 import ShareInMyClubsModal from '@/components/club/ShareInMyClubsModal';
 import { useAuth } from '@/hooks/useAuth';
 import { useLanguage } from '@/contexts/LanguageContext';
+import { useProfileLanguage, allowedFilterLanguageCodes } from '@/hooks/useProfileLanguage';
 import { isClubAccountUserType } from '@/utils/dashboardRouting';
 
 /** Posted-by radio filter (empty = show all). */
@@ -52,6 +56,11 @@ interface NewsArticle {
   originalAuthor?: string;
   searchingKeywords?: string;
   briefDesc?: string | null;
+  section?: string | null;
+  documentType?: string | null;
+  method?: string | null;
+  /** News.date (ISO) — used by the From / To date filter. */
+  date?: string | null;
   inClubGlobalNews?: boolean;
   inGlobalNews?: boolean;
   category?: {
@@ -110,10 +119,25 @@ export default function ClubNewsArchivePanel({
   const [categories, setCategories] = useState<Category[]>([]);
   const [sports, setSports] = useState<Sport[]>([]);
   const [languages, setLanguages] = useState<Language[]>([]);
-  const [selectedCategory, setSelectedCategory] = useState('');
-  const [selectedSport, setSelectedSport] = useState('');
-  const [selectedLanguage, setSelectedLanguage] = useState('');
-  const [searchQuery, setSearchQuery] = useState('');
+  /** News Archive filters (same fields as the admin News Archive). */
+  const [filters, setFilters] = useState<NewsArchiveFilters>(EMPTY_NEWS_ARCHIVE_FILTERS);
+  const [sections, setSections] = useState<string[]>([]);
+  const searchQuery = filters.search;
+  const selectedCategory = filters.categoryId;
+  const selectedSport = filters.sportId;
+  const selectedLanguage = filters.languageId;
+  /** Not in the Super Admin section: only English + the profile language can be picked. */
+  const profileLanguage = useProfileLanguage();
+  const filterLanguages = useMemo(() => {
+    const allowed = allowedFilterLanguageCodes(profileLanguage);
+    return languages
+      .filter((l) => allowed.includes(l.code.trim().toLowerCase().slice(0, 2)))
+      .sort(
+        (a, b) =>
+          allowed.indexOf(a.code.trim().toLowerCase().slice(0, 2)) -
+          allowed.indexOf(b.code.trim().toLowerCase().slice(0, 2)),
+      );
+  }, [languages, profileLanguage]);
   const [news, setNews] = useState<NewsArticle[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -125,7 +149,6 @@ export default function ClubNewsArchivePanel({
     totalPages: 0,
   });
   const hasFetchedDropdownDataRef = useRef(false);
-  const [fetchKey, setFetchKey] = useState(0);
   const [postedByFilter, setPostedByFilter] = useState<PostedByFilter>('');
   /** Role id sets for posted-by filters (club shared feed + public movesbook). */
   const roleIdsRef = useRef<{
@@ -134,11 +157,13 @@ export default function ClubNewsArchivePanel({
     movesbook: string[];
   }>({ adminStaff: [], members: [], movesbook: [] });
   /** Admin & staff ids; a club admin viewer counts too (their own posts show under "posted by admin & staff"). */
-  const adminStaffIdsWithViewer = (): string[] => {
+  const viewerId = user?.id;
+  const viewerUserType = user?.userType;
+  const adminStaffIdsWithViewer = useCallback((): string[] => {
     const ids = roleIdsRef.current.adminStaff;
-    const viewerIsClubAdmin = Boolean(user?.userType && isClubAccountUserType(user.userType));
-    return viewerIsClubAdmin && user?.id && !ids.includes(user.id) ? [...ids, user.id] : ids;
-  };
+    const viewerIsClubAdmin = Boolean(viewerUserType && isClubAccountUserType(viewerUserType));
+    return viewerIsClubAdmin && viewerId && !ids.includes(viewerId) ? [...ids, viewerId] : ids;
+  }, [viewerId, viewerUserType]);
 
   useEffect(() => {
     if (hasFetchedDropdownDataRef.current) return;
@@ -188,6 +213,11 @@ export default function ClubNewsArchivePanel({
         };
 
         let items = data.news ?? [];
+        setSections(
+          Array.from(
+            new Set(items.map((item) => item.section?.trim() ?? '').filter(Boolean)),
+          ).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' })),
+        );
 
         const q = searchQuery.trim().toLowerCase();
         if (selectedCategory) {
@@ -211,6 +241,27 @@ export default function ClubNewsArchivePanel({
                 item.languageTitles.some((lt) => lt.language.code === langCode),
             );
           }
+        }
+        if (filters.section) {
+          const wanted = filters.section.toLowerCase();
+          items = items.filter((item) => (item.section ?? '').toLowerCase().includes(wanted));
+        }
+        if (filters.documentType) {
+          items = items.filter((item) => item.documentType === filters.documentType);
+        }
+        if (filters.method) {
+          items = items.filter((item) => item.method === filters.method);
+        }
+        if (filters.fromDate || filters.toDate) {
+          const fromMs = filters.fromDate ? Date.parse(`${filters.fromDate}T00:00:00.000Z`) : null;
+          const toMs = filters.toDate ? Date.parse(`${filters.toDate}T23:59:59.999Z`) : null;
+          items = items.filter((item) => {
+            const ms = Date.parse(item.date || item.createdAt);
+            if (!Number.isFinite(ms)) return false;
+            if (fromMs != null && ms < fromMs) return false;
+            if (toMs != null && ms > toMs) return false;
+            return true;
+          });
         }
         if (q) {
           items = items.filter((item) => {
@@ -256,7 +307,7 @@ export default function ClubNewsArchivePanel({
         return;
       }
 
-      const authHeaders = token ? { Authorization: `Bearer ${token}` } : {};
+      const authHeaders: HeadersInit = token ? { Authorization: `Bearer ${token}` } : {};
 
       // Bootstrap Movesbook (superadmin) poster ids when needed for the public archive.
       if (
@@ -278,6 +329,11 @@ export default function ClubNewsArchivePanel({
       if (selectedCategory) params.append('categoryId', selectedCategory);
       if (selectedSport) params.append('sportId', selectedSport);
       if (selectedLanguage) params.append('languageId', selectedLanguage);
+      if (filters.section) params.append('section', filters.section);
+      if (filters.documentType) params.append('documentType', filters.documentType);
+      if (filters.method) params.append('method', filters.method);
+      if (filters.fromDate) params.append('fromDate', filters.fromDate);
+      if (filters.toDate) params.append('toDate', filters.toDate);
 
       if (postedByFilter === 'me' && user?.id) {
         params.append('userId', user.id);
@@ -343,6 +399,7 @@ export default function ClubNewsArchivePanel({
 
       setNews(loaded);
       setPagination((prev) => data.pagination || prev);
+      if (Array.isArray(data.sections)) setSections(data.sections as string[]);
       if (Array.isArray(data.movesbookUserIds) && data.movesbookUserIds.length > 0) {
         roleIdsRef.current.movesbook = data.movesbookUserIds;
       }
@@ -356,7 +413,6 @@ export default function ClubNewsArchivePanel({
     } finally {
       setLoading(false);
     }
-    void fetchKey; // bump from Show forces refetch even when filters unchanged
   }, [
     sharedWithClubOnly,
     clubId,
@@ -364,24 +420,29 @@ export default function ClubNewsArchivePanel({
     selectedCategory,
     selectedSport,
     selectedLanguage,
+    filters.section,
+    filters.documentType,
+    filters.method,
+    filters.fromDate,
+    filters.toDate,
     pagination.page,
     pagination.limit,
     sports,
     languages,
-    fetchKey,
     postedByFilter,
     user?.id,
-    user?.userType,
+    adminStaffIdsWithViewer,
   ]);
 
   useEffect(() => {
     void loadNews();
   }, [loadNews]);
 
-  const handleShow = () => {
+  /** Any filter change goes back to page 1. */
+  const handleFiltersChange = useCallback((next: NewsArchiveFilters) => {
+    setFilters(next);
     setPagination((prev) => ({ ...prev, page: 1 }));
-    setFetchKey((k) => k + 1);
-  };
+  }, []);
 
   const handleToggleClubGlobalNews = useCallback(
     (id: string, inClubGlobalNews: boolean) => {
@@ -484,19 +545,13 @@ export default function ClubNewsArchivePanel({
           </div>
         )}
 
-        <NewsToolbox
-          searchQuery={searchQuery}
-          setSearchQuery={setSearchQuery}
-          selectedCategory={selectedCategory}
-          setSelectedCategory={setSelectedCategory}
-          selectedSport={selectedSport}
-          setSelectedSport={setSelectedSport}
-          selectedLanguage={selectedLanguage}
-          setSelectedLanguage={setSelectedLanguage}
-          onShow={handleShow}
+        <NewsArchiveFilterPanel
+          filters={filters}
+          onChange={handleFiltersChange}
+          sections={sections}
           categories={categories}
           sports={sports}
-          languages={languages}
+          languages={filterLanguages}
         />
 
         {loading ? (

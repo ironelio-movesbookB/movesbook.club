@@ -28,6 +28,8 @@ export type MemberPaymentMethodSettings = {
   paypalSandboxConfigured: boolean;
   paypalLiveClientId: string;
   paypalLiveConfigured: boolean;
+  satispayStagingConfigured: boolean;
+  satispayLiveConfigured: boolean;
 };
 
 export type StoredMemberPaymentMethods = {
@@ -41,6 +43,11 @@ export type StoredMemberPaymentMethods = {
   paypalSandboxSecret: string;
   paypalLiveClientId: string;
   paypalLiveSecret: string;
+  /** Satispay key id + RSA private key, created on the server from the dashboard activation code. */
+  satispayStagingKeyId: string;
+  satispayStagingPrivateKey: string;
+  satispayLiveKeyId: string;
+  satispayLivePrivateKey: string;
 };
 
 const SECRET_FIELDS = [
@@ -48,7 +55,11 @@ const SECRET_FIELDS = [
   'stripeLiveSecret',
   'paypalSandboxSecret',
   'paypalLiveSecret',
+  'satispayStagingPrivateKey',
+  'satispayLivePrivateKey',
 ] as const;
+
+const LONG_FIELDS = ['satispayStagingPrivateKey', 'satispayLivePrivateKey'] as const;
 
 export function factoryStoredMemberPaymentMethods(): StoredMemberPaymentMethods {
   return {
@@ -62,6 +73,10 @@ export function factoryStoredMemberPaymentMethods(): StoredMemberPaymentMethods 
     paypalSandboxSecret: '',
     paypalLiveClientId: '',
     paypalLiveSecret: '',
+    satispayStagingKeyId: '',
+    satispayStagingPrivateKey: '',
+    satispayLiveKeyId: '',
+    satispayLivePrivateKey: '',
   };
 }
 
@@ -125,7 +140,7 @@ export function normalizeStoredMemberPaymentMethods(
     if (!Object.prototype.hasOwnProperty.call(source, key)) return previousValue;
     const value = text(source[key]);
     if (!value && (SECRET_FIELDS as readonly string[]).includes(key)) return previousValue;
-    return value.slice(0, 500);
+    return value.slice(0, (LONG_FIELDS as readonly string[]).includes(key) ? 8000 : 500);
   };
   const next: StoredMemberPaymentMethods = {
     enabled: enabledList(source.enabled, prev.enabled),
@@ -140,6 +155,10 @@ export function normalizeStoredMemberPaymentMethods(
     paypalSandboxSecret: field('paypalSandboxSecret', prev.paypalSandboxSecret),
     paypalLiveClientId: field('paypalLiveClientId', prev.paypalLiveClientId),
     paypalLiveSecret: field('paypalLiveSecret', prev.paypalLiveSecret),
+    satispayStagingKeyId: field('satispayStagingKeyId', prev.satispayStagingKeyId),
+    satispayStagingPrivateKey: field('satispayStagingPrivateKey', prev.satispayStagingPrivateKey),
+    satispayLiveKeyId: field('satispayLiveKeyId', prev.satispayLiveKeyId),
+    satispayLivePrivateKey: field('satispayLivePrivateKey', prev.satispayLivePrivateKey),
   };
   absorbLegacyPair(source, next);
   return next;
@@ -166,12 +185,26 @@ export function paypalKeysForMode(
   return { clientId, secret };
 }
 
+/** Test mode uses the Satispay staging environment. */
+export function satispayKeysForMode(
+  stored: StoredMemberPaymentMethods,
+  siteMode: MemberPaymentSiteMode,
+): { keyId: string; privateKey: string } | null {
+  const keyId = siteMode === 'live' ? stored.satispayLiveKeyId : stored.satispayStagingKeyId;
+  const privateKey = siteMode === 'live' ? stored.satispayLivePrivateKey : stored.satispayStagingPrivateKey;
+  if (!keyId || !privateKey) return null;
+  return { keyId, privateKey };
+}
+
 export function memberGatewayReady(
   stored: StoredMemberPaymentMethods,
-  provider: 'stripe' | 'paypal',
+  provider: 'stripe' | 'paypal' | 'satispay',
   siteMode: MemberPaymentSiteMode,
 ): boolean {
   if (provider === 'stripe') return stored.stripeEnabled && stripeKeysForMode(stored, siteMode) !== null;
+  if (provider === 'satispay') {
+    return stored.enabled.includes('satispay') && satispayKeysForMode(stored, siteMode) !== null;
+  }
   return stored.enabled.includes('paypal') && paypalKeysForMode(stored, siteMode) !== null;
 }
 
@@ -191,5 +224,7 @@ export function toPublicMemberPaymentSettings(
     paypalSandboxConfigured: Boolean(stored.paypalSandboxClientId && stored.paypalSandboxSecret),
     paypalLiveClientId: stored.paypalLiveClientId,
     paypalLiveConfigured: Boolean(stored.paypalLiveClientId && stored.paypalLiveSecret),
+    satispayStagingConfigured: Boolean(stored.satispayStagingKeyId && stored.satispayStagingPrivateKey),
+    satispayLiveConfigured: Boolean(stored.satispayLiveKeyId && stored.satispayLivePrivateKey),
   };
 }

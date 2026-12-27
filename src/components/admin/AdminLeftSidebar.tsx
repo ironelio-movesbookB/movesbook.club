@@ -110,7 +110,7 @@ interface AdminSidebarProps {
 export default function AdminLeftSidebar({ isOpen, onToggle }: AdminSidebarProps) {
   const pathname = usePathname() || '';
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({
-    stats: true,
+    stats: false,
     promo: false,
     club: false,
     membership: false,
@@ -142,7 +142,7 @@ export default function AdminLeftSidebar({ isOpen, onToggle }: AdminSidebarProps
   });
 
   const [openSubSections, setOpenSubSections] = useState<Record<string, boolean>>({
-    stats_super_admin: true,
+    stats_super_admin: false,
   });
   const [internalIsOpen, setInternalIsOpen] = useState(true);
   const [isDndMounted, setIsDndMounted] = useState(false);
@@ -396,14 +396,20 @@ export default function AdminLeftSidebar({ isOpen, onToggle }: AdminSidebarProps
             
             {openSections.club && (
               <div className="bg-[#2b2b2b] mt-1 space-y-1">
-                 <Link href="/admin/payments" className="flex items-center gap-3 px-3 py-2 bg-[#7d0e1f] border border-[#aeaeae] hover:bg-[#630b18] transition text-sm font-bold text-white uppercase">
-                    <PoundSterling className="w-4 h-4 text-white" />
-                    <span>List of payments</span>
+                 {/* Fed order: Products purchased → Archive of deadlines → List of payments (red) */}
+                 <Link href="/admin/products-purchased" className="flex items-center gap-3 px-3 py-2 bg-[#7d0e1f] border border-[#aeaeae] hover:bg-[#630b18] transition text-sm font-bold text-white uppercase">
+                    <ShoppingBasket className="w-4 h-4 text-white" />
+                    <span>Products purchased</span>
                  </Link>
 
                  <Link href="/admin/deadlines" className="flex items-center gap-3 px-3 py-2 bg-[#7d0e1f] border border-[#aeaeae] hover:bg-[#630b18] transition text-sm font-bold text-white uppercase">
                     <PoundSterling className="w-4 h-4 text-white" />
                     <span>Archive of Deadlines</span>
+                 </Link>
+
+                 <Link href="/admin/payments" className="flex items-center gap-3 px-3 py-2 bg-[#7d0e1f] border border-[#aeaeae] hover:bg-[#630b18] transition text-sm font-bold text-white uppercase">
+                    <PoundSterling className="w-4 h-4 text-white" />
+                    <span>List of payments</span>
                  </Link>
 
                  {/* Club accounts */}
@@ -441,19 +447,13 @@ export default function AdminLeftSidebar({ isOpen, onToggle }: AdminSidebarProps
                    </div>
                  ))}
 
-                 {/* Products purchased */}
-                 <Link href="/admin/products-purchased" className="flex items-center gap-3 px-3 py-2 bg-[#4f4f4f] border border-[#aeaeae] hover:bg-[#3d3d3d] transition text-sm text-white">
-                    <ShoppingBasket className="w-4 h-4 text-white" />
-                    <span>Products purchased</span>
-                 </Link>
-
                  <Link href="/admin/orders" className="flex items-center gap-3 px-3 py-2 bg-[#4f4f4f] border border-[#aeaeae] hover:bg-[#3d3d3d] transition text-sm text-white">
                     <Truck className="w-4 h-4 text-white" />
                     <span>Identification Cards</span>
                  </Link>
     
-                 {/* Hardware Subtabs */}
-                 {['Badges', 'Rfids', 'QR Codes', 'Smartcards', 'Hardware'].map((item) => (
+                 {/* Card types — indented under Identification Cards */}
+                 {['Badges', 'Rfids', 'QR Codes', 'Smartcards'].map((item) => (
                    <div key={item} className="space-y-1">
                     <button 
                       onClick={() => toggleSubSection(`club_${item}`)}
@@ -464,7 +464,6 @@ export default function AdminLeftSidebar({ isOpen, onToggle }: AdminSidebarProps
                           {item === 'Rfids' && <Radio className="w-4 h-4 text-white" />}
                           {item === 'QR Codes' && <QrCode className="w-4 h-4 text-white" />}
                           {item === 'Smartcards' && <CreditCard className="w-4 h-4 text-white" />}
-                          {item === 'Hardware' && <Smartphone className="w-4 h-4 text-white" />}
                           <span>{item}</span>
                        </div>
                        <Triangle className={`w-3 h-3 text-white fill-white transition-transform ${openSubSections[`club_${item}`] ? 'rotate-180' : ''}`} />
@@ -481,6 +480,30 @@ export default function AdminLeftSidebar({ isOpen, onToggle }: AdminSidebarProps
                     )}
                    </div>
                  ))}
+
+                 {/* Hardware as its own main section (not nested under cards) */}
+                 <div className="space-y-1">
+                   <button
+                     onClick={() => toggleSubSection('club_Hardware')}
+                     className="w-full flex items-center justify-between px-3 py-2 bg-[#4f4f4f] border border-[#aeaeae] hover:bg-[#3d3d3d] transition text-sm text-white"
+                   >
+                     <div className="flex items-center gap-3">
+                       <Smartphone className="w-4 h-4 text-white" />
+                       <span>Hardware</span>
+                     </div>
+                     <Triangle className={`w-3 h-3 text-white fill-white transition-transform ${openSubSections.club_Hardware ? 'rotate-180' : ''}`} />
+                   </button>
+                   {openSubSections.club_Hardware && (
+                     <div className="w-[90%] ml-auto space-y-1">
+                       <Link href="/admin/cards/hardware/list" className="block px-3 py-2 bg-[#333] border border-[#aeaeae] text-xs hover:bg-[#222]">
+                         List of Hardware
+                       </Link>
+                       <Link href="/admin/cards/hardware/requests" className="block px-3 py-2 bg-[#333] border border-[#aeaeae] text-xs hover:bg-[#222]">
+                         Requests
+                       </Link>
+                     </div>
+                   )}
+                 </div>
               </div>
             )}
           </>
@@ -706,9 +729,8 @@ export default function AdminLeftSidebar({ isOpen, onToggle }: AdminSidebarProps
                        <div className="bg-white rounded-full p-0.5 flex items-center justify-center">
                            <Star className="w-3 h-3 text-black fill-black" />
                        </div>
-                       <span>List of refrence users</span>
+                       <span>List of reference users</span>
                    </div>
-                   <div className="bg-white text-black text-xs font-bold px-1.5 rounded-sm">12</div>
                 </Link>
     
                 <Link href="/admin/reference/testimonials" className="flex items-center justify-between px-3 py-2 bg-[#4f4f4f] border border-[#aeaeae] hover:bg-[#3d3d3d] transition text-sm text-white">
@@ -719,7 +741,6 @@ export default function AdminLeftSidebar({ isOpen, onToggle }: AdminSidebarProps
                        </div>
                        <span>Customer testimonials</span>
                    </div>
-                   <div className="bg-white text-black text-xs font-bold px-1.5 rounded-sm">5</div>
                 </Link>
     
                 <Link href="/admin/reference/feedbacks" className="flex items-center justify-between px-3 py-2 bg-[#4f4f4f] border border-[#aeaeae] hover:bg-[#3d3d3d] transition text-sm text-white">
@@ -727,7 +748,6 @@ export default function AdminLeftSidebar({ isOpen, onToggle }: AdminSidebarProps
                        <MessageSquare className="w-4 h-4 text-white" />
                        <span>Feedbacks posted</span>
                    </div>
-                   <div className="bg-white text-black text-xs font-bold px-1.5 rounded-sm">3</div>
                 </Link>
               </div>
             )}

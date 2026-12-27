@@ -4,7 +4,7 @@ import { useState, useRef, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/hooks/useAuth';
 import { usePcuAlert } from '@/contexts/PcuAlertContext';
-import { fetchPcuAlert } from '@/lib/user/pcuAlertClient';
+import { fetchPcuAlert, getActivePcuEntityId } from '@/lib/user/pcuAlertClient';
 import { getDashboardPathForUserType } from '@/utils/dashboardRouting';
 import { 
   User, 
@@ -40,7 +40,11 @@ export default function UserLoginDropdown() {
 
   const handleLogout = async () => {
     setIsOpen(false);
-    const alert = await fetchPcuAlert('logout', user?.language || 'en');
+    const alert = await fetchPcuAlert(
+      'logout',
+      user?.language || 'en',
+      getActivePcuEntityId(),
+    );
     if (alert) {
       showAlert(alert, () => logout());
     } else {

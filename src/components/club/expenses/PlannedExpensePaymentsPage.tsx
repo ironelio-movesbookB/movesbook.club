@@ -60,6 +60,8 @@ type CategorizedRecord = ProcedureRecordView & {
 };
 
 const PAGE_SIZE = 100;
+const ADV_ROOT_ID = '__adv_spaces__';
+const ADV_RECORD_PREFIX = 'adv-dl-';
 const EXPENSE_CHART_COLORS = [
   '#0f766e',
   '#b45309',
@@ -71,6 +73,47 @@ const EXPENSE_CHART_COLORS = [
   '#a16207',
 ];
 const procedureClient = createProcedureClient(PROCEDURE_TYPE_CODES.EXPENSE);
+
+function advCategoryIdForSpaces(spaces: number): string {
+  return `${ADV_ROOT_ID}:${spaces}`;
+}
+
+function mapAdvDeadlineToRecord(
+  row: Record<string, unknown>,
+): CategorizedRecord | null {
+  const paymentId = String(row.advPaymentId || '');
+  const spaces = Number(String(row.name || '').replace(/\D/g, '')) || 0;
+  if (!paymentId) return null;
+  const value = Number(row.value) || 0;
+  const paid = Number(row.paid) || 0;
+  const rest = Number(row.rest) || Math.max(0, value - paid);
+  const due = String(row.expirationDate || row.insertDate || '');
+  return {
+    id: String(row.id || `${ADV_RECORD_PREFIX}${paymentId}`),
+    userId: '',
+    memberName: String(row.name || 'ADV'),
+    memberImage: null,
+    typology: 'Advertising',
+    procedureType: 'adv_space_purchase',
+    expenseDirection: 'OUT',
+    primaryLabel: String(row.name || 'ADV spaces'),
+    secondaryLabel: 'Purchase ADV spaces',
+    recordDate: due,
+    paydate: null,
+    expireDate: due,
+    expenseExpirationDate: due,
+    createdAt: due,
+    value,
+    pay: paid,
+    rest,
+    expenseId: advCategoryIdForSpaces(spaces),
+    notes: String(row.casual || ''),
+    operatorId: null,
+    operatorName: String(row.operator || ''),
+    lastPaymentDate: null,
+    categoryId: advCategoryIdForSpaces(spaces),
+  };
+}
 
 function toDateInput(value: Date): string {
   const year = value.getFullYear();
@@ -188,6 +231,10 @@ export default function PlannedExpensePaymentsPage() {
   );
   const [chartBranchId, setChartBranchId] = useState('all');
   const [chartSubBranchId, setChartSubBranchId] = useState('all');
+  const [showInMonths, setShowInMonths] = useState(false);
+  const [monthlyBranchId, setMonthlyBranchId] = useState<string | null>(null);
+  const [selectedMonthKey, setSelectedMonthKey] = useState<string | null>(null);
+  const [monthlyChartMode, setMonthlyChartMode] = useState<'bar' | 'pie'>('bar');
   const [editTarget, setEditTarget] = useState<CategorizedRecord | null>(null);
   const [amountToDo, setAmountToDo] = useState('');
   const [expenseExpirationDate, setExpenseExpirationDate] = useState('');
@@ -223,23 +270,63 @@ export default function PlannedExpensePaymentsPage() {
       setLoading(true);
       setError('');
       try {
-        const [categoryResponse, formOptions, deadlineRecords] =
+        const [categoryResponse, formOptions, deadlineRecords, advPayload] =
           await Promise.all([
             clubApiFetch<{ items: ExpenseCategory[] }>(
               '/api/club/settings/tables/expenses',
             ),
             procedureClient.fetchFormOptions<ExpenseFormOptions>(),
             fetchAllExpenseDeadlines(range, includeAll),
+            clubApiFetch<{
+              deadlines?: Record<string, unknown>[];
+              settings?: { packages?: { spaces: number }[] };
+            }>('/api/club/adv-spaces').catch(() => ({ deadlines: [] })),
           ]);
         const nextCategories = Array.isArray(categoryResponse.items)
           ? categoryResponse.items
           : [];
-        const mappedRecords = deadlineRecords.map((record) => ({
+
+        // Virtual Advertisings branch (ADV purchases from Movesbook — not org_sponsors).
+        const advDeadlines = Array.isArray(advPayload.deadlines)
+          ? advPayload.deadlines
+          : [];
+        const spaceSet = new Set<number>();
+        for (const row of advDeadlines) {
+          const spaces = Number(String(row.name || '').replace(/\D/g, '')) || 0;
+          if (spaces > 0) spaceSet.add(spaces);
+        }
+        for (const pkg of advPayload.settings?.packages ?? []) {
+          if (pkg.spaces > 0) spaceSet.add(pkg.spaces);
+        }
+        const advChildren: ExpenseCategory[] = [...spaceSet]
+          .sort((a, b) => a - b)
+          .map((spaces) => ({
+            id: advCategoryIdForSpaces(spaces),
+            name: spaces === 1 ? '1 sponsor' : `${spaces} sponsors`,
+            parentId: ADV_ROOT_ID,
+            icon: 'megaphone',
+            color: null,
+            children: [],
+          }));
+        const advRoot: ExpenseCategory = {
+          id: ADV_ROOT_ID,
+          name: 'Advertisings',
+          parentId: '',
+          icon: 'megaphone',
+          color: null,
+          children: advChildren,
+        };
+        const categoriesWithAdv = [advRoot, ...nextCategories];
+
+        const mappedExpense = deadlineRecords.map((record) => ({
           ...record,
           categoryId: findCategoryId(record, nextCategories),
         }));
+        const mappedAdv = advDeadlines
+          .map(mapAdvDeadlineToRecord)
+          .filter((row): row is CategorizedRecord => Boolean(row));
 
-        setCategories(nextCategories);
+        setCategories(categoriesWithAdv);
         setOptions(formOptions);
         setOperators(formOptions.operators ?? []);
         setOperatorId(
@@ -249,14 +336,14 @@ export default function PlannedExpensePaymentsPage() {
             formOptions.operators[0]?.id ||
             '',
         );
-        setRecords(mappedRecords);
+        setRecords([...mappedAdv, ...mappedExpense]);
         setSelectedCategoryId(
-          (current) => current ?? nextCategories[0]?.id ?? null,
+          (current) => current ?? ADV_ROOT_ID,
         );
         setExpandedIds((current) =>
           current.size
             ? current
-            : new Set(nextCategories.map((category) => category.id)),
+            : new Set([ADV_ROOT_ID, ...nextCategories.map((category) => category.id)]),
         );
       } catch (err) {
         setError(
@@ -352,7 +439,9 @@ export default function PlannedExpensePaymentsPage() {
         chartCategories = [chartBranch];
       } else {
         const hasDirectExpenses = visibleRecords.some(
-          (record) => record.categoryId === chartBranch.id,
+          (record) =>
+            (record.expenseDirection ?? 'OUT') === 'OUT' &&
+            record.categoryId === chartBranch.id,
         );
         chartCategories = [
           ...(hasDirectExpenses ? [chartBranch] : []),
@@ -369,10 +458,12 @@ export default function PlannedExpensePaymentsPage() {
         chartSubBranchId === 'all' &&
         category.id === chartBranch.id &&
         category.children.length > 0;
-      const rows = visibleRecords.filter((record) =>
-        isDirectParentSlice
-          ? record.categoryId === category.id
-          : recordMatchesCategory(record, category),
+      const rows = visibleRecords.filter(
+        (record) =>
+          (record.expenseDirection ?? 'OUT') === 'OUT' &&
+          (isDirectParentSlice
+            ? record.categoryId === category.id
+            : recordMatchesCategory(record, category)),
       );
       if (rows.length === 0) return [];
       return [{
@@ -384,6 +475,66 @@ export default function PlannedExpensePaymentsPage() {
       }];
     });
   }, [categories, visibleRecords, chartBranch, chartSubBranches, chartSubBranchId]);
+  const monthlyChartData = useMemo(() => {
+    const category = flattenCategories(categories).find(
+      (item) => item.id === monthlyBranchId,
+    );
+    if (!category || !appliedRange.fromDate || !appliedRange.toDate) return [];
+
+    const firstMonth = appliedRange.fromDate.slice(0, 7);
+    const lastMonth = appliedRange.toDate.slice(0, 7);
+    if (firstMonth > lastMonth) return [];
+
+    const color =
+      expenseChartData.find((item) => item.id === category.id)?.color ??
+      category.color ??
+      EXPENSE_CHART_COLORS[0];
+    const months: { key: string; name: string; cost: number; color: string }[] = [];
+    let year = Number(firstMonth.slice(0, 4));
+    let month = Number(firstMonth.slice(5, 7));
+    const [lastYear, lastMonthNumber] = lastMonth.split('-').map(Number);
+
+    while (year < lastYear || (year === lastYear && month <= lastMonthNumber)) {
+      const key = `${year}-${String(month).padStart(2, '0')}`;
+      const name = new Intl.DateTimeFormat('en-US', {
+        month: 'short',
+        year: '2-digit',
+      }).format(new Date(year, month - 1, 1));
+      const cost = visibleRecords
+        .filter(
+          (record) =>
+            (record.expenseDirection ?? 'OUT') === 'OUT' &&
+            record.recordDate.slice(0, 7) === key &&
+            recordMatchesCategory(record, category),
+        )
+        .reduce((total, record) => total + Number(record.value || 0), 0);
+      months.push({ key, name, cost, color });
+
+      month += 1;
+      if (month > 12) {
+        month = 1;
+        year += 1;
+      }
+    }
+    return months;
+  }, [categories, monthlyBranchId, appliedRange, visibleRecords, expenseChartData]);
+  const monthlyBranch = flattenCategories(categories).find(
+    (item) => item.id === monthlyBranchId,
+  );
+  const displayedChartData =
+    showInMonths && monthlyBranch ? monthlyChartData : expenseChartData;
+  const chartIsMonthly = showInMonths && Boolean(monthlyBranch);
+  const monthlyExpenses = useMemo(() => {
+    if (!monthlyBranch || !selectedMonthKey) return [];
+    return visibleRecords
+      .filter(
+        (record) =>
+          (record.expenseDirection ?? 'OUT') === 'OUT' &&
+          record.recordDate.slice(0, 7) === selectedMonthKey &&
+          recordMatchesCategory(record, monthlyBranch),
+      )
+      .sort((left, right) => left.recordDate.localeCompare(right.recordDate));
+  }, [visibleRecords, monthlyBranch, selectedMonthKey]);
   const selectedTotals = useMemo(() => {
     const sumRows = (rows: CategorizedRecord[]) =>
       rows.reduce(
@@ -505,6 +656,7 @@ export default function PlannedExpensePaymentsPage() {
     setAppliedRange({ ...rangeDraft });
     setSelectedCategoryId(null);
     setPaymentTarget(null);
+    setSelectedMonthKey(null);
   }
 
   function resetFilters() {
@@ -515,6 +667,8 @@ export default function PlannedExpensePaymentsPage() {
     setShowExpiredPending(false);
     setSelectedCategoryId(null);
     setPaymentTarget(null);
+    setMonthlyBranchId(null);
+    setSelectedMonthKey(null);
     setError('');
   }
 
@@ -594,6 +748,14 @@ export default function PlannedExpensePaymentsPage() {
       (item) => item.id === newExpenseCategoryId,
     );
     if (!category) return setNewExpenseError("Select an expense sector.");
+    if (
+      category.id === ADV_ROOT_ID ||
+      category.id.startsWith(`${ADV_ROOT_ID}:`)
+    ) {
+      return setNewExpenseError(
+        'Advertisings come from Purchase ADV spaces — buy a package under Marketing.',
+      );
+    }
     const amount = Number(newExpenseAmount);
     if (!Number.isFinite(amount) || amount <= 0) {
       return setNewExpenseError("Enter an amount greater than zero.");
@@ -735,15 +897,33 @@ export default function PlannedExpensePaymentsPage() {
     setSaving(true);
     setPaymentError('');
     try {
-      await procedureClient.addPayment(paymentTarget.id, {
-        amountPaid: amount,
-        paymentDate: toDateInput(new Date()),
-        notes: paymentNotes,
-        payMode: paymentMode,
-        operatorId,
-        operatorPassword,
-        createReceipt: false,
-      });
+      const isAdv =
+        paymentTarget.procedureType === 'adv_space_purchase' ||
+        paymentTarget.id.startsWith(ADV_RECORD_PREFIX);
+      if (isAdv) {
+        const paymentId = paymentTarget.id.startsWith(ADV_RECORD_PREFIX)
+          ? paymentTarget.id.slice(ADV_RECORD_PREFIX.length)
+          : paymentTarget.id;
+        await clubApiFetch(`/api/club/adv-spaces/payments/${encodeURIComponent(paymentId)}`, {
+          method: 'POST',
+          body: JSON.stringify({
+            paidAmount: amount,
+            payMode: paymentMode,
+            operatorUsername: selectedOperator?.name || '',
+            paymentDate: toDateInput(new Date()),
+          }),
+        });
+      } else {
+        await procedureClient.addPayment(paymentTarget.id, {
+          amountPaid: amount,
+          paymentDate: toDateInput(new Date()),
+          notes: paymentNotes,
+          payMode: paymentMode,
+          operatorId,
+          operatorPassword,
+          createReceipt: false,
+        });
+      }
       setPaymentTarget(null);
       await loadRecords(appliedRange, showAll);
     } catch (err) {
@@ -758,6 +938,15 @@ export default function PlannedExpensePaymentsPage() {
   async function deleteExpense(record: CategorizedRecord) {
     if (!isUnlocked) {
       window.alert("Unlock expenses before deleting an expense.");
+      return;
+    }
+    if (
+      record.procedureType === 'adv_space_purchase' ||
+      record.id.startsWith(ADV_RECORD_PREFIX)
+    ) {
+      window.alert(
+        'ADV space purchase deadlines cannot be deleted here. Manage them under Marketing → ADV spaces purchased.',
+      );
       return;
     }
     if (record.pay > 0 && record.rest > 0) {
@@ -846,6 +1035,14 @@ export default function PlannedExpensePaymentsPage() {
       .reduce((total, record) => total + Math.max(0, record.rest), 0);
   }
 
+  function isExpiredOutgoingExpense(record: CategorizedRecord): boolean {
+    return (
+      (record.expenseDirection ?? 'OUT') === 'OUT' &&
+      record.rest > 0 &&
+      Boolean(record.expireDate && record.expireDate <= today)
+    );
+  }
+
   function renderCategory(category: ExpenseCategory) {
     const children = category.children ?? [];
     const expanded = expandedIds.has(category.id);
@@ -915,7 +1112,7 @@ export default function PlannedExpensePaymentsPage() {
           children.map((child) => (
             <label
               key={child.id}
-              className={`grid cursor-pointer grid-cols-[1.5rem_1.25rem_minmax(0,1fr)_5rem] items-center gap-2 border-l-4 px-3 py-2 text-sm ${
+              className={`grid cursor-pointer grid-cols-[1.5rem_1.25rem_minmax(0,1fr)_5rem] items-center gap-2 border-l-4 py-2 pl-8 pr-3 text-sm ${
                 selectedCategoryId === child.id
                   ? "border-l-teal-800 bg-teal-200"
                   : "border-l-transparent bg-white hover:bg-teal-50"
@@ -958,14 +1155,22 @@ export default function PlannedExpensePaymentsPage() {
   return (
     <div className="min-h-screen bg-gray-50 p-4">
       <section className="mx-auto w-full overflow-hidden rounded-lg border border-gray-200 bg-white">
-        <h1 className="flex min-h-[52px] items-center justify-between gap-3 bg-teal-800 px-4 py-3 text-lg font-semibold text-white">
+        <h1 className="flex min-h-[52px] flex-wrap items-center justify-between gap-3 bg-teal-800 px-4 py-3 text-lg font-semibold text-white">
           Insert a new movement about expenses
-          <Link
-            href="/clubs/archive_expense_list"
-            className="shrink-0 rounded border border-white/80 px-3 py-1 text-[13px] font-semibold text-white hover:bg-white/10"
-          >
-            Archive Expenses
-          </Link>
+          <span className="flex flex-wrap gap-2">
+            <Link
+              href="/clubs/expense_payments"
+              className="shrink-0 rounded border border-white/80 px-3 py-1 text-[13px] font-semibold text-white hover:bg-white/10"
+            >
+              Payments
+            </Link>
+            <Link
+              href="/clubs/archive_expense_list"
+              className="shrink-0 rounded border border-white/80 px-3 py-1 text-[13px] font-semibold text-white hover:bg-white/10"
+            >
+              Archive Expenses
+            </Link>
+          </span>
         </h1>
 
         <div className="space-y-4 p-4">
@@ -1280,7 +1485,7 @@ export default function PlannedExpensePaymentsPage() {
                                 : "bg-white hover:bg-gray-50"
                           }`}
                         >
-                          <td className="px-3 py-2">
+                          <td className={`px-3 py-2 ${isExpiredOutgoingExpense(record) ? 'font-semibold text-red-700' : ''}`}>
                             {record.expireDate || record.recordDate}
                           </td>
                           <td className="px-3 py-2">
@@ -1297,18 +1502,20 @@ export default function PlannedExpensePaymentsPage() {
                               <span>{record.primaryLabel}</span>
                             </span>
                           </td>
-                          <td className="px-3 py-2">
+                          <td className={`px-3 py-2 ${isExpiredOutgoingExpense(record) ? 'font-semibold text-red-700' : ''}`}>
                             {formatAmount(record.value)}
                           </td>
                           <td className="px-3 py-2">
                             {formatAmount(record.pay)}
                           </td>
-                          <td className="px-3 py-2">
+                          <td className={`px-3 py-2 ${isExpiredOutgoingExpense(record) ? 'font-semibold text-red-700' : ''}`}>
                             {formatAmount(record.rest)}
                           </td>
                           <td className="px-3 py-2">
                             {record.rest <= 0 ? (
-                              <span className="inline-flex min-w-[54px] justify-center rounded-sm bg-[#3fa64f] px-2 py-1 text-[11px] font-bold uppercase text-white">
+                              <span
+                                className={`inline-flex min-w-[54px] justify-center rounded-sm px-2 py-1 text-[11px] font-bold uppercase text-white ${(record.expenseDirection ?? 'OUT') === 'IN' ? 'bg-[#3fa64f]' : 'bg-blue-600'}`}
+                              >
                                 {(record.expenseDirection ?? 'OUT') === 'IN'
                                   ? 'RECEIVED'
                                   : 'PAID'}
@@ -1483,7 +1690,7 @@ export default function PlannedExpensePaymentsPage() {
         <>
           <div className="mx-auto mt-4 rounded-md border border-teal-800/20 bg-[#eef6f5] px-5 py-4 text-center">
             <div className="text-lg font-bold text-teal-950">
-              Summary of expenses selected
+              Summary of expenses selected: {selectedCategory?.name ?? 'All expenses'}
             </div>
             <div className="mt-3 grid grid-cols-2 gap-3 text-sm text-gray-800 md:grid-cols-4">
               <div className="rounded border border-teal-800/20 bg-white px-3 py-2">
@@ -1540,7 +1747,7 @@ export default function PlannedExpensePaymentsPage() {
         <section className="mx-auto mt-4 w-full overflow-hidden rounded-md border border-gray-200 bg-white">
           <div className="flex flex-wrap items-end justify-between gap-3 border-b border-teal-800/20 bg-[#eef6f5] px-4 py-3">
             <h2 className="text-lg font-bold text-teal-950">Expense charts</h2>
-            <div className="flex flex-wrap items-end gap-3">
+            <div className="flex w-full flex-wrap items-end gap-3 lg:w-auto lg:flex-1">
               <label className="flex flex-col gap-1 text-xs font-semibold text-gray-700">
                 <span>Branch</span>
                 <select
@@ -1548,6 +1755,9 @@ export default function PlannedExpensePaymentsPage() {
                   onChange={(event) => {
                     setChartBranchId(event.target.value);
                     setChartSubBranchId('all');
+                    setShowInMonths(false);
+                    setMonthlyBranchId(null);
+                    setSelectedMonthKey(null);
                   }}
                   className="h-9 min-w-44 rounded border border-gray-300 bg-white px-2 text-sm font-normal"
                 >
@@ -1559,25 +1769,60 @@ export default function PlannedExpensePaymentsPage() {
                   ))}
                 </select>
               </label>
-              <label className="flex flex-col gap-1 text-xs font-semibold text-gray-700">
-                <span>Sub-branch</span>
-                <select
-                  value={chartSubBranchId}
-                  onChange={(event) => setChartSubBranchId(event.target.value)}
-                  disabled={!chartBranch || chartSubBranches.length === 0}
-                  className="h-9 min-w-44 rounded border border-gray-300 bg-white px-2 text-sm font-normal disabled:bg-gray-100 disabled:text-gray-500"
-                >
-                  <option value="all">All sub-branches</option>
-                  {chartSubBranches.map((category) => (
-                    <option key={category.id} value={category.id}>
-                      {category.name}
-                    </option>
-                  ))}
-                </select>
+              {chartBranch && (
+                <label className="flex flex-col gap-1 text-xs font-semibold text-gray-700">
+                  <span>Sub-branch</span>
+                  <select
+                    value={chartSubBranchId}
+                    onChange={(event) => {
+                      const nextSubBranchId = event.target.value;
+                      setChartSubBranchId(nextSubBranchId);
+                      setSelectedMonthKey(null);
+                      setMonthlyBranchId(
+                        showInMonths
+                          ? nextSubBranchId === 'all'
+                            ? chartBranch.id
+                            : nextSubBranchId
+                          : null,
+                      );
+                    }}
+                    disabled={chartSubBranches.length === 0}
+                    className="h-9 min-w-44 rounded border border-gray-300 bg-white px-2 text-sm font-normal disabled:bg-gray-100 disabled:text-gray-500"
+                  >
+                    <option value="all">All sub-branches</option>
+                    {chartSubBranches.map((category) => (
+                      <option key={category.id} value={category.id}>
+                        {category.name} in the months
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <label className="ml-auto flex h-9 items-center gap-2 text-sm font-medium text-gray-800">
+                <input
+                  type="checkbox"
+                  checked={showInMonths}
+                  onChange={(event) => {
+                    const enabled = event.target.checked;
+                    setShowInMonths(enabled);
+                    setMonthlyBranchId(
+                      enabled
+                        ? chartBranchId === 'all'
+                          ? null
+                          : chartSubBranchId === 'all'
+                            ? chartBranchId
+                            : chartSubBranchId
+                        : null,
+                    );
+                    setSelectedMonthKey(null);
+                  }}
+                  className="h-4 w-4 accent-teal-700"
+                />
+                Show in the months
               </label>
             </div>
           </div>
-          {expenseChartData.length === 0 ? (
+          {displayedChartData.length === 0 ? (
             <p className="px-4 py-10 text-center text-sm text-gray-500">
               No expenses in the selected date range.
             </p>
@@ -1586,23 +1831,61 @@ export default function PlannedExpensePaymentsPage() {
               <div className="grid gap-4 p-4 lg:grid-cols-2">
                 <div className="min-w-0 border border-gray-200 p-3">
                   <h3 className="mb-2 text-sm font-semibold text-gray-800">
-                    Cost by branch
+                    {chartIsMonthly
+                      ? `Cost by month: ${monthlyBranch?.name ?? ''}`
+                      : 'Cost by branch'}
                   </h3>
                   <ResponsiveContainer width="100%" height={280}>
                     <BarChart
-                      data={expenseChartData}
-                      margin={{ top: 8, right: 12, bottom: 8, left: 0 }}
+                      data={displayedChartData}
+                      margin={{
+                        top: 8,
+                        right: 12,
+                        bottom: chartIsMonthly ? 56 : 8,
+                        left: 0,
+                      }}
                     >
                       <CartesianGrid strokeDasharray="3 3" />
-                      <XAxis dataKey="name" tick={{ fontSize: 11 }} />
+                      <XAxis
+                        dataKey="name"
+                        interval={chartIsMonthly ? 0 : 'preserveEnd'}
+                        minTickGap={chartIsMonthly ? 0 : 5}
+                        angle={chartIsMonthly ? -45 : 0}
+                        textAnchor={chartIsMonthly ? 'end' : 'middle'}
+                        height={chartIsMonthly ? 64 : 30}
+                        tick={{ fontSize: chartIsMonthly ? 10 : 11 }}
+                      />
                       <YAxis tick={{ fontSize: 11 }} />
                       <Tooltip
                         formatter={(value) => formatAmount(Number(value))}
                         labelFormatter={(label) => String(label)}
                       />
-                      <Bar dataKey="cost" name="Cost" radius={[3, 3, 0, 0]}>
-                        {expenseChartData.map((item) => (
-                          <Cell key={item.id} fill={item.color} />
+                      <Bar
+                        dataKey="cost"
+                        name="Cost"
+                        radius={[3, 3, 0, 0]}
+                        cursor={showInMonths ? 'pointer' : 'default'}
+                        onClick={(entry: {
+                          id?: string;
+                          key?: string;
+                          payload?: { id?: string; key?: string };
+                        } | undefined) => {
+                          if (chartIsMonthly) {
+                            const monthKey = entry?.key ?? entry?.payload?.key;
+                            if (monthKey) setSelectedMonthKey(monthKey);
+                          } else if (showInMonths && chartBranchId === 'all') {
+                            setMonthlyBranchId(
+                              entry?.id ?? entry?.payload?.id ?? null,
+                            );
+                            setSelectedMonthKey(null);
+                          }
+                        }}
+                      >
+                        {displayedChartData.map((item) => (
+                          <Cell
+                            key={'id' in item ? item.id : item.key}
+                            fill={item.color}
+                          />
                         ))}
                       </Bar>
                     </BarChart>
@@ -1610,12 +1893,14 @@ export default function PlannedExpensePaymentsPage() {
                 </div>
                 <div className="min-w-0 border border-gray-200 p-3">
                   <h3 className="mb-2 text-sm font-semibold text-gray-800">
-                    Cost share by branch
+                    {chartIsMonthly
+                      ? `Cost share by month: ${monthlyBranch?.name ?? ''}`
+                      : 'Cost share by branch'}
                   </h3>
                   <ResponsiveContainer width="100%" height={280}>
                     <PieChart>
                       <Pie
-                        data={expenseChartData}
+                        data={displayedChartData}
                         dataKey="cost"
                         nameKey="name"
                         cx="50%"
@@ -1623,9 +1908,25 @@ export default function PlannedExpensePaymentsPage() {
                         innerRadius="38%"
                         outerRadius="78%"
                         paddingAngle={1}
+                        onClick={(entry: {
+                          id?: string;
+                          key?: string;
+                          payload?: { id?: string; key?: string };
+                        } | undefined) => {
+                          if (chartIsMonthly) {
+                            const monthKey = entry?.key ?? entry?.payload?.key;
+                            if (monthKey) setSelectedMonthKey(monthKey);
+                          } else if (showInMonths && chartBranchId === 'all') {
+                            setMonthlyBranchId(entry?.id ?? entry?.payload?.id ?? null);
+                            setSelectedMonthKey(null);
+                          }
+                        }}
                       >
-                        {expenseChartData.map((item) => (
-                          <Cell key={item.id} fill={item.color} />
+                        {displayedChartData.map((item) => (
+                          <Cell
+                            key={'id' in item ? item.id : item.key}
+                            fill={item.color}
+                          />
                         ))}
                       </Pie>
                       <Tooltip
@@ -1636,9 +1937,9 @@ export default function PlannedExpensePaymentsPage() {
                 </div>
               </div>
               <ul className="grid gap-x-4 gap-y-2 border-t border-gray-200 px-4 py-3 sm:grid-cols-2 lg:grid-cols-3">
-                {expenseChartData.map((item) => (
+                {displayedChartData.map((item) => (
                   <li
-                    key={item.id}
+                    key={'id' in item ? item.id : item.key}
                     className="flex min-w-0 items-center gap-2 text-sm text-gray-800"
                   >
                     <span
@@ -1647,16 +1948,162 @@ export default function PlannedExpensePaymentsPage() {
                       aria-hidden="true"
                     />
                     <ExpenseCategoryIcon
-                      name={item.icon}
+                      name={'icon' in item ? item.icon : null}
                       className="h-4 w-4 shrink-0 text-gray-600"
                     />
-                    <span className="min-w-0 flex-1 truncate" title={item.name}>
+                    <span
+                      className="min-w-0 flex-1 truncate"
+                      title={item.name}
+                    >
                       {item.name}
                     </span>
                     <strong className="shrink-0">{formatAmount(item.cost)}</strong>
                   </li>
                 ))}
               </ul>
+              {monthlyBranch &&
+                monthlyChartData.length > 0 &&
+                !showInMonths && (
+                <div className="border-t border-gray-200 p-4">
+                  <div className="relative mb-2 flex flex-col items-center gap-2 sm:min-h-9 sm:flex-row sm:justify-center">
+                    <h3 className="text-center text-sm font-semibold text-gray-800">
+                      Monthly cost: {monthlyBranch.name}
+                    </h3>
+                    <div
+                      className="inline-flex rounded border border-gray-300 bg-white p-0.5 sm:absolute sm:right-0 sm:top-1/2 sm:-translate-y-1/2"
+                      role="group"
+                      aria-label="Monthly chart type"
+                    >
+                      <button
+                        type="button"
+                        aria-pressed={monthlyChartMode === 'bar'}
+                        onClick={() => setMonthlyChartMode('bar')}
+                        className={`px-3 py-1 text-xs font-bold ${monthlyChartMode === 'bar' ? 'bg-gray-900 text-white' : 'text-gray-700 hover:bg-gray-100'}`}
+                      >
+                        BAR
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={monthlyChartMode === 'pie'}
+                        onClick={() => setMonthlyChartMode('pie')}
+                        className={`px-3 py-1 text-xs font-bold ${monthlyChartMode === 'pie' ? 'bg-gray-900 text-white' : 'text-gray-700 hover:bg-gray-100'}`}
+                      >
+                        PIE
+                      </button>
+                    </div>
+                  </div>
+                  {monthlyChartMode === 'bar' ? (
+                    <ResponsiveContainer width="100%" height={300}>
+                      <BarChart
+                        data={monthlyChartData}
+                        margin={{ top: 8, right: 12, bottom: 36, left: 0 }}
+                      >
+                        <CartesianGrid strokeDasharray="3 3" />
+                        <XAxis
+                          dataKey="name"
+                          interval={0}
+                          angle={-30}
+                          textAnchor="end"
+                          height={64}
+                          tick={{ fontSize: 11 }}
+                        />
+                        <YAxis tick={{ fontSize: 11 }} />
+                        <Tooltip
+                          formatter={(value) => formatAmount(Number(value))}
+                          labelFormatter={(label) => String(label)}
+                        />
+                        <Bar
+                          dataKey="cost"
+                          name="Cost"
+                          fill={monthlyBranch.color || EXPENSE_CHART_COLORS[0]}
+                          radius={[3, 3, 0, 0]}
+                          onClick={(entry: {
+                            key?: string;
+                            payload?: { key?: string };
+                          } | undefined) => {
+                            const monthKey = entry?.key ?? entry?.payload?.key;
+                            if (monthKey) setSelectedMonthKey(monthKey);
+                          }}
+                        />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  ) : (
+                    <ResponsiveContainer width="100%" height={300}>
+                      <PieChart>
+                        <Pie
+                          data={monthlyChartData}
+                          dataKey="cost"
+                          nameKey="name"
+                          cx="50%"
+                          cy="50%"
+                          innerRadius="38%"
+                          outerRadius="78%"
+                          paddingAngle={1}
+                          onClick={(entry: {
+                            key?: string;
+                            payload?: { key?: string };
+                          } | undefined) => {
+                            const monthKey = entry?.key ?? entry?.payload?.key;
+                            if (monthKey) setSelectedMonthKey(monthKey);
+                          }}
+                        >
+                          {monthlyChartData.map((month) => (
+                            <Cell
+                              key={month.key}
+                              fill={month.color}
+                            />
+                          ))}
+                        </Pie>
+                        <Tooltip
+                          formatter={(value) => formatAmount(Number(value))}
+                        />
+                      </PieChart>
+                    </ResponsiveContainer>
+                  )}
+                </div>
+              )}
+              {monthlyBranch && selectedMonthKey && (
+                <div className="border-t border-gray-200 p-4">
+                  <h3 className="mb-3 text-sm font-semibold text-gray-800">
+                    Expenses: {monthlyBranch.name} in{' '}
+                    {monthlyChartData.find((month) => month.key === selectedMonthKey)?.name ?? selectedMonthKey}
+                  </h3>
+                  {monthlyExpenses.length === 0 ? (
+                    <p className="text-sm text-gray-500">
+                      No expenses for this month in the current filters.
+                    </p>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full min-w-[32rem] text-left text-sm">
+                        <thead className="border-b border-gray-200 text-xs uppercase text-gray-500">
+                          <tr>
+                            <th className="px-3 py-2 font-semibold">Date</th>
+                            <th className="px-3 py-2 font-semibold">Expense</th>
+                            <th className="px-3 py-2 text-right font-semibold">Cost</th>
+                            <th className="px-3 py-2 font-semibold">Notes</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-gray-100">
+                          {monthlyExpenses.map((record) => (
+                            <tr key={record.id}>
+                              <td className="whitespace-nowrap px-3 py-2">
+                                {record.recordDate}
+                              </td>
+                              <td className="px-3 py-2">{record.primaryLabel}</td>
+                              <td className="whitespace-nowrap px-3 py-2 text-right">
+                                {formatAmount(record.value)}
+                              </td>
+                              <td className="max-w-xs truncate px-3 py-2" title={record.notes}>
+                                {record.notes || '—'}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
             </>
           )}
         </section>

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
-import { CalendarDays } from "lucide-react";
+import { Building2, CalendarDays, ChevronDown, ChevronUp, User } from 'lucide-react';
 import { createProcedureClient } from '@/lib/club/procedureClient';
 import { getProcedureDefinition } from '@/lib/procedures/registry';
 import { PROCEDURE_TYPE_CODES } from '@/lib/procedures/types';
@@ -10,7 +10,7 @@ import type { MemberDebtFormOptions } from '@/lib/procedures/memberDebtFormOptio
 import { resolvePublicImageUrl } from '@/lib/profileImageUrl';
 
 const fieldInputClass =
-  "h-[30px] w-full max-w-[420px] border border-gray-400 bg-white px-2 text-[13px] text-gray-900 outline-none focus:border-gray-600";
+  'h-11 w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-900 shadow-sm outline-none transition focus:border-teal-700 focus:ring-2 focus:ring-teal-700/15';
 
 function FieldRow({
   label,
@@ -22,13 +22,13 @@ function FieldRow({
   labelExtra?: ReactNode;
 }) {
   return (
-    <div className="flex items-center gap-3 py-2">
-      <div className="flex w-[220px] shrink-0 items-center justify-end gap-2 text-right text-[14px] text-gray-800 sm:w-[280px] md:w-[36%]">
+    <label className="block min-w-0">
+      <span className="mb-1.5 flex items-center gap-1.5 text-sm font-medium text-slate-700">
         {labelExtra}
         <span>{label}</span>
-      </div>
-      <div className="min-w-0 flex-1">{children}</div>
-    </div>
+      </span>
+      {children}
+    </label>
   );
 }
 
@@ -131,43 +131,41 @@ export default function DebtMemberForm() {
 
   if (loading) {
     return (
-      <div className="procedure-form p-8 text-center text-[13px] text-gray-800">
-        Loading form...
+      <div className="mx-auto flex min-h-56 max-w-4xl items-center justify-center gap-3 rounded-xl border border-slate-200 bg-white p-8 text-sm text-slate-600 shadow-sm" role="status">
+        <span className="inline-block h-5 w-5 animate-spin rounded-full border-2 border-teal-700 border-t-transparent" />
+        Loading debt form...
       </div>
     );
   }
 
   return (
-    <form onSubmit={handleSubmit} className="procedure-form text-gray-900">
+    <form onSubmit={handleSubmit} className="procedure-form debt-member-form mx-auto max-w-4xl overflow-hidden rounded-xl border border-slate-200 bg-white text-slate-900 shadow-sm">
       {error && (
-        <div className="mx-4 mt-3 rounded border border-red-300 bg-red-50 px-3 py-2 text-[13px] text-red-700">
+        <div className="mx-4 mt-4 rounded-md border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 sm:mx-6" role="alert">
           {error}
         </div>
       )}
 
       {/* Member + profile image */}
-      <div className="border-b border-gray-200 px-4 py-4">
-        <div className="mx-auto flex w-full max-w-[760px] items-start justify-center gap-3">
-          <div className="flex min-w-0 items-center gap-3 pt-2">
-            <span className="w-36 shrink-0 text-right text-[13px] text-gray-800">
-              Member
-            </span>
+      <section className="border-b border-slate-200 bg-[#f7faf8] px-4 py-5 sm:px-6 sm:py-6">
+        <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-[minmax(0,1fr)_72px]">
+          <label className="block min-w-0">
+            <span className="mb-1.5 block text-sm font-semibold text-slate-800">Member</span>
             <select
-              className={`${fieldInputClass} w-[520px] max-w-[520px]`}
+              className={fieldInputClass}
               value={memberId}
               onChange={(e) => setMemberId(e.target.value)}
             >
-              <option value="">Select</option>
+              <option value="">Select a member</option>
               {options?.members.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.name}
                 </option>
               ))}
             </select>
-          </div>
+          </label>
 
-          <div className="flex shrink-0 items-center pt-1">
-            <div className="flex h-[72px] w-[72px] items-center justify-center overflow-hidden border border-gray-400 bg-white shadow-sm">
+          <div className="flex h-[72px] w-[72px] items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-white text-slate-400 shadow-sm">
               {memberImageUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
@@ -184,42 +182,44 @@ export default function DebtMemberForm() {
                 />
               ) : null}
               <div
-                className={`flex h-full w-full flex-col items-center justify-center bg-gray-100 px-1 text-center ${
+                className={`flex h-full w-full items-center justify-center bg-slate-100 ${
                   memberImageUrl ? 'hidden' : ''
                 }`}
               >
-                <span className="text-[9px] font-bold leading-tight text-gray-600">
-                  NO IMAGE
-                </span>
-                <span className="text-[9px] font-bold leading-tight text-gray-600">
-                  AVAILABLE
-                </span>
+                <User aria-hidden="true" className="h-7 w-7" />
               </div>
-            </div>
           </div>
         </div>
 
         {memberLoading && (
-          <div className="flex justify-center py-2">
-            <span className="inline-block h-5 w-5 animate-spin rounded-full border-2 border-gray-400 border-t-transparent" />
+          <div className="flex items-center gap-2 pt-3 text-xs text-slate-500" role="status">
+            <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-teal-700 border-t-transparent" />
+            Updating member details...
           </div>
         )}
-      </div>
+      </section>
 
       {/* Pay a member section */}
-      <div className="m-0 border-x-0 border-b border-t-0 border-gray-300 sm:m-0">
-        <div className="bg-[#d9d9d9] px-3 py-2 text-[13px] font-semibold text-gray-800">
-          Add a debt
+      <section className="border-b border-slate-200">
+        <div className="flex items-center gap-3 border-b border-slate-200 px-4 py-4 sm:px-6">
+          <div className="flex h-9 w-9 items-center justify-center rounded-md bg-[#e6f2ec] text-teal-800">
+            <CalendarDays aria-hidden="true" className="h-5 w-5" />
+          </div>
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">Debt details</h2>
+            <p className="mt-0.5 text-xs text-slate-500">Enter the amount, date, and reason for this debt.</p>
+          </div>
         </div>
 
-        <div className="bg-white px-2 py-3">
-          <div className="mx-auto max-w-[560px]">
-            <FieldRow label="Amout">
+        <div className="px-4 py-5 sm:px-6 sm:py-6">
+          <div className="mx-auto grid max-w-3xl grid-cols-1 gap-x-6 gap-y-5 sm:grid-cols-2">
+            <FieldRow label="Amount">
               <input
                 type="number"
                 min="0.01"
                 step="0.01"
                 className={fieldInputClass}
+                placeholder="0.00"
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
               />
@@ -242,28 +242,22 @@ export default function DebtMemberForm() {
               />
             </FieldRow>
 
-            <FieldRow label="Causal">
-              <div className="flex max-w-[460px] items-center gap-1">
-                <select
-                  className={`${fieldInputClass} max-w-none flex-1`}
-                  value={causal}
-                  onChange={(e) => setCausal(e.target.value)}
-                >
-                  <option value="">Select</option>
-                  <option value="Subscription">Subscription</option>
-                  <option value="Supplementary contribution">
-                    Supplementary contribution
-                  </option>
-                  <option value="Materials">Materials</option>
-                  <option value="Sponsors">Sponsors</option>
-                  <option value="Costs for fields and/or gyms">
-                    Costs for fields and/or gyms
-                  </option>
-                  <option value="Routine">Routine</option>
-                  <option value="Extraordinary">Extraordinary</option>
-                  <option value="Other">Other</option>
-                </select>
-              </div>
+            <FieldRow label="Reason">
+              <select
+                className={fieldInputClass}
+                value={causal}
+                onChange={(e) => setCausal(e.target.value)}
+              >
+                <option value="">Select a reason</option>
+                <option value="Subscription">Subscription</option>
+                <option value="Supplementary contribution">Supplementary contribution</option>
+                <option value="Materials">Materials</option>
+                <option value="Sponsors">Sponsors</option>
+                <option value="Costs for fields and/or gyms">Costs for fields and/or gyms</option>
+                <option value="Routine">Routine</option>
+                <option value="Extraordinary">Extraordinary</option>
+                <option value="Other">Other</option>
+              </select>
             </FieldRow>
 
             <FieldRow label="Operator">
@@ -295,17 +289,17 @@ export default function DebtMemberForm() {
               </select>
             </FieldRow>
 
-            <div className="flex items-center gap-3 py-3 pl-[8%]">
+            <div className="flex items-start gap-3 rounded-md bg-slate-50 p-3 sm:col-span-2">
               <input
                 id="open-payment-after-save"
                 type="checkbox"
-                className="mt-0.5 h-4 w-4 accent-[#2e7d32]"
+                className="mt-0.5 h-4 w-4 shrink-0 accent-teal-700"
                 checked={openPaymentAfterSave}
                 onChange={(e) => setOpenPaymentAfterSave(e.target.checked)}
               />
               <label
                 htmlFor="open-payment-after-save"
-                className="text-[14px] leading-snug text-gray-800"
+                className="text-sm leading-5 text-slate-700"
               >
                 Open form of &quot;payment of deadlines&quot; after saving this
                 debt.
@@ -314,26 +308,34 @@ export default function DebtMemberForm() {
           </div>
         </div>
 
-        {/* Company accordion */}
+      </section>
+
+      <section>
         <button
           type="button"
           onClick={() => setCompanyOpen((v) => !v)}
-          className="flex w-full items-center justify-between bg-[#a349a4] px-3 py-2 text-left text-[13px] font-semibold text-white"
+          aria-expanded={companyOpen}
+          aria-controls="debt-company-options"
+          className="flex min-h-14 w-full items-center justify-between px-4 py-3 text-left transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-teal-700 sm:px-6"
         >
-          <span>Company</span>
-          <span className="text-[12px]">{companyOpen ? '▲' : '▼'}</span>
+          <span className="flex items-center gap-3">
+            <span className="flex h-9 w-9 items-center justify-center rounded-md bg-slate-100 text-slate-600"><Building2 aria-hidden="true" className="h-5 w-5" /></span>
+            <span>
+              <span className="block text-sm font-semibold text-slate-800">Company allocation</span>
+              <span className="mt-0.5 block text-xs font-normal text-slate-500">Optional company and revenue settings</span>
+            </span>
+          </span>
+          {companyOpen ? <ChevronUp aria-hidden="true" className="h-5 w-5 text-slate-500" /> : <ChevronDown aria-hidden="true" className="h-5 w-5 text-slate-500" />}
         </button>
         {companyOpen && (
-          <div className="space-y-3 border-t border-purple-300 bg-white px-4 py-4">
-            <p className="text-center text-[12px] text-gray-700">
-              if activated multicompany option you can select the company for
-              this payment
+          <div id="debt-company-options" className="space-y-5 border-t border-slate-200 bg-[#fbfcfb] px-4 py-5 sm:px-6">
+            <p className="text-sm text-slate-600">
+              If your club uses multiple companies, choose which company should own this debt.
             </p>
-            <div className="flex items-center gap-3">
-              <span className="w-24 shrink-0 text-right text-[13px] text-gray-800">
-                Company
-              </span>
+            <div className="max-w-md">
+              <label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="debt-company">Company</label>
               <select
+                id="debt-company"
                 className={fieldInputClass}
                 value={companyId}
                 onChange={(e) => setCompanyId(e.target.value)}
@@ -346,37 +348,40 @@ export default function DebtMemberForm() {
                 ))}
               </select>
             </div>
-            <div className="bg-[#d9d9d9] px-3 py-2 text-[13px] font-semibold text-gray-800">
-              Put this expense as item of this center revenue
+            <div className="border-t border-slate-200 pt-4">
+              <h3 className="text-sm font-semibold text-slate-800">Revenue allocation</h3>
+              <p className="mt-1 text-xs text-slate-500">Configure these options in the default company settings.</p>
             </div>
-            <FieldRow label="select the type of center revenue in which to put this expenses 1">
-              <select className={fieldInputClass} disabled>
-                <option>See the setting company Default= main company</option>
-              </select>
-            </FieldRow>
-            <FieldRow label="select the type of center revenue in which to put this expenses 1">
-              <select className={fieldInputClass} disabled>
-                <option>See the setting company Default= main company</option>
-              </select>
-            </FieldRow>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <FieldRow label="Center revenue type">
+                <select className={fieldInputClass} disabled>
+                  <option>See the setting company Default= main company</option>
+                </select>
+              </FieldRow>
+              <FieldRow label="Additional revenue type">
+                <select className={fieldInputClass} disabled>
+                  <option>See the setting company Default= main company</option>
+                </select>
+              </FieldRow>
+            </div>
           </div>
         )}
-      </div>
+      </section>
 
-      <div className="flex justify-center gap-3 pb-6 pt-2">
+      <div className="flex flex-col-reverse gap-3 border-t border-slate-200 bg-[#f7faf8] px-4 py-4 sm:flex-row sm:justify-end sm:px-6">
         <button
           type="submit"
           disabled={saving}
-          className="min-w-[100px] rounded-sm bg-[#d32f2f] px-5 py-2 text-[13px] font-semibold uppercase text-white hover:bg-[#b71c1c] disabled:opacity-60"
+          className="min-h-11 rounded-md bg-teal-800 px-6 text-sm font-semibold text-white shadow-sm transition hover:bg-teal-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60 sm:min-w-36"
         >
-          {saving ? 'Saving…' : 'save'}
+          {saving ? 'Saving...' : 'Save debt'}
         </button>
         <button
           type="button"
           onClick={() => router.back()}
-          className="min-w-[100px] rounded-sm bg-[#4b4b4b] px-5 py-2 text-[13px] font-semibold uppercase text-white hover:bg-[#303030]"
+          className="min-h-11 rounded-md border border-slate-300 bg-white px-5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700 focus-visible:ring-offset-2 sm:min-w-28"
         >
-          cancel
+          Cancel
         </button>
       </div>
     </form>

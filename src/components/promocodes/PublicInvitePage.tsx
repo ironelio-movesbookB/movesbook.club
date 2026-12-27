@@ -22,6 +22,7 @@ type InviteView = {
     location: string | null;
     kindLabel: string;
     visitorPageUrl: string | null;
+    entityId: string | null;
     members: number | null;
     staff: number | null;
     sinceYear: number | null;

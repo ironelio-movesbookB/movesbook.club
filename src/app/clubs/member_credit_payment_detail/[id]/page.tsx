@@ -17,6 +17,7 @@ import type {
 } from '@/lib/club/serviceSaleClient';
 import { fetchOtherSettings } from '@/lib/club/otherSettingsClient';
 import { resolvePublicImageUrl } from '@/lib/profileImageUrl';
+import { uploadMemberCreditReceiptDocument } from '@/lib/club/memberCreditReceiptClient';
 
 function MemberDeadlineHeader({
   memberName,
@@ -76,6 +77,7 @@ function mapPurchase(r: {
   recordDate: string;
   expireDate: string | null;
   createdAt: string | null;
+  memberCreditReceiptDocument?: ServiceSalePurchase['memberCreditReceiptDocument'];
 }): ServiceSalePurchase {
   return {
     id: r.id,
@@ -96,6 +98,7 @@ function mapPurchase(r: {
     operatorId: r.operatorId,
     operatorName: r.operatorName,
     lastPaymentDate: r.lastPaymentDate,
+    memberCreditReceiptDocument: r.memberCreditReceiptDocument ?? null,
   };
 }
 
@@ -143,10 +146,15 @@ export default function MemberCreditPaymentDetailPage() {
       Promise.all(recordIds.map((recordId) => client.fetchRecord(recordId))),
       client.fetchPayments({ recordId: id, pageSize: 50 }),
       client.fetchFormOptions<{
+        clubName: string;
+        clubAddress: string;
+        clubCity: string;
+        clubVatNumber: string;
+        receiptLanguage: string;
         members: { id: string; name: string }[];
         operators: { id: string; name: string }[];
         currentOperatorId: string | null;
-      }>(),
+      }>({ recordId: id }),
       fetchOtherSettings().catch(() => ({
         formPayDeadlineStatus: 'Yes',
         operatorPassStatus: 'Yes',
@@ -180,6 +188,11 @@ export default function MemberCreditPaymentDetailPage() {
       }))
     );
     setOptions({
+      clubName: settings.primaryHeading?.trim() || formOptions.clubName,
+      clubAddress: settings.primaryAddress?.trim() || formOptions.clubAddress,
+      clubCity: settings.primaryCity?.trim() || formOptions.clubCity,
+      clubVatNumber: settings.primaryVat?.trim() || formOptions.clubVatNumber,
+      receiptLanguage: formOptions.receiptLanguage,
       sectors: [],
       services: [],
       members: formOptions.members ?? [],
@@ -240,6 +253,18 @@ export default function MemberCreditPaymentDetailPage() {
     );
   }
 
+  async function handleUploadMemberCreditReceipt(file: File): Promise<void> {
+    if (!purchase) throw new Error('Member credit was not loaded.');
+    const result = await uploadMemberCreditReceiptDocument(purchase.id, file);
+    setPurchases((current) =>
+      current.map((item) =>
+        item.id === purchase.id
+          ? { ...item, memberCreditReceiptDocument: result.document }
+          : item,
+      ),
+    );
+  }
+
   async function handleSubmit(values: ServicePaymentSubmitValues): Promise<boolean> {
     setError('');
     setSuccess('');
@@ -261,9 +286,11 @@ export default function MemberCreditPaymentDetailPage() {
             description: values.description,
             payMode: values.payMode,
             paymentType: values.paymentType,
+            creditVoucherAmount: dist.creditVoucherAmount,
             taxDoc: values.taxDoc,
             operatorId: values.operatorId,
             operatorPassword: values.operatorPassword,
+            requireOperatorPassword: values.requireOperatorPassword,
             debtTotal: values.debtTotal,
             debtExpire: values.debtExpire,
             payWith: values.payWith,
@@ -281,9 +308,11 @@ export default function MemberCreditPaymentDetailPage() {
           description: values.description,
           payMode: values.payMode,
           paymentType: values.paymentType,
+          creditVoucherAmount: values.creditVoucherAmount,
           taxDoc: values.taxDoc,
           operatorId: values.operatorId,
           operatorPassword: values.operatorPassword,
+          requireOperatorPassword: values.requireOperatorPassword,
           debtTotal: values.debtTotal,
           debtExpire: values.debtExpire,
           payWith: values.payWith,
@@ -339,6 +368,7 @@ export default function MemberCreditPaymentDetailPage() {
             onCancel={() => router.push('/clubs/member_credit_dead_line')}
             operatorPassStatus={otherSettings?.operatorPassStatus ?? 'Yes'}
             onAddToRecordTotal={extraPurchases.length > 0 ? undefined : handleAddToRecordTotal}
+            onUploadMemberCreditReceipt={handleUploadMemberCreditReceipt}
           />
         )}
       </ProcedureArchiveShell>

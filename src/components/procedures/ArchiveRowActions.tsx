@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useRef, useState } from 'react';
-import { Pencil, Printer, Trash2 } from 'lucide-react';
+import { Eye, Pencil, Printer, Trash2 } from 'lucide-react';
 import AdminPasswordConfirmModal from '@/components/club/AdminPasswordConfirmModal';
 
 /**
@@ -83,6 +83,24 @@ export function CancelRowButton({ onClick }: { onClick: () => void }) {
       aria-label="Cancel payment"
     >
       CANCEL
+    </button>
+  );
+}
+
+/** Opens the receipt PDF in a new tab. */
+export function ViewPdfRowButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        onClick();
+      }}
+      className="text-teal-700 hover:text-teal-900"
+      title="Open the PDF"
+      aria-label="Open the PDF"
+    >
+      <Eye className="w-4 h-4" />
     </button>
   );
 }

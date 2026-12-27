@@ -1,8 +1,10 @@
 'use client';
 
+import { withSelectedClubId } from '@/lib/club/servicePurchasesClient';
+
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Copy, Loader2, Pencil, Plus, Printer, Trash2, X } from 'lucide-react';
+import { Copy, Loader2, Package, Pencil, Plus, Printer, Trash2, X } from 'lucide-react';
 import ClubSettingsTypologyTabs from '@/components/club/settings/ClubSettingsTypologyTabs';
 import PromocodeConfirmModal from '@/components/promocodes/PromocodeConfirmModal';
 import {
@@ -13,6 +15,15 @@ import {
 
 type TypologyOption = { id: string; name: string };
 const LIST_PATH = '/club/settings/typology_subscription/pricelist';
+
+/** The list is always shown in alphabetical order of the description, whatever the packages' order. */
+function sortByDescription(list: TypologyListpriceListRow[]): TypologyListpriceListRow[] {
+  return [...list].sort(
+    (a, b) =>
+      a.subscriptionName.localeCompare(b.subscriptionName, undefined, { sensitivity: 'base', numeric: true }) ||
+      Number(a.id) - Number(b.id)
+  );
+}
 
 export default function ClubTypologyPriceListPage() {
   const router = useRouter();
@@ -43,13 +54,13 @@ export default function ClubTypologyPriceListPage() {
     try {
       const token = localStorage.getItem('token');
       const response = await fetch(
-        `/api/club/settings/typology-listprice?typologyId=${encodeURIComponent(typologyId)}`,
+        withSelectedClubId(`/api/club/settings/typology-listprice?typologyId=${encodeURIComponent(typologyId)}`),
         { headers: token ? { Authorization: `Bearer ${token}` } : {} }
       );
       const data = await response.json().catch(() => null);
       if (!response.ok) throw new Error(data?.error || 'Unable to load list prices.');
       setTypologies(Array.isArray(data.typologies) ? data.typologies : []);
-      setRows(Array.isArray(data.items) ? data.items : []);
+      setRows(sortByDescription(Array.isArray(data.items) ? data.items : []));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load list prices.');
       setRows([]);
@@ -62,7 +73,7 @@ export default function ClubTypologyPriceListPage() {
     let cancelled = false;
     async function init() {
       const token = localStorage.getItem('token');
-      const response = await fetch('/api/club/settings/typology-listprice', {
+      const response = await fetch(withSelectedClubId('/api/club/settings/typology-listprice'), {
         headers: token ? { Authorization: `Bearer ${token}` } : {}
       });
       const data = await response.json().catch(() => null);
@@ -107,7 +118,7 @@ export default function ClubTypologyPriceListPage() {
     setCopying(true);
     try {
       const token = localStorage.getItem('token');
-      const response = await fetch('/api/club/settings/typology-listprice', {
+      const response = await fetch(withSelectedClubId('/api/club/settings/typology-listprice'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -138,7 +149,7 @@ export default function ClubTypologyPriceListPage() {
     try {
       const token = localStorage.getItem('token');
       const response = await fetch(
-        `/api/club/settings/typology-listprice?id=${encodeURIComponent(row.id)}`,
+        withSelectedClubId(`/api/club/settings/typology-listprice?id=${encodeURIComponent(row.id)}`),
         { method: 'DELETE', headers: token ? { Authorization: `Bearer ${token}` } : {} }
       );
       if (!response.ok) throw new Error();
@@ -161,7 +172,7 @@ export default function ClubTypologyPriceListPage() {
     setPrinting(true);
     try {
       const token = localStorage.getItem('token');
-      const response = await fetch(`/api/club/settings/typology-listprice?id=${encodeURIComponent(row.id)}`, {
+      const response = await fetch(withSelectedClubId(`/api/club/settings/typology-listprice?id=${encodeURIComponent(row.id)}`), {
         headers: token ? { Authorization: `Bearer ${token}` } : {}
       });
       const data = await response.json().catch(() => null);
@@ -206,16 +217,35 @@ export default function ClubTypologyPriceListPage() {
             <label className="block text-sm font-medium text-gray-700">
               Select typology you want to manage
             </label>
-            <select
-              value={selectedTypologyId}
-              onChange={(e) => handleTypologyChange(e.target.value)}
-              className="mt-2 h-10 max-w-md rounded-md border border-gray-300 bg-white px-3 text-sm"
-            >
-              <option value="">Select</option>
-              {typologies.map((item) => (
-                <option key={item.id} value={item.id}>{item.name}</option>
-              ))}
-            </select>
+            <div className="mt-2 flex flex-wrap items-center gap-3">
+              <select
+                value={selectedTypologyId}
+                onChange={(e) => handleTypologyChange(e.target.value)}
+                className="h-10 max-w-md rounded-md border border-gray-300 bg-white px-3 text-sm"
+              >
+                <option value="">Select</option>
+                {typologies.map((item) => (
+                  <option key={item.id} value={item.id}>{item.name}</option>
+                ))}
+              </select>
+              {selectedTypologyId && (
+                <button
+                  type="button"
+                  // Subscription package of the 1st price list of the course (the first row of the list).
+                  onClick={() => rows[0] && router.push(`${LIST_PATH}/package/${encodeURIComponent(rows[0].id)}`)}
+                  disabled={loading || rows.length === 0}
+                  title={
+                    rows.length === 0
+                      ? 'This typology has no price list yet'
+                      : `Open the subscription package of "${rows[0].subscriptionName}"`
+                  }
+                  className="inline-flex h-10 items-center gap-2 rounded-md border-2 border-red-600 bg-white px-3 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:border-gray-300 disabled:text-gray-400"
+                >
+                  <Package className="h-4 w-4" />
+                  Open its subscription package
+                </button>
+              )}
+            </div>
             {typologyLabel && (
               <p className="mt-2 text-sm text-gray-600">Showing prices for: {typologyLabel}</p>
             )}

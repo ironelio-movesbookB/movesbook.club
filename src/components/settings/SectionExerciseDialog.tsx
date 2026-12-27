@@ -1109,6 +1109,32 @@ export default function SectionExerciseDialog({
                   />
                 </div>
               </div>
+              <div className="rounded-lg border border-orange-200 bg-orange-50/40 p-3">
+                <h6 className="mb-1 text-sm font-bold text-gray-800">
+                  Muscular area interested (print sheets)
+                </h6>
+                <p className="mb-3 text-xs text-gray-600">
+                  Anatomical diagram shown on gym print layouts (modalities with muscular area).
+                </p>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <ExercisePictureField
+                    label="Muscular area — Male"
+                    value={e.musclesInterestedImageMale || ''}
+                    onChange={(v) => onChange({ ...e, musclesInterestedImageMale: v })}
+                    urlLabel={ui('SectionExercise_PictureUrlLabel')}
+                    urlPlaceholder={ui('SectionExercise_ImageUrlPlaceholder')}
+                    localLabel={ui('SectionExercise_PictureLocalLabel')}
+                  />
+                  <ExercisePictureField
+                    label="Muscular area — Female"
+                    value={e.musclesInterestedImageFemale || ''}
+                    onChange={(v) => onChange({ ...e, musclesInterestedImageFemale: v })}
+                    urlLabel={ui('SectionExercise_PictureUrlLabel')}
+                    urlPlaceholder={ui('SectionExercise_ImageUrlPlaceholder')}
+                    localLabel={ui('SectionExercise_PictureLocalLabel')}
+                  />
+                </div>
+              </div>
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 <div className="rounded-lg border border-gray-200 bg-gray-50/50 p-3">
                   <label className="mb-1 block text-xs font-semibold text-gray-600">

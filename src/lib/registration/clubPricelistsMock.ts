@@ -67,18 +67,9 @@ export function getClubThirdPartyPricelist(deviceLabel?: string) {
 /** @deprecated Use getClubThirdPartyPricelist() — reads live super-admin settings. */
 export const CLUB_THIRD_PARTY_PRICELIST = getClubThirdPartyPricelist();
 
-export type ClubSharingRow = {
-  label: string;
-  freeUntil: number | string;
-  costEach: number | string;
-};
-
 export type ClubOthersVersionData = {
   key: 'base' | 'premium' | 'pro';
   label: string;
-  unlimitedLegend: string;
-  sharingHeader: string;
-  sharingRows: ClubSharingRow[];
   exceededDevice: number | string;
   exceededPrice: number | string;
   daysDuration: number;
@@ -86,7 +77,7 @@ export type ClubOthersVersionData = {
 
 export function getClubVersionSubscriptionRows(): ClubVersionSubscriptionRow[] {
   return getSubscriptionRowsByUserType('club')
-    .filter((row) => row.name)
+    .filter((row) => row.name && !row.isTemplate)
     .map((row) => ({
       id: row.id,
       code: row.code,
@@ -94,6 +85,11 @@ export function getClubVersionSubscriptionRows(): ClubVersionSubscriptionRow[] {
       price: row.price1,
     }));
 }
+
+export type ClubOptionalModuleRowWithInclusion = ClubOptionalModuleRow & {
+  /** Included free in the selected club version (basic / premium / pro). */
+  includedInVersion: boolean;
+};
 
 export function getClubOptionalModuleRows(lang: string): ClubOptionalModuleRow[] {
   const optional = getManagementSettingsData(lang).features.filter((f) => f.optionalEnabled);
@@ -108,18 +104,35 @@ export function getClubOptionalModuleRows(lang: string): ClubOptionalModuleRow[]
   return [{ id: 1, name: 'Test', priceNoLimit: 10, priceOneYear: 250 }];
 }
 
+/** Optional modules for a club version: disabled hidden; included → FREE; else purchasable. */
+export function getClubOptionalModuleRowsForVersion(
+  lang: string,
+  versionKey: 'basic' | 'premium' | 'pro' | null,
+): ClubOptionalModuleRowWithInclusion[] {
+  const optional = getManagementSettingsData(lang).features.filter((f) => f.optionalEnabled);
+  return optional.map((f) => {
+    const includedInVersion =
+      versionKey === 'basic'
+        ? Boolean(f.basic)
+        : versionKey === 'premium'
+          ? Boolean(f.premium)
+          : versionKey === 'pro'
+            ? Boolean(f.pro)
+            : false;
+    return {
+      id: f.id,
+      name: f.name,
+      priceNoLimit: f.priceNoLimit,
+      priceOneYear: f.priceOneYear,
+      includedInVersion,
+    };
+  });
+}
+
 export const CLUB_OTHERS_VERSIONS: ClubOthersVersionData[] = [
   {
     key: 'base',
     label: 'Version Base',
-    unlimitedLegend: '-2=Unlimited',
-    sharingHeader: 'Exceeded the free amounts',
-    sharingRows: [
-      { label: 'Coaches', freeUntil: 1, costEach: 40 },
-      { label: 'Teams', freeUntil: 1, costEach: 10 },
-      { label: 'Groups', freeUntil: 10, costEach: 20 },
-      { label: 'Other Clubs', freeUntil: 1, costEach: 30 },
-    ],
     exceededDevice: 2,
     exceededPrice: 15,
     daysDuration: 90,
@@ -127,14 +140,6 @@ export const CLUB_OTHERS_VERSIONS: ClubOthersVersionData[] = [
   {
     key: 'premium',
     label: 'Version Premium',
-    unlimitedLegend: '-1=Unlimited',
-    sharingHeader: 'Exceeded the free amounts',
-    sharingRows: [
-      { label: 'Coaches', freeUntil: 0, costEach: '' },
-      { label: 'Teams', freeUntil: 2, costEach: '' },
-      { label: 'Groups', freeUntil: -1, costEach: '' },
-      { label: 'Other Clubs', freeUntil: 2, costEach: '' },
-    ],
     exceededDevice: '',
     exceededPrice: '',
     daysDuration: 123,
@@ -142,14 +147,6 @@ export const CLUB_OTHERS_VERSIONS: ClubOthersVersionData[] = [
   {
     key: 'pro',
     label: 'Version Professional',
-    unlimitedLegend: '-1=Unlimited',
-    sharingHeader: 'Exceeded the free amounts',
-    sharingRows: [
-      { label: 'Coaches', freeUntil: 0, costEach: '' },
-      { label: 'Teams', freeUntil: 7, costEach: '' },
-      { label: 'Groups', freeUntil: 7, costEach: '' },
-      { label: 'Other Clubs', freeUntil: 4, costEach: '' },
-    ],
     exceededDevice: '',
     exceededPrice: '',
     daysDuration: 300,

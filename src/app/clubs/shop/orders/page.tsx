@@ -16,6 +16,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { shopFetch } from '@/lib/shop/browser';
 import ProductCountPopup from '@/components/club/products/ProductCountPopup';
 import ProcedurePagination from '@/components/procedures/ProcedurePagination';
+import { displaySellingNumber } from '@/lib/shop/sellingNumber';
 
 type OrderStatus = 'pending' | 'completed' | 'cancelled';
 type PaymentStatus = 'paid' | 'unpaid';
@@ -81,12 +82,12 @@ function MemberAvatar({ src, name }: { src?: string | null; name: string }) {
         src={src}
         alt=""
         onError={() => setFailed(true)}
-        className="h-8 w-8 shrink-0 rounded-full object-cover ring-1 ring-slate-200"
+        className="h-16 w-16 shrink-0 rounded-full object-cover ring-1 ring-slate-200"
       />
     );
   }
   return (
-    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-purple-100 text-xs font-semibold uppercase text-purple-700">
+    <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-purple-100 text-sm font-semibold uppercase text-purple-700">
       {(name || '?').trim().charAt(0) || '?'}
     </span>
   );
@@ -351,12 +352,13 @@ function OrdersPage() {
             <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
               <tr>
                 <th className="px-3 py-3 font-semibold">Date</th>
+                <th className="px-3 py-3 font-semibold">No. of order</th>
                 <th className="px-3 py-3 font-semibold">Performed by</th>
                 <th className="px-3 py-3 font-semibold">Sector</th>
                 <th className="px-3 py-3 font-semibold">Member</th>
                 <th className="px-3 py-3 font-semibold">No. of products</th>
+                <th className="px-3 py-3 font-semibold">1st product purchased</th>
                 <th className="px-3 py-3 font-semibold">Status</th>
-                <th className="px-3 py-3 font-semibold">1th product purchased</th>
                 <th className="px-3 py-3 font-semibold">Total cost</th>
                 <th className="px-3 py-3 font-semibold">Paid</th>
                 <th className="px-3 py-3 font-semibold">Rest</th>
@@ -369,7 +371,6 @@ function OrdersPage() {
                 const busy = updatingOrderId === order.id;
                 const productCount =
                   order.productCount ?? order.items.reduce((sum, item) => sum + item.quantity, 0);
-                const firstProduct = order.firstProduct || order.items[0]?.name || '-';
                 const total = order.total ?? order.subtotal ?? 0;
                 const paidAmount = order.paidAmount ?? (getPaymentStatus(order) === 'paid' ? total : 0);
                 const restAmount = order.restAmount ?? Math.max(0, total - paidAmount);
@@ -383,6 +384,9 @@ function OrdersPage() {
                     }
                   >
                     <td className="whitespace-nowrap px-3 py-3 text-slate-700">{formatDate(order.createdAt)}</td>
+                    <td className="whitespace-nowrap px-3 py-3 font-semibold tabular-nums text-slate-900">
+                      {displaySellingNumber(order.orderNumber) || order.orderNumber || '-'}
+                    </td>
                     <td className="whitespace-nowrap px-3 py-3 font-medium text-slate-800">
                       {order.performedBy || 'Operator'}
                     </td>
@@ -396,8 +400,15 @@ function OrdersPage() {
                     <td className="px-3 py-3 text-slate-700">
                       <ProductCountPopup
                         count={productCount}
-                        lines={order.items.map((item) => ({ name: item.name, quantity: item.quantity }))}
+                        lines={order.items.map((item) => ({
+                          name: item.name,
+                          quantity: item.quantity,
+                          price: item.price,
+                        }))}
                       />
+                    </td>
+                    <td className="max-w-[180px] truncate px-3 py-3 text-slate-700">
+                      {order.firstProduct || order.items[0]?.name || '-'}
                     </td>
                     <td className="whitespace-nowrap px-3 py-3">
                       <span
@@ -412,7 +423,6 @@ function OrdersPage() {
                         {getStatusLabel(order.status)}
                       </span>
                     </td>
-                    <td className="max-w-[180px] truncate px-3 py-3 text-slate-700">{firstProduct}</td>
                     <td className="whitespace-nowrap px-3 py-3 font-semibold text-slate-900">
                       {currency.format(Number(total) || 0)}
                     </td>

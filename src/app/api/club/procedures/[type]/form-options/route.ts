@@ -47,7 +47,10 @@ export async function GET(request: NextRequest, { params }: RouteContext) {
     }
 
     if (params.type === PROCEDURE_TYPE_CODES.MEMBER_CREDIT) {
-      const options = await fetchMemberCreditFormOptions(auth.ctx);
+      const options = await fetchMemberCreditFormOptions(
+        auth.ctx,
+        request.nextUrl.searchParams.get('recordId'),
+      );
       return NextResponse.json(options);
     }
 

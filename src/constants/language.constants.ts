@@ -172,6 +172,7 @@ export function sortLanguagesByOrder(
 export function filterLongTexts(keys: TranslationKey[]): TranslationKey[] {
   // Keep in sync with `KNOWN_LONG_TEXT_ENTRIES` in knownLongTextRegistry.ts
   const knownKeys = new Set([
+    'TacticalActionEditPitchHelp',
     'AutoProcessInfo',
     'InfoReps',
     'IdentificationDevicesInfo',

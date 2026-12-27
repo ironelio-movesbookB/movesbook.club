@@ -44,6 +44,24 @@ export async function DELETE(
 
     await prisma.teamMember.delete({ where: { id: existing.id } });
     await deleteMemberNotes({ clubMemberId: existing.id, store: 'team', all: true });
+
+    try {
+      const { syncStaffDetailsFromArchiveStatus } = await import(
+        '@/lib/club/clubStaffNotMemberSync'
+      );
+      const teamRow = await prisma.team.findFirst({
+        where: { id: teamId },
+        select: { name: true },
+      });
+      await syncStaffDetailsFromArchiveStatus(
+        { kind: 'team', id: teamId, name: teamRow?.name || '' },
+        athleteId,
+        null,
+      );
+    } catch {
+      /* staff sync is best-effort */
+    }
+
     return NextResponse.json({ success: true });
   } catch (e) {
     console.error('DELETE /api/teams/[teamId]/members/[memberId]:', e);

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import SponsorSlot, { useSponsorViews } from '@/components/club/sponsors/SponsorSlot';
 import {
   ArrowRight,
@@ -105,6 +105,20 @@ export default function PublicSitePage({ slug }: { slug: string }) {
   useEffect(() => {
     if (data?.org.name) document.title = data.org.name;
   }, [data?.org.name]);
+
+  // The sections exist only after the data has loaded, so the browser cannot jump to a link
+  // like /site/<slug>#sponsors by itself: scroll there once, when the page is first rendered.
+  const hashScrolled = useRef(false);
+  useEffect(() => {
+    if (!data || hashScrolled.current) return;
+    const id = decodeURIComponent(window.location.hash.slice(1));
+    if (!id) return;
+    const frame = window.requestAnimationFrame(() => {
+      hashScrolled.current = true;
+      document.getElementById(id)?.scrollIntoView();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [data]);
 
   const presentationViews = useMemo(
     () => (data?.sponsors ?? []).map((s) => ({ id: s.id, section: '' })),

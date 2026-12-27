@@ -260,9 +260,11 @@ export default function MemberDebtPaymentDetailPage() {
             description: values.description,
             payMode: values.payMode,
             paymentType: values.paymentType,
+            creditVoucherAmount: dist.creditVoucherAmount,
             taxDoc: values.taxDoc,
             operatorId: values.operatorId,
             operatorPassword: values.operatorPassword,
+            requireOperatorPassword: values.requireOperatorPassword,
             debtTotal: values.debtTotal,
             debtExpire: values.debtExpire,
             payWith: values.payWith,
@@ -280,9 +282,11 @@ export default function MemberDebtPaymentDetailPage() {
           description: values.description,
           payMode: values.payMode,
           paymentType: values.paymentType,
+          creditVoucherAmount: values.creditVoucherAmount,
           taxDoc: values.taxDoc,
           operatorId: values.operatorId,
           operatorPassword: values.operatorPassword,
+          requireOperatorPassword: values.requireOperatorPassword,
           debtTotal: values.debtTotal,
           debtExpire: values.debtExpire,
           payWith: values.payWith,
@@ -294,12 +298,7 @@ export default function MemberDebtPaymentDetailPage() {
         });
       }
       setSuccess('Payment saved.');
-      if (onCancel) {
-        // Wait a brief moment to show success message before closing
-        setTimeout(() => onCancel(), 1000);
-      } else {
-        await load();
-      }
+      setTimeout(() => router.push('/clubs/member_debt_dead_line'), 1000);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Payment failed');
     } finally {

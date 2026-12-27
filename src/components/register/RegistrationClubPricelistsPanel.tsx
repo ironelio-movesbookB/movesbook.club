@@ -4,14 +4,20 @@ import { useEffect, useState, type ReactNode } from 'react';
 import {
   CLUB_OTHERS_VERSIONS,
   getClubAccountPackRows,
-  getClubOptionalModuleRows,
+  getClubOptionalModuleRowsForVersion,
   getClubVersionSubscriptionRows,
   type ClubOthersVersionData,
 } from '@/lib/registration/clubPricelistsMock';
 import { getClubIdentificationCardsDisplay } from '@/lib/admin/clubIdentificationCardPricing';
 import ClubAccountPackPricingSections from '@/components/club/ClubAccountPackPricingSections';
 import ClubIdentificationCardPricingSections from '@/components/club/ClubIdentificationCardPricingSections';
-import { isPurchaseTabVisible } from '@/lib/admin/packageSettingsMock';
+import {
+  getDefaultRegistrationPurchaseTab,
+  isRegistrationPurchaseTabVisible,
+  reloadPackageSettingsFromStorage,
+  subscribePackageSettingsChanged,
+} from '@/lib/admin/packageSettingsMock';
+import { getRegistrationUiLabels } from '@/lib/registration/registrationUiLabels';
 
 export type ClubPricelistTab =
   | 'versions_features'
@@ -112,12 +118,15 @@ function OptionalModulesView({
   lang,
   selectedModuleIds,
   onToggleModule,
+  versionKey,
 }: {
   lang: string;
   selectedModuleIds: Set<number>;
   onToggleModule: (id: number) => void;
+  versionKey: 'basic' | 'premium' | 'pro' | null;
 }) {
-  const rows = getClubOptionalModuleRows(lang);
+  const labels = getRegistrationUiLabels(lang);
+  const rows = getClubOptionalModuleRowsForVersion(lang, versionKey);
 
   return (
     <div className="flex justify-center p-6">
@@ -141,29 +150,41 @@ function OptionalModulesView({
           {rows.map((row, index) => (
             <tr key={row.id} className="bg-[#ececec]">
               <td className="border border-gray-400 px-3 py-2 text-center">
-                <input
-                  type="checkbox"
-                  checked={selectedModuleIds.has(row.id)}
-                  onChange={() => onToggleModule(row.id)}
-                  className="h-4 w-4 cursor-pointer"
-                  aria-label={`Select ${row.name}`}
-                />
+                {row.includedInVersion ? (
+                  <span className="text-[10px] font-bold uppercase text-[#2e7d32]">{labels.free}</span>
+                ) : (
+                  <input
+                    type="checkbox"
+                    checked={selectedModuleIds.has(row.id)}
+                    onChange={() => onToggleModule(row.id)}
+                    className="h-4 w-4 cursor-pointer"
+                    aria-label={`Select ${row.name}`}
+                  />
+                )}
               </td>
               <td className="border border-gray-400 px-3 py-2 text-center">{index + 1}</td>
               <td className="border border-gray-400 px-3 py-2">{row.name}</td>
               <td className="border border-gray-400 px-3 py-2 text-center">
-                <input
-                  readOnly
-                  value={row.priceNoLimit}
-                  className="w-16 border border-gray-400 bg-white px-2 py-1 text-center text-sm"
-                />
+                {row.includedInVersion ? (
+                  <span className="font-bold uppercase text-[#2e7d32]">{labels.free}</span>
+                ) : (
+                  <input
+                    readOnly
+                    value={row.priceNoLimit}
+                    className="w-16 border border-gray-400 bg-white px-2 py-1 text-center text-sm"
+                  />
+                )}
               </td>
               <td className="border border-gray-400 px-3 py-2 text-center">
-                <input
-                  readOnly
-                  value={row.priceOneYear}
-                  className="w-16 border border-gray-400 bg-white px-2 py-1 text-center text-sm"
-                />
+                {row.includedInVersion ? (
+                  <span className="font-bold uppercase text-[#2e7d32]">{labels.free}</span>
+                ) : (
+                  <input
+                    readOnly
+                    value={row.priceOneYear}
+                    className="w-16 border border-gray-400 bg-white px-2 py-1 text-center text-sm"
+                  />
+                )}
               </td>
             </tr>
           ))}
@@ -177,7 +198,12 @@ const CLUB_VERSION_TO_OTHERS_KEY: Record<number, 'base' | 'premium' | 'pro'> = {
   15: 'base',
   16: 'premium',
   17: 'pro',
-  18: 'base',
+};
+
+const CLUB_VERSION_TO_OPTIONAL_KEY: Record<number, 'basic' | 'premium' | 'pro'> = {
+  15: 'basic',
+  16: 'premium',
+  17: 'pro',
 };
 
 function AccountPricelistView() {
@@ -191,16 +217,11 @@ function AccountPricelistView() {
 
 function IdentificationDevicesView({ lang }: { lang: string }) {
   const display = getClubIdentificationCardsDisplay();
-  const messageHtml = display.thirdPartyMessageByLang[lang] ?? display.thirdPartyMessageByLang.en ?? '';
+  void lang;
 
   return (
-    <div className="space-y-3 p-3 text-sm">
-      {display.thirdPartyMessageEnabled && messageHtml ? (
-        <div
-          className="prose prose-sm max-w-none rounded border border-gray-300 bg-white p-4 text-sm text-gray-800"
-          dangerouslySetInnerHTML={{ __html: messageHtml }}
-        />
-      ) : null}
+    <div className="space-y-3 p-3 text-sm [&_.text-lg]:text-2xl [&_input]:text-base [&_.font-bold]:text-[1.15em]">
+      {/* Top reference / third-party messages removed per product review feedback */}
       <ClubIdentificationCardPricingSections
         thirdPartyPricelists={display.thirdPartyPricelists}
         deviceSections={display.deviceSections}
@@ -212,52 +233,25 @@ function IdentificationDevicesView({ lang }: { lang: string }) {
   );
 }
 
-function OthersVersionPanel({ data }: { data: ClubOthersVersionData }) {
+function OthersVersionPanel({
+  data,
+  lang,
+}: {
+  data: ClubOthersVersionData;
+  lang: string;
+}) {
+  const labels = getRegistrationUiLabels(lang);
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 p-4">
-      <div className="border border-gray-400 bg-[#e8e8e8]">
-        <div className="bg-[#7a1f2e] px-3 py-2 text-white text-sm font-bold">Available sharing</div>
-        <div className="p-3">
-          <div className="mb-2 inline-block border border-gray-400 bg-white px-2 py-0.5 text-[10px]">
-            {data.unlimitedLegend}
-          </div>
-          <p className="mb-2 text-[10px] text-gray-700">
-            Assigned automatically according to the club version selected in Versions and features.
-          </p>
-          <div className="bg-[#337ab7] text-white text-xs font-bold px-2 py-1 mb-2">
-            {data.sharingHeader}
-          </div>
-          <p className="mb-2 text-[11px] font-semibold text-gray-800">
-            Yearly cost for each unit added enabled
-          </p>
-          <div className="space-y-1">
-            {data.sharingRows.map((row) => (
-              <div
-                key={row.label}
-                className="grid grid-cols-[110px_64px_24px_72px] items-center gap-2 text-xs"
-              >
-                <span className="font-medium">{row.label}</span>
-                <input
-                  readOnly
-                  value={row.freeUntil}
-                  className="border border-gray-400 bg-[#fffacd] px-1 py-1 text-center"
-                />
-                <span>€</span>
-                <span>{row.costEach !== '' ? row.costEach : '—'}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-
+    <div className="grid grid-cols-1 gap-4 p-4 lg:max-w-xl">
+      {/* Available sharing / Exceeded the free amounts removed — keep only Access Control costs */}
       <div className="border border-gray-400 bg-[#e8e8e8]">
         <div className="bg-[#337ab7] px-3 py-2 text-white text-sm font-bold">
-          Permission for management section
+          {labels.costAdditionalPermissions}
         </div>
-        <p className="border-b border-gray-300 px-4 py-2 text-[10px] text-gray-700">
-          Display only — cost to open the Management section from additional devices.
-        </p>
         <div className="p-4 space-y-3 text-sm">
+          <p className="text-xs font-semibold text-gray-800">
+            {labels.yearlyCostForEachUnitAdded}
+          </p>
           <div className="flex items-center gap-2">
             <span className="w-28 shrink-0">Exceeded the:</span>
             <input
@@ -286,7 +280,13 @@ function OthersVersionPanel({ data }: { data: ClubOthersVersionData }) {
   );
 }
 
-function OthersView({ selectedVersionId }: { selectedVersionId: number | null }) {
+function OthersView({
+  selectedVersionId,
+  lang,
+}: {
+  selectedVersionId: number | null;
+  lang: string;
+}) {
   const mappedKey = selectedVersionId ? CLUB_VERSION_TO_OTHERS_KEY[selectedVersionId] : null;
   const [versionTab, setVersionTab] = useState<'base' | 'premium' | 'pro'>(mappedKey ?? 'base');
 
@@ -319,7 +319,7 @@ function OthersView({ selectedVersionId }: { selectedVersionId: number | null })
           ))}
         </div>
       )}
-      <OthersVersionPanel data={active} />
+      <OthersVersionPanel data={active} lang={lang} />
     </div>
   );
 }
@@ -339,6 +339,34 @@ export default function RegistrationClubPricelistsPanel({
 }: RegistrationClubPricelistsPanelProps) {
   const [selectedVersionId, setSelectedVersionId] = useState<number | null>(null);
   const [selectedOptionalModules, setSelectedOptionalModules] = useState<Set<number>>(new Set());
+  const [visibilityTick, setVisibilityTick] = useState(0);
+
+  useEffect(() => {
+    reloadPackageSettingsFromStorage();
+    setVisibilityTick((tick) => tick + 1);
+    return subscribePackageSettingsChanged(() => {
+      reloadPackageSettingsFromStorage();
+      setVisibilityTick((tick) => tick + 1);
+    });
+  }, []);
+
+  const showAccountPricelist = isRegistrationPurchaseTabVisible('account_pricelist');
+  // Account pricelist content sits atop Versions when ON — never as its own sidebar item.
+  const sidebarTabs = CLUB_PRICELIST_TABS.filter(
+    (tab) =>
+      tab.key !== 'account_pricelist' && isRegistrationPurchaseTabVisible(tab.key),
+  );
+  void visibilityTick;
+
+  useEffect(() => {
+    const allowed =
+      activeSubTab === 'account_pricelist'
+        ? showAccountPricelist
+        : isRegistrationPurchaseTabVisible(activeSubTab);
+    if (!allowed) {
+      onSubTabChange(getDefaultRegistrationPurchaseTab() as ClubPricelistTab);
+    }
+  }, [activeSubTab, onSubTabChange, showAccountPricelist, visibilityTick]);
 
   const toggleOptionalModule = (id: number) => {
     setSelectedOptionalModules((prev) => {
@@ -349,14 +377,33 @@ export default function RegistrationClubPricelistsPanel({
     });
   };
 
+  const labels = getRegistrationUiLabels(lang);
+  const optionalVersionKey = selectedVersionId
+    ? CLUB_VERSION_TO_OPTIONAL_KEY[selectedVersionId] ?? null
+    : null;
+
   const renderContent = () => {
+    if (
+      activeSubTab !== 'versions_features' &&
+      activeSubTab !== 'account_pricelist' &&
+      !isRegistrationPurchaseTabVisible(activeSubTab)
+    ) {
+      return null;
+    }
+    if (activeSubTab === 'account_pricelist' && !showAccountPricelist) {
+      return null;
+    }
+
     switch (activeSubTab) {
       case 'versions_features':
         return (
-          <VersionsFeaturesView
-            selectedVersionId={selectedVersionId}
-            onSelectVersion={setSelectedVersionId}
-          />
+          <div className="space-y-4">
+            {showAccountPricelist ? <AccountPricelistView /> : null}
+            <VersionsFeaturesView
+              selectedVersionId={selectedVersionId}
+              onSelectVersion={setSelectedVersionId}
+            />
+          </div>
         );
       case 'optional_modules':
         return (
@@ -364,23 +411,32 @@ export default function RegistrationClubPricelistsPanel({
             lang={lang}
             selectedModuleIds={selectedOptionalModules}
             onToggleModule={toggleOptionalModule}
+            versionKey={optionalVersionKey}
           />
         );
       case 'account_pricelist':
-        return <AccountPricelistView />;
+        return showAccountPricelist ? <AccountPricelistView /> : null;
       case 'identification_devices':
         return <IdentificationDevicesView lang={lang} />;
       case 'others':
-        return <OthersView selectedVersionId={selectedVersionId} />;
+        return <OthersView selectedVersionId={selectedVersionId} lang={lang} />;
       default:
         return null;
     }
   };
 
+  const tabLabels: Record<ClubPricelistTab, string> = {
+    versions_features: labels.versionsAndFeatures,
+    optional_modules: labels.optionalModules,
+    account_pricelist: labels.accountPricelist,
+    identification_devices: labels.identificationDevices,
+    others: labels.others,
+  };
+
   return (
     <div className="flex h-full min-h-[320px] flex-col bg-[#eef6fc]">
       <div className="shrink-0 bg-[#7294c1] px-4 py-2.5 text-center text-sm font-bold text-white">
-        Club Pricelists
+        {labels.clubPricelists}
       </div>
 
       <div className="flex min-h-0 flex-1">
@@ -390,16 +446,16 @@ export default function RegistrationClubPricelistsPanel({
             onClick={onBack}
             className="w-full rounded border border-gray-400 bg-[#ddd] px-3 py-2 text-left text-xs font-bold text-gray-800 hover:bg-[#ccc]"
           >
-            Back
+            {labels.back}
           </button>
-          {CLUB_PRICELIST_TABS.filter((tab) => isPurchaseTabVisible(tab.key)).map((tab) => (
+          {sidebarTabs.map((tab) => (
             <PricelistTabButton
               key={tab.key}
               active={activeSubTab === tab.key}
               onClick={() => onSubTabChange(tab.key)}
               vertical
             >
-              {tab.label}
+              {tabLabels[tab.key]}
             </PricelistTabButton>
           ))}
         </div>

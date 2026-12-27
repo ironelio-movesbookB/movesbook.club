@@ -68,13 +68,8 @@ export const STATS_COLOR_PALETTES: StatsColorPalette[] = [
       clubs: '#2563eb',
       groups: '#4f46e5',
     },
-    versions: {
-      Trial: '#64748b',
-      Base: '#0d9488',
-      Premium: '#0284c7',
-      Professional: '#4338ca',
-      Other: '#94a3b8',
-    },
+    // Version colors stay official (Trial/Base/Premium/Professional) in every palette.
+    versions: { ...STATS_VERSION_COLORS },
     series: ['#0d9488', '#0891b2', '#0284c7', '#2563eb', '#4f46e5', '#6366f1', '#0e7490', '#1d4ed8'],
   },
   {
@@ -87,13 +82,7 @@ export const STATS_COLOR_PALETTES: StatsColorPalette[] = [
       clubs: '#b91c1c',
       groups: '#a16207',
     },
-    versions: {
-      Trial: '#78716c',
-      Base: '#c2410c',
-      Premium: '#ea580c',
-      Professional: '#9f1239',
-      Other: '#a8a29e',
-    },
+    versions: { ...STATS_VERSION_COLORS },
     series: ['#c2410c', '#ea580c', '#d97706', '#ca8a04', '#a16207', '#b91c1c', '#9a3412', '#78350f'],
   },
   {
@@ -106,13 +95,7 @@ export const STATS_COLOR_PALETTES: StatsColorPalette[] = [
       clubs: '#0d9488',
       groups: '#0f766e',
     },
-    versions: {
-      Trial: '#6b7280',
-      Base: '#15803d',
-      Premium: '#059669',
-      Professional: '#115e59',
-      Other: '#86efac',
-    },
+    versions: { ...STATS_VERSION_COLORS },
     series: ['#15803d', '#16a34a', '#059669', '#0d9488', '#0f766e', '#166534', '#047857', '#065f46'],
   },
   {
@@ -125,13 +108,7 @@ export const STATS_COLOR_PALETTES: StatsColorPalette[] = [
       clubs: '#0ea5e9',
       groups: '#94a3b8',
     },
-    versions: {
-      Trial: '#94a3b8',
-      Base: '#475569',
-      Premium: '#64748b',
-      Professional: '#0ea5e9',
-      Other: '#cbd5e1',
-    },
+    versions: { ...STATS_VERSION_COLORS },
     series: ['#334155', '#475569', '#64748b', '#0ea5e9', '#94a3b8', '#1e293b', '#38bdf8', '#cbd5e1'],
   },
 ];

@@ -42,6 +42,15 @@ export default function AthletesParentsArchive({ clubId, teamId }: Props) {
       if (teamId) q.set('teamId', teamId);
       else if (clubId) q.set('clubId', clubId);
       q.set('mode', mode);
+      if (mode === 'view') {
+        q.set('bare', '1');
+        window.open(
+          `/clubMembers/memberProfile/${encodeURIComponent(id)}?${q.toString()}`,
+          '_blank',
+          'noopener,noreferrer',
+        );
+        return;
+      }
       router.push(`/clubMembers/memberProfile/${encodeURIComponent(id)}?${q.toString()}`);
     },
     [clubId, router, teamId],
@@ -74,7 +83,7 @@ export default function AthletesParentsArchive({ clubId, teamId }: Props) {
       { key: 'kinship', header: 'Degree of kinship' },
       {
         key: 'member',
-        header: 'Member',
+        header: 'Parent of..',
         render: (value, row) => String(value || row.memberLabel || '-'),
       },
       {

@@ -18,7 +18,6 @@ import SharedNewsItemPreviewModal, {
   type SharedNewsPreviewPayload,
 } from '@/components/news/SharedNewsItemPreviewModal';
 import NewsFeedMetaLine from '@/components/news/NewsFeedMetaLine';
-import { useAuth } from '@/hooks/useAuth';
 
 type ClubSharedNewsPanelProps = {
   clubId: string;
@@ -29,15 +28,16 @@ type ClubSharedNewsPanelProps = {
 
 type GlobalKindFilter = 'all' | 'news' | 'ogp' | 'ogp-group';
 type SortMode = 'date-desc' | 'date-asc' | 'alpha-asc' | 'alpha-desc';
-/** Posted-by radio filter (empty = show all). */
-type PostedByFilter = '' | 'me' | 'admin-staff' | 'members' | 'movesbook' | 'my-country';
+/**
+ * Posted-by radio filter (empty = show all). Club feeds hold only posts by the club's
+ * staff & members, so there is no "posted by movesbook" / "posted by my country".
+ */
+type PostedByFilter = '' | 'me' | 'admin-staff' | 'members';
 
 const POSTED_BY_OPTIONS: { value: Exclude<PostedByFilter, ''>; label: string }[] = [
   { value: 'admin-staff', label: 'posted by admin & staff' },
   { value: 'me', label: 'posted by me' },
   { value: 'members', label: 'posted by members' },
-  { value: 'movesbook', label: 'posted by movesbook' },
-  { value: 'my-country', label: 'posted by my country' },
 ];
 
 const KIND_FILTER_OPTIONS: { value: GlobalKindFilter; label: string }[] = [
@@ -147,13 +147,11 @@ export default function ClubSharedNewsPanel({
   onClose,
 }: ClubSharedNewsPanelProps) {
   const router = useRouter();
-  const { user } = useAuth();
   const [items, setItems] = useState<ClubSharedFeedItem[]>([]);
   const [isClubAdmin, setIsClubAdmin] = useState(false);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [adminStaffUserIds, setAdminStaffUserIds] = useState<string[]>([]);
   const [memberUserIds, setMemberUserIds] = useState<string[]>([]);
-  const [movesbookUserIds, setMovesbookUserIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [removingKey, setRemovingKey] = useState<string | null>(null);
@@ -177,8 +175,6 @@ export default function ClubSharedNewsPanel({
     return ids;
   }, [adminStaffUserIds, isClubAdmin, currentUserId]);
   const memberIdSet = useMemo(() => new Set(memberUserIds), [memberUserIds]);
-  const movesbookIdSet = useMemo(() => new Set(movesbookUserIds), [movesbookUserIds]);
-  const currentUserCountry = (user?.country ?? '').trim().toLowerCase();
 
   /** OGP groups open the member list page; news/OGP open the preview modal. */
   const openPreview = useCallback(
@@ -216,16 +212,6 @@ export default function ClubSharedNewsPanel({
         const id = itemPosterUserId(item);
         return Boolean(id && memberIdSet.has(id));
       });
-    } else if (postedByFilter === 'movesbook') {
-      result = result.filter((item) => {
-        const id = itemPosterUserId(item);
-        return Boolean(id && movesbookIdSet.has(id));
-      });
-    } else if (postedByFilter === 'my-country') {
-      result = result.filter((item) => {
-        const creatorCountry = (item.creatorCountry ?? '').trim().toLowerCase();
-        return Boolean(currentUserCountry && creatorCountry && creatorCountry === currentUserCountry);
-      });
     }
 
     // Mirror Global News / Movesbook Global News expired/deleted filter behavior.
@@ -261,10 +247,8 @@ export default function ClubSharedNewsPanel({
     searchQuery,
     postedByFilter,
     currentUserId,
-    currentUserCountry,
     adminStaffIdSet,
     memberIdSet,
-    movesbookIdSet,
     excludeExpiredAndDeleted,
     showExpired,
     showDeleted,
@@ -306,21 +290,18 @@ export default function ClubSharedNewsPanel({
         currentUserId?: string;
         adminStaffUserIds?: string[];
         memberUserIds?: string[];
-        movesbookUserIds?: string[];
       };
       setItems(data.items ?? []);
       setIsClubAdmin(data.isClubAdmin === true);
       setCurrentUserId(data.currentUserId ?? null);
       setAdminStaffUserIds(data.adminStaffUserIds ?? []);
       setMemberUserIds(data.memberUserIds ?? []);
-      setMovesbookUserIds(data.movesbookUserIds ?? []);
     } catch {
       setError('Could not load shared news for this club.');
       setIsClubAdmin(false);
       setCurrentUserId(null);
       setAdminStaffUserIds([]);
       setMemberUserIds([]);
-      setMovesbookUserIds([]);
     } finally {
       setLoading(false);
     }

@@ -190,7 +190,11 @@ export default function ExpensePaymentDetailPage() {
   ): Promise<void> {
     if (!purchase) return;
     const newTotal = purchase.value + additionalAmount;
-    await client.updateRecord(id, { totalAmount: newTotal, adminPassword });
+    await client.updateRecord(id, {
+      totalAmount: newTotal,
+      adminPassword,
+      adjustInstallments: false,
+    });
     setPurchase((prev) =>
       prev
         ? { ...prev, value: newTotal, rest: prev.rest + additionalAmount }
@@ -222,9 +226,11 @@ export default function ExpensePaymentDetailPage() {
           description: values.description,
           payMode: values.payMode,
           paymentType: values.paymentType,
+          creditVoucherAmount: distribution.creditVoucherAmount,
           taxDoc: values.taxDoc,
           operatorId: values.operatorId,
           operatorPassword: values.operatorPassword,
+          requireOperatorPassword: values.requireOperatorPassword,
           debtTotal: values.debtTotal,
           debtExpire: values.debtExpire,
           payWith: values.payWith,

@@ -21,6 +21,8 @@ export type Member = {
   memberType?: string;
   Localcity?: string;
   localCity?: string;
+  /** Club credit ledger display key (archive Credits column). */
+  credits?: string | number;
   phone?: string;
   insertDate?: Date | string;
   /** Display-ready insert date (e.g. DD/MM/YYYY) when insertDate is kept as ISO for filters. */
@@ -32,6 +34,16 @@ export type Member = {
   memberLabel?: string;
   expirationDate?: Date | string;
   membershipEndDate?: Date | string;
+  /** Events expirations / Checkings documents — ISO date. */
+  eventDate?: string;
+  /** Events expirations — display (DD/MM/YYYY). */
+  eventDateDisplay?: string;
+  /** Document renewal receipt grid. */
+  receivedAt?: string;
+  memberName?: string;
+  documentType?: string;
+  fileUrl?: string | null;
+  verifiedAt?: string | null;
   /** ClubMember join-table id (for remove from club). */
   clubMemberId?: string;
 
@@ -44,6 +56,8 @@ export type Member = {
   /** Group of training id/label from Other details. */
   groupTrained?: string;
   groupTrainedId?: string;
+  /** Archive Groups this member belongs to (multi). */
+  groupIds?: string[];
   dateStart?: Date | string;
   dateEnd?: Date | string;
   membershipEnd?: Date | string;
@@ -80,10 +94,18 @@ export type Member = {
   deadlineNo?: string;
   /** Creation timestamp of a deadline — shows the time next to the expire date. */
   expireAt?: string;
+  /** Procedure record creation time — Archive of Deadlines default sort. */
+  createdAt?: string;
 
   // credit
   cost?: number;
   residual?: number;
+  section?: string;
+  date?: string;
+  dateIso?: string;
+  valueIn?: number;
+  currentVoucher?: number;
+  info?: string;
 
   // movement
   payMod?: string;
@@ -101,6 +123,19 @@ export type Member = {
   isDuplicate?: boolean;
   /** Archive of Payments: stored as "To be verified" and not confirmed yet (grey row). */
   toBeVerified?: boolean;
+  /** Real procedure_payments.id when the archive row id is prefixed (cash movements). */
+  paymentId?: string;
+  /** Money Transfer module summary (no photo) — click violet Pay mode to open full details. */
+  moneyTransfer?: {
+    senderName: string;
+    beneficiaryName: string;
+    iban: string;
+    bankName: string;
+    paymentDate: string;
+    croTrn: string;
+    causal: string;
+    hasPhoto: boolean;
+  };
   /** Later instances generated from a recurrent expense schedule (grey row). */
   isRecurringOccurrence?: boolean;
   /** Recurrent expense still planned and awaiting activation. */
@@ -119,6 +154,8 @@ export type Member = {
   /** Member account is a Coach (ID6) — status circle is half filled. */
   isCoach?: boolean;
   options?: React.ReactNode;
+  /** Receipts: opens the PDF. */
+  view?: React.ReactNode;
   edit?: React.ReactNode;
   cancel?: React.ReactNode;
   delete?: React.ReactNode;
@@ -131,7 +168,7 @@ export type Member = {
   direction?: string;
   source?: string;
   /** Product lines behind a selling row. Clicking the count opens this list. */
-  purchaseLines?: { name: string; quantity: number; productId?: string }[];
+  purchaseLines?: { name: string; quantity: number; productId?: string; price?: number }[];
 };
 
 export type Column = {

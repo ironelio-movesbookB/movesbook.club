@@ -6,7 +6,12 @@ import {
   loadOgpGroupViewer,
   loadOgpGroupViewerByUsername,
 } from '@/lib/ogpGroupVisibility';
-import { requireAuthWithUser, requireAuthForNews, getOrCreateUserForSuperAdmin } from '../auth';
+import {
+  requireAuthWithUser,
+  requireAuthForNews,
+  getOrCreateUserForSuperAdmin,
+  getSuperAdminCreatorIds,
+} from '../auth';
 import {
   anyClubRowIds,
   clubRowIds,
@@ -72,7 +77,9 @@ function mapGroupResponse(
     }>;
   },
   currentUserId: string,
-  superAdminEffectiveUserId: string | null
+  superAdminEffectiveUserId: string | null,
+  /** Ids that count as "Movesbook" (super admins + news system user), for the "posted by Movesbook" filter. */
+  superAdminCreatorIds: readonly string[] = [],
 ) {
   const sortedItems = [...g.items].sort(
     (a, b) => a.sortOrder - b.sortOrder || a.addedAt.getTime() - b.addedAt.getTime()
@@ -107,6 +114,8 @@ function mapGroupResponse(
     creatorName,
     creatorCountry: g.user?.country ?? null,
     createdByCurrentUser,
+    /** When true, group was created by a Super Admin account (same rule as single OGPs). */
+    createdBySuperAdmin: superAdminCreatorIds.includes(g.userId),
     customDescription: g.customDescription ?? first?.customDescription ?? null,
     coverImage: g.coverImage ?? null,
     deletedAt: g.deletedAt?.toISOString() ?? null,
@@ -159,6 +168,7 @@ export async function GET(request: NextRequest) {
   if (scope instanceof NextResponse) return scope;
 
   try {
+    const superAdminCreatorIds = await getSuperAdminCreatorIds();
     // Music for the club: this club's groups only, no audience filters (club members audience).
     if (scope.kind === 'club') {
       const ids = await clubRowIds('music_ogp_groups', scope.clubId);
@@ -175,7 +185,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json(
         await withGroupExtras(
           clubGroups.map((g) => ({
-            ...mapGroupResponse(g, currentUserId, superAdminEffectiveUserId),
+            ...mapGroupResponse(g, currentUserId, superAdminEffectiveUserId, superAdminCreatorIds),
             createdByCurrentUser: scope.canManage,
             clubId: scope.clubId,
           }))
@@ -217,7 +227,7 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json(
       await withGroupExtras(
-        groups.map((g) => mapGroupResponse(g, currentUserId, superAdminEffectiveUserId))
+        groups.map((g) => mapGroupResponse(g, currentUserId, superAdminEffectiveUserId, superAdminCreatorIds))
       )
     );
   } catch (e) {
@@ -242,6 +252,7 @@ export async function POST(request: NextRequest) {
   if (scope instanceof NextResponse) return scope;
 
   try {
+    const superAdminCreatorIds = await getSuperAdminCreatorIds();
     const body = await request.json();
     const name = typeof body.name === 'string' ? body.name.trim() : '';
     const topic = typeof body.topic === 'string' ? body.topic.trim() : '';
@@ -324,7 +335,7 @@ export async function POST(request: NextRequest) {
         {
           exists: true,
           message: `A group named "${name}" already exists. Confirm to add the selected OGP Music to it, or change the name.`,
-          group: mapGroupResponse(existing, userId, null),
+          group: mapGroupResponse(existing, userId, null, superAdminCreatorIds),
         },
         { status: 409 }
       );
@@ -367,7 +378,7 @@ export async function POST(request: NextRequest) {
         where: { id: existing.id },
         include: groupInclude,
       });
-      const [group] = await withGroupExtras([mapGroupResponse(updated, userId, null)]);
+      const [group] = await withGroupExtras([mapGroupResponse(updated, userId, null, superAdminCreatorIds)]);
       return NextResponse.json({ ok: true, merged: true, group });
     }
 
@@ -400,7 +411,7 @@ export async function POST(request: NextRequest) {
         ok: true,
         merged: false,
         group: {
-          ...mapGroupResponse(created, userId, null),
+          ...mapGroupResponse(created, userId, null, superAdminCreatorIds),
           isFavourite,
           genre,
           registrationType: MUSIC_GROUP_REGISTRATION_TYPE,

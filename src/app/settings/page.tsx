@@ -186,7 +186,7 @@ export default function SettingsPage() {
     : [
         { id: 'grid' as SettingsSection, label: t('settings_display_mode'), icon: Grid },
         { id: 'backgrounds' as SettingsSection, label: t('settings_backgrounds'), icon: Palette },
-        { id: 'tools' as SettingsSection, label: t('settings_tools'), icon: SettingsIcon },
+        { id: 'tools' as SettingsSection, label: 'Personal Tools', icon: SettingsIcon },
         { id: 'favourites' as SettingsSection, label: t('settings_favourites'), icon: Star },
         { id: 'mybest' as SettingsSection, label: t('settings_my_best'), icon: Trophy }
       ];

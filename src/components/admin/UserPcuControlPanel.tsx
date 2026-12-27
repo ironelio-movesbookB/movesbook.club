@@ -14,20 +14,21 @@ import AdminPcuDatePicker, {
   parseIsoDate,
   toIsoDate,
 } from '@/components/admin/AdminPcuDatePicker';
+import ClubPromocodesMonitor from '@/components/club/promocodes/ClubPromocodesMonitor';
+import ClubPromoteStatsPanel from '@/components/club/promocodes/ClubPromoteStatsPanel';
+import type { ClubPromoStatisticsResult } from '@/lib/club/promocodes/clubApiFetch';
 import NewsCategoriesMultiSelect from '@/components/admin/NewsCategoriesMultiSelect';
 import { useSuperAdminPassword } from '@/components/admin/SuperAdminPasswordModal';
 import { getAdminBearerToken } from '@/lib/admin/clientAdminAuth';
 import { resolvePublicImageUrl } from '@/lib/profileImageUrl';
 import {
   createNewsCategoriesState,
-  createVipCountriesState,
   PCU_AGENT_OPTIONS,
   PCU_OPERATOR_OPTIONS,
 } from '@/lib/admin/pcuAdminSettingsOptions';
 import {
   mergeNewsCategories,
   mergeRecordFlags,
-  mergeVipCountriesAllowed,
   type PcuSettings,
 } from '@/lib/admin/userPcuSettings';
 import { normalizePcuAlertDateToInput } from '@/lib/admin/userPcuAlertMsg';
@@ -83,6 +84,7 @@ import {
   type FavouritePriority,
   type ProfilePanelSettings,
 } from '@/lib/admin/userProfilePanelSettings';
+import type { SubscriptionEditData } from '@/types/adminSubscriptionSettings';
 const CKEditorComponent = dynamic(() => import('@/components/news/CKEditor'), {
   ssr: false,
   loading: () => (
@@ -103,6 +105,8 @@ const CLUB_EXTRA_TABS = [
   { id: 'cards', label: 'Cards Status' },
   { id: 'devices', label: 'Devices' },
   { id: 'posts', label: 'Delete posts' },
+  { id: 'promocode', label: 'Promocode' },
+  { id: 'promote', label: 'Promote the Club' },
 ] as const;
 
 type TopTabId = string;
@@ -283,6 +287,9 @@ export default function UserPcuControlPanel({
   const [activeTab, setActiveTab] = useState<TopTabId>(defaultActiveTab);
   const [profileSubTab, setProfileSubTab] = useState<'admin' | 'entity'>(defaultProfileSubTab);
   const [profileBarSection, setProfileBarSection] = useState<'members' | 'version'>('members');
+  const [promoteYear, setPromoteYear] = useState(() => new Date().getFullYear());
+  const [promoteStats, setPromoteStats] = useState<ClubPromoStatisticsResult | null>(null);
+  const [promoteStatsLoading, setPromoteStatsLoading] = useState(false);
 
   useEffect(() => {
     setProfileSubTab(defaultProfileSubTab);
@@ -394,10 +401,12 @@ export default function UserPcuControlPanel({
 
   // Admin's settings (single user / athlete) - VIP Settings selections
   const [vipEnabled, setVipEnabled] = useState(false);
+  const [vipDisplaySaving, setVipDisplaySaving] = useState(false);
+  const [vipDisplaySaveError, setVipDisplaySaveError] = useState('');
+  const [vipDisplaySaveSuccess, setVipDisplaySaveSuccess] = useState('');
   const [vipTypes, setVipTypes] = useState<Record<string, boolean>>({
     all: false,
     vipUsers: false,
-    vipsOfMySport: false,
     myClubsUsers: false,
     myTeamsUsers: false,
     athletes: false,
@@ -406,18 +415,7 @@ export default function UserPcuControlPanel({
     testimonials: false,
     populars: false,
     users: false,
-    lastLogged: false,
     ourClubs: false,
-  });
-  const [vipVisibleToUserTypes, setVipVisibleToUserTypes] = useState<Record<string, boolean>>({
-    all: false,
-    athlete: false,
-    coach: false,
-    team: false,
-    club: false,
-    group: false,
-    club_subadmin: false,
-    club_operator: false,
   });
   const [vipLanguagesAllowed, setVipLanguagesAllowed] = useState<Record<string, boolean>>({
     all: false,
@@ -432,16 +430,12 @@ export default function UserPcuControlPanel({
     Chinese: false,
     Arabic: false,
   });
-  const [vipCountriesAllowed, setVipCountriesAllowed] = useState<Record<string, boolean>>(() =>
-    createVipCountriesState(),
-  );
   const [newsCategoriesFollowed, setNewsCategoriesFollowed] = useState<Record<string, boolean>>(() =>
     createNewsCategoriesState(),
   );
   const [vipDuration, setVipDuration] = useState(() => isoToDdMmYyyy(new Date().toISOString().slice(0, 10)));
   const [vipAllowVisitorsProfile, setVipAllowVisitorsProfile] = useState(true);
   const [vipAllowVisitorsBiography, setVipAllowVisitorsBiography] = useState(true);
-  const [vipAllowVisitorsFriendship, setVipAllowVisitorsFriendship] = useState(true);
   const [vipAllowVisitorsMail, setVipAllowVisitorsMail] = useState(true);
 
   const [vipBannerImageFileName, setVipBannerImageFileName] = useState('No file chosen');
@@ -517,6 +511,12 @@ export default function UserPcuControlPanel({
   const [sharingTeams, setSharingTeams] = useState(true);
   const [sharingGroups, setSharingGroups] = useState(true);
   const [sharingOtherClubs, setSharingOtherClubs] = useState(true);
+  /** Max sharings (PCU version settings) — not creatable-companies. */
+  const [sharingCoachesLimit, setSharingCoachesLimit] = useState('1');
+  const [sharingTeamsLimit, setSharingTeamsLimit] = useState('1');
+  const [sharingGroupsLimit, setSharingGroupsLimit] = useState('10');
+  const [sharingOtherClubsLimit, setSharingOtherClubsLimit] = useState('1');
+  const versionSettingsDraftRef = useRef<SubscriptionEditData | null>(null);
 
   const [notifyAtExpiration, setNotifyAtExpiration] = useState(false);
   const [notifyBeforeDays, setNotifyBeforeDays] = useState('');
@@ -983,6 +983,10 @@ export default function UserPcuControlPanel({
         teams: sharingTeams,
         groups: sharingGroups,
         otherClubs: sharingOtherClubs,
+        coachesLimit: Number(sharingCoachesLimit),
+        teamsLimit: Number(sharingTeamsLimit),
+        groupsLimit: Number(sharingGroupsLimit),
+        otherClubsLimit: Number(sharingOtherClubsLimit),
       },
       ...buildExpirationFunctionsSlice({
         notifyAtExpiration,
@@ -1043,6 +1047,10 @@ export default function UserPcuControlPanel({
       sharingTeams,
       sharingGroups,
       sharingOtherClubs,
+      sharingCoachesLimit,
+      sharingTeamsLimit,
+      sharingGroupsLimit,
+      sharingOtherClubsLimit,
       notifyAtExpiration,
       notifyBeforeDays,
       notifyAfterDays,
@@ -1141,6 +1149,18 @@ export default function UserPcuControlPanel({
       setSharingTeams(Boolean(fn.sharing.teams));
       setSharingGroups(Boolean(fn.sharing.groups));
       setSharingOtherClubs(Boolean(fn.sharing.otherClubs));
+      if (fn.sharing.coachesLimit != null && Number.isFinite(Number(fn.sharing.coachesLimit))) {
+        setSharingCoachesLimit(String(fn.sharing.coachesLimit));
+      }
+      if (fn.sharing.teamsLimit != null && Number.isFinite(Number(fn.sharing.teamsLimit))) {
+        setSharingTeamsLimit(String(fn.sharing.teamsLimit));
+      }
+      if (fn.sharing.groupsLimit != null && Number.isFinite(Number(fn.sharing.groupsLimit))) {
+        setSharingGroupsLimit(String(fn.sharing.groupsLimit));
+      }
+      if (fn.sharing.otherClubsLimit != null && Number.isFinite(Number(fn.sharing.otherClubsLimit))) {
+        setSharingOtherClubsLimit(String(fn.sharing.otherClubsLimit));
+      }
     }
     applyExpirationFunctionsSlice(fn, {
       setNotifyAtExpiration,
@@ -1182,6 +1202,105 @@ export default function UserPcuControlPanel({
     }
   }, []);
 
+  const applySharingLimitsFromVersionSettings = useCallback((data: SubscriptionEditData) => {
+    versionSettingsDraftRef.current = data;
+    const s = data.settings;
+    const coach = s.coachSharing ?? { limit: 1, sharingEnabled: true };
+    const teams = s.teams ?? { limit: 1, sharingEnabled: true };
+    const groups = s.groups ?? { limit: 10, sharingEnabled: true };
+    const clubs = s.clubs ?? { limit: 1, sharingEnabled: true };
+    setSharingCoaches(Boolean(coach.sharingEnabled));
+    setSharingTeams(Boolean(teams.sharingEnabled));
+    setSharingGroups(Boolean(groups.sharingEnabled));
+    setSharingOtherClubs(Boolean(clubs.sharingEnabled));
+    setSharingCoachesLimit(String(Number.isFinite(Number(coach.limit)) ? coach.limit : 1));
+    setSharingTeamsLimit(String(Number.isFinite(Number(teams.limit)) ? teams.limit : 1));
+    setSharingGroupsLimit(String(Number.isFinite(Number(groups.limit)) ? groups.limit : 10));
+    setSharingOtherClubsLimit(String(Number.isFinite(Number(clubs.limit)) ? clubs.limit : 1));
+  }, []);
+
+  const loadVersionSharingLimits = useCallback(async () => {
+    try {
+      const token = getAdminBearerToken();
+      if (!token) return;
+      const res = await fetch(
+        `/api/admin/registered-users/${encodeURIComponent(user.userId)}/version-settings`,
+        { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' },
+      );
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || !body.versionSettings?.data) return;
+      applySharingLimitsFromVersionSettings(body.versionSettings.data as SubscriptionEditData);
+    } catch {
+      /* keep form defaults */
+    }
+  }, [user.userId, applySharingLimitsFromVersionSettings]);
+
+  const saveVersionSharingLimits = useCallback(async () => {
+    const token = getAdminBearerToken();
+    if (!token) throw new Error('Admin session not found. Please log in as admin.');
+    let draft = versionSettingsDraftRef.current;
+    if (!draft) {
+      const res = await fetch(
+        `/api/admin/registered-users/${encodeURIComponent(user.userId)}/version-settings`,
+        { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' },
+      );
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || !body.versionSettings?.data) {
+        throw new Error(body.error || 'Could not load version settings');
+      }
+      draft = body.versionSettings.data as SubscriptionEditData;
+    }
+    const parseLimit = (raw: string, fallback: number) => {
+      const n = Number(String(raw).trim());
+      return Number.isFinite(n) ? n : fallback;
+    };
+    const next: SubscriptionEditData = {
+      ...draft,
+      settings: {
+        ...draft.settings,
+        coachSharing: {
+          limit: parseLimit(sharingCoachesLimit, 1),
+          sharingEnabled: sharingCoaches,
+        },
+        teams: {
+          limit: parseLimit(sharingTeamsLimit, 1),
+          sharingEnabled: sharingTeams,
+        },
+        groups: {
+          limit: parseLimit(sharingGroupsLimit, 10),
+          sharingEnabled: sharingGroups,
+        },
+        clubs: {
+          limit: parseLimit(sharingOtherClubsLimit, 1),
+          sharingEnabled: sharingOtherClubs,
+        },
+      },
+    };
+    const saveRes = await fetch(
+      `/api/admin/registered-users/${encodeURIComponent(user.userId)}/version-settings`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ data: next }),
+      },
+    );
+    const saveBody = await saveRes.json().catch(() => ({}));
+    if (!saveRes.ok) throw new Error(saveBody.error || 'Failed to save sharing limits');
+    if (saveBody.versionSettings?.data) {
+      versionSettingsDraftRef.current = saveBody.versionSettings.data as SubscriptionEditData;
+    }
+  }, [
+    user.userId,
+    sharingCoaches,
+    sharingTeams,
+    sharingGroups,
+    sharingOtherClubs,
+    sharingCoachesLimit,
+    sharingTeamsLimit,
+    sharingGroupsLimit,
+    sharingOtherClubsLimit,
+  ]);
+
   const saveFunctionsSettings = async () => {
     setFunctionsSaving(true);
     setFunctionsSaveError('');
@@ -1189,6 +1308,7 @@ export default function UserPcuControlPanel({
     try {
       const token = getAdminBearerToken();
       if (!token) throw new Error('Admin session not found. Please log in as admin.');
+      await saveVersionSharingLimits();
       const res = await fetch(pcuSettingsEndpoint(user.userId, pcuEntityId), {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
@@ -1610,22 +1730,21 @@ export default function UserPcuControlPanel({
       }
       if (vip.priorityLevel) setVipPriorityLevel(vip.priorityLevel);
       setVipFavourite(Boolean(vip.favourite));
-      setVipEnabled(Boolean(vip.enabled));
-      if (vip.types) setVipTypes((prev) => mergeRecordFlags(prev, vip.types));
-      if (vip.visibleToUserTypes) {
-        setVipVisibleToUserTypes((prev) => mergeRecordFlags(prev, vip.visibleToUserTypes));
+      // Match showcase: missing `enabled` means active (legacy rows).
+      setVipEnabled(vip.enabled !== false);
+      if (vip.types) {
+        const cleanedTypes = { ...vip.types };
+        delete cleanedTypes.vipsOfMySport;
+        delete cleanedTypes.lastLogged;
+        setVipTypes((prev) => mergeRecordFlags(prev, cleanedTypes));
       }
       if (vip.languagesAllowed) {
         setVipLanguagesAllowed((prev) => mergeRecordFlags(prev, vip.languagesAllowed));
-      }
-      if (vip.countriesAllowed) {
-        setVipCountriesAllowed(mergeVipCountriesAllowed(vip.countriesAllowed));
       }
       if (vip.duration) setVipDuration(vip.duration);
       if (vip.allowVisitors) {
         setVipAllowVisitorsProfile(vip.allowVisitors.profile ?? true);
         setVipAllowVisitorsBiography(vip.allowVisitors.biography ?? true);
-        setVipAllowVisitorsFriendship(vip.allowVisitors.friendship ?? true);
         setVipAllowVisitorsMail(vip.allowVisitors.mail ?? true);
       }
     }
@@ -1653,7 +1772,38 @@ export default function UserPcuControlPanel({
     if (!initialPcuSettings || initialPcuHydratedRef.current) return;
     initialPcuHydratedRef.current = true;
     applyPcuSettingsToForm(initialPcuSettings);
-  }, [initialPcuSettings, applyPcuSettingsToForm]);
+    void loadVersionSharingLimits();
+  }, [initialPcuSettings, applyPcuSettingsToForm, loadVersionSharingLimits]);
+
+  useEffect(() => {
+    if (activeTab !== 'functions') return;
+    void loadVersionSharingLimits();
+  }, [activeTab, user.userId, loadVersionSharingLimits]);
+
+  useEffect(() => {
+    if (activeTab !== 'promote' || !pcuEntityId) return;
+    let cancelled = false;
+    setPromoteStatsLoading(true);
+    const token = getAdminBearerToken() || localStorage.getItem('token');
+    void fetch(
+      `/api/club/promocodes/statistics?year=${promoteYear}&clubId=${encodeURIComponent(pcuEntityId)}`,
+      { headers: token ? { Authorization: `Bearer ${token}` } : {} },
+    )
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Failed to load stats');
+        if (!cancelled) setPromoteStats(data as ClubPromoStatisticsResult);
+      })
+      .catch(() => {
+        if (!cancelled) setPromoteStats(null);
+      })
+      .finally(() => {
+        if (!cancelled) setPromoteStatsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, pcuEntityId, promoteYear]);
 
   const buildAdminSettingsPayload = useCallback(
     (): PcuSettings => ({
@@ -1706,15 +1856,20 @@ export default function UserPcuControlPanel({
         priorityLevel: vipPriorityLevel,
         favourite: vipFavourite,
         enabled: vipEnabled,
-        types: vipTypes,
-        visibleToUserTypes: vipVisibleToUserTypes,
+        types: {
+          ...vipTypes,
+          vipsOfMySport: false,
+          lastLogged: false,
+        },
+        // Homepage cannot know the visitor user type / country — leave unrestricted.
+        visibleToUserTypes: { all: true },
         languagesAllowed: vipLanguagesAllowed,
-        countriesAllowed: vipCountriesAllowed,
+        countriesAllowed: { all: true },
         duration: vipDuration,
         allowVisitors: {
           profile: vipAllowVisitorsProfile,
           biography: vipAllowVisitorsBiography,
-          friendship: vipAllowVisitorsFriendship,
+          friendship: false,
           mail: vipAllowVisitorsMail,
         },
       },
@@ -1767,15 +1922,42 @@ export default function UserPcuControlPanel({
       vipFavourite,
       vipEnabled,
       vipTypes,
-      vipVisibleToUserTypes,
       vipLanguagesAllowed,
-      vipCountriesAllowed,
       vipDuration,
       vipAllowVisitorsProfile,
       vipAllowVisitorsBiography,
-      vipAllowVisitorsFriendship,
       vipAllowVisitorsMail,
     ],
+  );
+
+  const persistVipDisplayEnabled = useCallback(
+    async (enabled: boolean) => {
+      setVipDisplaySaving(true);
+      setVipDisplaySaveError('');
+      setVipDisplaySaveSuccess('');
+      try {
+        const token = getAdminBearerToken();
+        if (!token) throw new Error('Admin session not found. Please log in as admin.');
+        const res = await fetch(pcuSettingsEndpoint(user.userId, pcuEntityId), {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify(withPcuEntityScope({ vip: { enabled } }, pcuEntityId)),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data?.error || 'Failed to save VIP display');
+        if (data.pcuSettings) {
+          loadedPcuSettingsRef.current = data.pcuSettings as PcuSettings;
+        }
+        setVipDisplaySaveSuccess('Display setting saved.');
+        window.setTimeout(() => setVipDisplaySaveSuccess(''), 2500);
+      } catch (e: unknown) {
+        setVipDisplaySaveError(e instanceof Error ? e.message : 'Failed to save VIP display');
+        setVipEnabled(!enabled);
+      } finally {
+        setVipDisplaySaving(false);
+      }
+    },
+    [user.userId, pcuEntityId],
   );
 
   const resetAdminSettingsForm = useCallback(() => {
@@ -2685,10 +2867,7 @@ export default function UserPcuControlPanel({
                           <ProfileField label="Name" value={user.firstName} />
                           <ProfileField label="Surname" value={user.surname} />
                           <ProfileField label="Email*" value={user.email} />
-                          <ProfileField label="Password*" value="••••••••" muted />
-                          <ProfileField label="Repeat*" value="••••••••" muted />
                           <SelectField label="Country" value={user.adminCountry || ''} options={ALL_COUNTRIES} />
-                          <ProfileField label="Geographical" value={user.geographical || ''} mono />
                           <SplitField
                             label="City"
                             leftValue={user.adminCity || user.city}
@@ -2736,8 +2915,6 @@ export default function UserPcuControlPanel({
                           <ProfileField label="Name" value={user.firstName} />
                           <ProfileField label="Surname" value={user.surname} />
                           <ProfileField label="Email*" value={user.email} />
-                          <ProfileField label="Password*" value="••••••••" muted />
-                          <ProfileField label="Repeat*" value="••••••••" muted />
                           <SelectField label="Country" value={user.adminCountry || ''} options={ALL_COUNTRIES} />
                           <SplitField
                             label="City"
@@ -2771,8 +2948,6 @@ export default function UserPcuControlPanel({
                           <ProfileField label="Username*" value={user.entityProfile.username} />
                           <ProfileField label="Official name" value={user.entityProfile.officialName} />
                           <ProfileField label="Email*" value={user.entityProfile.email} />
-                          <ProfileField label="Password*" value="••••••••" muted />
-                          <ProfileField label="Repeat*" value="••••••••" muted />
                           <SelectField
                             label="Country"
                             value={user.entityProfile.country}
@@ -2783,11 +2958,6 @@ export default function UserPcuControlPanel({
                             leftValue={user.entityProfile.location}
                             rightLabel="Zip Code"
                             rightValue={user.entityProfile.zipCode}
-                          />
-                          <ProfileField
-                            label="Geographical"
-                            value={user.entityProfile.geo}
-                            mono
                           />
                           <ProfileField label="Phone/cell" value={user.entityProfile.phone} />
                           <ProfileField label="Telegram" value={user.entityProfile.telegram} />
@@ -2826,8 +2996,6 @@ export default function UserPcuControlPanel({
                           <ProfileField label="Name" value={user.firstName} />
                           <ProfileField label="Surname" value={user.surname} />
                           <ProfileField label="Email*" value={user.email} />
-                          <ProfileField label="Password*" value="••••••••" muted />
-                          <ProfileField label="Repeat*" value="••••••••" muted />
                           <SelectField label="Country" value={user.country || ''} options={ALL_COUNTRIES} />
                           <SplitField
                             label="City"
@@ -3518,17 +3686,33 @@ export default function UserPcuControlPanel({
                         <div className="bg-slate-700 text-yellow-300 font-semibold px-4 py-2">VIP Settings</div>
                         <div className="p-4 bg-white">
                           <div className="flex items-center gap-4 text-sm mb-4">
-                            <ToggleNY value={vipEnabled} onChange={setVipEnabled} />
+                            <ToggleNY
+                              value={vipEnabled}
+                              onChange={(next) => {
+                                setVipEnabled(next);
+                                void persistVipDisplayEnabled(next);
+                              }}
+                            />
                             <div className="font-semibold">VIP Settings</div>
+                            {vipDisplaySaving ? (
+                              <span className="text-xs text-gray-500">Saving…</span>
+                            ) : null}
+                            {vipDisplaySaveError ? (
+                              <span className="text-xs text-red-700">{vipDisplaySaveError}</span>
+                            ) : null}
+                            {vipDisplaySaveSuccess ? (
+                              <span className="text-xs text-green-700">{vipDisplaySaveSuccess}</span>
+                            ) : null}
                           </div>
 
-                          <div className="text-sm text-center text-gray-600 mb-2">-put the user in this sections of the VIP banner</div>
-                          <div className="flex justify-center mb-6">
+                          <div className="text-sm text-left text-gray-600 mb-2">
+                            -put the user in this sections of the VIP banner
+                          </div>
+                          <div className="mb-6">
                             <div className="border border-gray-300 p-4 w-full max-w-sm text-sm">
                               {[
                                 ['all', 'select all vip type'],
                                 ['vipUsers', 'VIP users'],
-                                ['vipsOfMySport', "VIP's of My sport"],
                                 ['myClubsUsers', 'My Clubs users'],
                                 ['myTeamsUsers', 'My Teams users'],
                                 ['athletes', 'Athletes'],
@@ -3537,7 +3721,6 @@ export default function UserPcuControlPanel({
                                 ['testimonials', 'Testimonials'],
                                 ['populars', 'Populars'],
                                 ['users', 'Users'],
-                                ['lastLogged', 'Last logged'],
                                 ['ourClubs', 'Our Clubs'],
                               ].map(([k, label]) => (
                                 <label key={k} className="flex items-center gap-2">
@@ -3564,46 +3747,8 @@ export default function UserPcuControlPanel({
                             </div>
                           </div>
 
-                          <div className="grid grid-cols-1 md:grid-cols-[120px_1fr] gap-4 items-start">
-                            <div className="text-sm text-gray-700 pt-2">-Who can see him?</div>
-                            <div className="border border-gray-300 p-4 w-full max-w-sm text-sm">
-                              <div className="mb-2 text-center text-gray-700">Type of user</div>
-                              {[
-                                ['all', 'select all user type'],
-                                ['athlete', 'Athlete'],
-                                ['coach', 'Coach'],
-                                ['team', 'Team'],
-                                ['club', 'Club'],
-                                ['group', 'Group'],
-                                ['club_subadmin', 'Club_subadmin'],
-                                ['club_operator', 'Club_operator'],
-                              ].map(([k, label]) => (
-                                <label key={k} className="flex items-center gap-2">
-                                  <input
-                                    type="checkbox"
-                                    checked={!!vipVisibleToUserTypes[k]}
-                                    onChange={(e) => {
-                                      const checked = e.target.checked;
-                                      setVipVisibleToUserTypes((p) => {
-                                        if (k === 'all') {
-                                          const next: Record<string, boolean> = { ...p, all: checked };
-                                          for (const key of Object.keys(p)) {
-                                            if (key !== 'all') next[key] = checked;
-                                          }
-                                          return next;
-                                        }
-                                        return { ...p, [k]: checked, all: false };
-                                      });
-                                    }}
-                                  />
-                                  <span className={k === 'all' ? 'font-semibold' : ''}>{label}</span>
-                                </label>
-                              ))}
-                            </div>
-                          </div>
-
-                          <div className="grid grid-cols-1 md:grid-cols-[120px_1fr] gap-4 items-start mt-6">
-                            <div className="text-sm text-gray-700 pt-2">Language</div>
+                          <div className="mt-2">
+                            <div className="text-sm text-left text-gray-700 mb-2">Language</div>
                             <div className="border border-gray-300 p-4 w-full max-w-sm text-sm">
                               {Object.keys(vipLanguagesAllowed).map((k) => (
                                 <label key={k} className="flex items-center gap-2">
@@ -3630,45 +3775,10 @@ export default function UserPcuControlPanel({
                                 </label>
                               ))}
                             </div>
-                          </div>
-
-                          <div className="grid grid-cols-1 md:grid-cols-[120px_1fr] gap-4 items-start mt-6">
-                            <div className="text-sm text-gray-700 pt-2">Countries</div>
-                            <div className="border border-gray-300 p-4 w-full max-w-sm text-sm max-h-64 overflow-auto">
-                              <label className="flex items-center gap-2 mb-1 sticky top-0 bg-white py-1 border-b border-gray-200">
-                                <input
-                                  type="checkbox"
-                                  checked={!!vipCountriesAllowed.all}
-                                  onChange={(e) => {
-                                    const checked = e.target.checked;
-                                    setVipCountriesAllowed((p) => {
-                                      const next: Record<string, boolean> = { ...p, all: checked };
-                                      for (const c of ALL_COUNTRIES) {
-                                        next[c] = checked;
-                                      }
-                                      return next;
-                                    });
-                                  }}
-                                />
-                                <span className="font-semibold">select all countries</span>
-                              </label>
-                              {ALL_COUNTRIES.map((country) => (
-                                <label key={country} className="flex items-center gap-2">
-                                  <input
-                                    type="checkbox"
-                                    checked={!!vipCountriesAllowed[country]}
-                                    onChange={(e) =>
-                                      setVipCountriesAllowed((p) => ({
-                                        ...p,
-                                        [country]: e.target.checked,
-                                        all: false,
-                                      }))
-                                    }
-                                  />
-                                  <span>{country}</span>
-                                </label>
-                              ))}
-                            </div>
+                            <p className="mt-2 max-w-xl text-xs text-gray-500">
+                              User appears on the homepage banner when a selected language matches the
+                              language chosen at the top of the Movesbook main page.
+                            </p>
                           </div>
 
                           <div className="grid grid-cols-1 md:grid-cols-[120px_1fr] gap-4 items-center mt-4">
@@ -3679,28 +3789,56 @@ export default function UserPcuControlPanel({
                             />
                           </div>
 
-                          <div className="text-center text-sm mt-6">
+                          <div className="text-left text-sm mt-6">
                             What data of the VIP the user can see?
-                            <div className="text-xs text-red-700">(only s-admin and co-admins can use this function)</div>
+                            <div className="text-xs text-red-700">
+                              (only s-admin and co-admins can use this function)
+                            </div>
                           </div>
 
-                          <div className="mt-4 space-y-3 text-sm max-w-xl mx-auto">
+                          <div className="mt-4 space-y-3 text-sm max-w-xl">
                             <div className="flex items-center gap-4">
-                              <ToggleNY value={vipAllowVisitorsProfile} onChange={setVipAllowVisitorsProfile} />
+                              <ToggleNY
+                                value={vipAllowVisitorsProfile}
+                                onChange={setVipAllowVisitorsProfile}
+                              />
                               <span>Allow to my visitors to accede to my profile</span>
                             </div>
                             <div className="flex items-center gap-4">
-                              <ToggleNY value={vipAllowVisitorsBiography} onChange={setVipAllowVisitorsBiography} />
+                              <ToggleNY
+                                value={vipAllowVisitorsBiography}
+                                onChange={setVipAllowVisitorsBiography}
+                              />
                               <span>Allow to my visitors to open my biography</span>
                             </div>
-                            <div className="flex items-center gap-4">
-                              <ToggleNY value={vipAllowVisitorsFriendship} onChange={setVipAllowVisitorsFriendship} />
-                              <span>Allow to my visitors to the friendship</span>
+                            <div className="flex items-center gap-4 opacity-50">
+                              <ToggleNY value={false} onChange={() => undefined} />
+                              <span>
+                                Allow to my visitors to the friendship
+                                <span className="ml-2 text-xs text-gray-500">(not used for now)</span>
+                              </span>
                             </div>
                             <div className="flex items-center gap-4">
-                              <ToggleNY value={vipAllowVisitorsMail} onChange={setVipAllowVisitorsMail} />
+                              <ToggleNY
+                                value={vipAllowVisitorsMail}
+                                onChange={setVipAllowVisitorsMail}
+                              />
                               <span>Allow to my visitors to mail me</span>
                             </div>
+                          </div>
+
+                          <div className="mt-4 mb-2">
+                            <label className="inline-flex items-center gap-2 text-sm">
+                              <input
+                                type="checkbox"
+                                checked={vipShowInBanner}
+                                onChange={(e) => setVipShowInBanner(e.target.checked)}
+                              />
+                              Enable to display in the banner at main page
+                              <span className="text-xs text-gray-500">
+                                (USER BANNER uses photo for athletes/coaches, logo for teams/clubs)
+                              </span>
+                            </label>
                           </div>
 
                           <div className="mt-8 border border-gray-300">
@@ -3717,14 +3855,6 @@ export default function UserPcuControlPanel({
                                   />
                                   Enable to display in the reference list of users
                                 </label>
-                                <label className="inline-flex items-center gap-2">
-                                  <input
-                                    type="checkbox"
-                                    checked={vipShowInBanner}
-                                    onChange={(e) => setVipShowInBanner(e.target.checked)}
-                                  />
-                                  Enable to display in the banner at main page
-                                </label>
                                 <div className="flex items-center gap-2">
                                   <input
                                     type="checkbox"
@@ -3735,19 +3865,7 @@ export default function UserPcuControlPanel({
                                     value={vipUsername}
                                     onChange={(e) => setVipUsername(e.target.value)}
                                     className="px-2 py-1 border border-gray-300 flex-1"
-                                  />
-                                </div>
-                                <div className="flex items-center gap-2">
-                                  <input
-                                    type="checkbox"
-                                    checked={vipYoutubeEnabled}
-                                    onChange={(e) => setVipYoutubeEnabled(e.target.checked)}
-                                  />
-                                  <input
-                                    value={vipYoutubeUrl}
-                                    onChange={(e) => setVipYoutubeUrl(e.target.value)}
-                                    className="px-2 py-1 border border-gray-300 flex-1"
-                                    placeholder="YouTube URL"
+                                    placeholder="Display name"
                                   />
                                 </div>
                               </div>
@@ -3801,6 +3919,19 @@ export default function UserPcuControlPanel({
                               {vipBannerUploadError ? (
                                 <p className="mt-2 text-xs text-red-700">{vipBannerUploadError}</p>
                               ) : null}
+                              <div className="mt-3 flex items-center gap-2">
+                                <input
+                                  type="checkbox"
+                                  checked={vipYoutubeEnabled}
+                                  onChange={(e) => setVipYoutubeEnabled(e.target.checked)}
+                                />
+                                <input
+                                  value={vipYoutubeUrl}
+                                  onChange={(e) => setVipYoutubeUrl(e.target.value)}
+                                  className="px-2 py-1 border border-gray-300 flex-1"
+                                  placeholder="Optional link / YouTube URL"
+                                />
+                              </div>
                             </div>
                           </div>
 
@@ -3910,6 +4041,93 @@ export default function UserPcuControlPanel({
                   >
                     {functionsSaving ? 'Saving…' : 'Save'}
                   </button>
+                </div>
+
+                <div className="border-t border-gray-300">
+                  <div className="bg-red-900 text-white font-semibold px-4 py-2 text-sm">
+                    Available sharing
+                  </div>
+                  <div className="px-4 py-3 text-sm space-y-2">
+                    <p className="text-xs text-gray-600">
+                      Max sharings with each type (−1 = unlimited). Same limits as subscription
+                      version settings / Communities. Not the max companies creatable.
+                    </p>
+                    <ShareRow
+                      label="Coaches"
+                      checked={sharingCoaches}
+                      onChange={setSharingCoaches}
+                      limit={sharingCoachesLimit}
+                      onLimitChange={setSharingCoachesLimit}
+                    />
+                    <ShareRow
+                      label="Teams"
+                      checked={sharingTeams}
+                      onChange={setSharingTeams}
+                      limit={sharingTeamsLimit}
+                      onLimitChange={setSharingTeamsLimit}
+                    />
+                    <ShareRow
+                      label="Groups"
+                      checked={sharingGroups}
+                      onChange={setSharingGroups}
+                      limit={sharingGroupsLimit}
+                      onLimitChange={setSharingGroupsLimit}
+                    />
+                    <ShareRow
+                      label="Other Clubs"
+                      checked={sharingOtherClubs}
+                      onChange={setSharingOtherClubs}
+                      limit={sharingOtherClubsLimit}
+                      onLimitChange={setSharingOtherClubsLimit}
+                    />
+                    <div className="mt-3">
+                      <button
+                        type="button"
+                        disabled={functionsSaving}
+                        onClick={() => void saveFunctionsSettings()}
+                        className="px-6 py-1.5 bg-red-600 text-white font-semibold rounded disabled:opacity-60"
+                      >
+                        Proceed
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="border-t border-gray-300">
+                  <div className="bg-yellow-400 px-4 py-2 font-semibold text-sm">
+                    Terms of payment for the stock of Accounts
+                  </div>
+                  <div className="px-4 py-3 text-sm space-y-3">
+                    <div className="flex flex-wrap items-center gap-4">
+                      <div className="flex items-center gap-2">
+                        <span>Credit card</span>
+                        <label className="inline-flex items-center gap-1">
+                          <input type="radio" checked={termsCreditCard} onChange={() => setTermsCreditCard(true)} />
+                          Y
+                        </label>
+                        <label className="inline-flex items-center gap-1">
+                          <input type="radio" checked={!termsCreditCard} onChange={() => setTermsCreditCard(false)} />
+                          N
+                        </label>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span>Send money later and before of</span>
+                        <input
+                          value={termsSendMoneyDays}
+                          onChange={(e) => setTermsSendMoneyDays(e.target.value)}
+                          className="px-2 py-1 border border-gray-300 w-16"
+                        />
+                        <span>days</span>
+                        <label className="inline-flex items-center gap-1 ml-2">
+                          <input type="checkbox" checked={termsSendMoneyLater} onChange={(e) => setTermsSendMoneyLater(e.target.checked)} />
+                          Enable message
+                        </label>
+                      </div>
+                      <button type="button" className="ml-auto px-4 py-1.5 bg-gray-300 border border-gray-400 rounded">
+                        Upgrade
+                      </button>
+                    </div>
+                  </div>
                 </div>
 
                 <div className="bg-slate-700 text-white font-semibold px-4 py-2 text-sm">
@@ -4107,60 +4325,6 @@ export default function UserPcuControlPanel({
                         ))}
                       </tbody>
                     </table>
-                  </div>
-                </div>
-
-                <div className="border-t border-gray-300">
-                  <div className="bg-yellow-400 px-4 py-2 font-semibold text-sm">
-                    Terms of payment for the stock of Accounts
-                  </div>
-                  <div className="px-4 py-3 text-sm space-y-3">
-                    <div className="flex flex-wrap items-center gap-4">
-                      <div className="flex items-center gap-2">
-                        <span>Credit card</span>
-                        <label className="inline-flex items-center gap-1">
-                          <input type="radio" checked={termsCreditCard} onChange={() => setTermsCreditCard(true)} />
-                          Y
-                        </label>
-                        <label className="inline-flex items-center gap-1">
-                          <input type="radio" checked={!termsCreditCard} onChange={() => setTermsCreditCard(false)} />
-                          N
-                        </label>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span>Send money later and before of</span>
-                        <input
-                          value={termsSendMoneyDays}
-                          onChange={(e) => setTermsSendMoneyDays(e.target.value)}
-                          className="px-2 py-1 border border-gray-300 w-16"
-                        />
-                        <span>days</span>
-                        <label className="inline-flex items-center gap-1 ml-2">
-                          <input type="checkbox" checked={termsSendMoneyLater} onChange={(e) => setTermsSendMoneyLater(e.target.checked)} />
-                          Enable message
-                        </label>
-                      </div>
-                      <button type="button" className="ml-auto px-4 py-1.5 bg-gray-300 border border-gray-400 rounded">
-                        Upgrade
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="border-t border-gray-300">
-                  <div className="bg-red-900 text-white font-semibold px-4 py-2 text-sm">
-                    Available sharing
-                  </div>
-                  <div className="px-4 py-3 text-sm space-y-2">
-                    <ShareRow label="Coaches" checked={sharingCoaches} onChange={setSharingCoaches} />
-                    <ShareRow label="Teams" checked={sharingTeams} onChange={setSharingTeams} />
-                    <ShareRow label="Groups" checked={sharingGroups} onChange={setSharingGroups} />
-                    <ShareRow label="Other Clubs" checked={sharingOtherClubs} onChange={setSharingOtherClubs} />
-                    <div className="mt-3">
-                      <button type="button" className="px-6 py-1.5 bg-red-600 text-white font-semibold rounded">
-                        Proceed
-                      </button>
-                    </div>
                   </div>
                 </div>
 
@@ -5544,6 +5708,28 @@ export default function UserPcuControlPanel({
               </div>
             </div>
           </div>
+        ) : activeTab === 'promocode' ? (
+          <div className="p-4">
+            {pcuEntityId ? (
+              <ClubPromocodesMonitor clubId={pcuEntityId} />
+            ) : (
+              <p className="text-sm text-gray-600">Select a club entity to monitor promocodes.</p>
+            )}
+          </div>
+        ) : activeTab === 'promote' ? (
+          <div className="p-4">
+            <h3 className="text-base font-semibold text-gray-900 mb-3">Promote the Club — statistics</h3>
+            {pcuEntityId ? (
+              <ClubPromoteStatsPanel
+                data={promoteStats}
+                loading={promoteStatsLoading}
+                year={promoteYear}
+                onYearChange={setPromoteYear}
+              />
+            ) : (
+              <p className="text-sm text-gray-600">Select a club entity to view promote statistics.</p>
+            )}
+          </div>
         ) : activeTab === 'alert' ? (
           <div className="p-0">
             <div className="px-4 py-6 space-y-6">
@@ -5941,18 +6127,30 @@ function ShareRow({
   label,
   checked,
   onChange,
+  limit,
+  onLimitChange,
 }: {
   label: string;
   checked: boolean;
   onChange: (next: boolean) => void;
+  limit: string;
+  onLimitChange: (next: string) => void;
 }) {
   return (
-    <div className="flex items-center gap-3">
-      <div className="w-24">{label}</div>
+    <div className="flex flex-wrap items-center gap-3">
+      <div className="w-24 shrink-0">{label}</div>
       <label className="inline-flex items-center gap-2">
         <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
         Sharing with {label}
       </label>
+      <input
+        type="number"
+        value={limit}
+        onChange={(e) => onLimitChange(e.target.value)}
+        className="w-16 rounded border border-red-500 bg-white px-2 py-1 text-center text-sm"
+        title="Max sharings (−1 = unlimited)"
+        aria-label={`${label} sharing limit`}
+      />
     </div>
   );
 }

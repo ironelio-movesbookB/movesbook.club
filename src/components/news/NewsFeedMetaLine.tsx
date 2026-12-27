@@ -6,8 +6,16 @@ type NewsFeedMetaLineProps = {
   mode?: string | null;
   /** News: author. OGP: creator username. */
   postedBy?: string | null;
+  /** Creator's country (shown in red after "Posted by"). */
+  country?: string | null;
   className?: string;
 };
+
+/** "italy" / "ITALY" -> "Italy"; mixed-case values are kept as stored. */
+export function formatCountry(value: string): string {
+  if (value !== value.toLowerCase() && value !== value.toUpperCase()) return value;
+  return value.toLowerCase().replace(/(^|[\s-])(\S)/g, (_, sep: string, ch: string) => sep + ch.toUpperCase());
+}
 
 /**
  * Sector / Mode / Posted by metadata line used on Global News,
@@ -18,13 +26,15 @@ export default function NewsFeedMetaLine({
   sector,
   mode,
   postedBy,
+  country,
   className = '',
 }: NewsFeedMetaLineProps) {
   const sectorValue = sector?.trim() || null;
   const modeValue = kind === 'news' ? mode?.trim() || null : null;
   const postedByValue = postedBy?.trim() || null;
+  const countryValue = country?.trim() ? formatCountry(country.trim()) : null;
 
-  if (!sectorValue && !modeValue && !postedByValue) return null;
+  if (!sectorValue && !modeValue && !postedByValue && !countryValue) return null;
 
   return (
     <p
@@ -38,6 +48,9 @@ export default function NewsFeedMetaLine({
       ) : null}
       {postedByValue ? (
         <span className="italic text-blue-600">Posted by: {postedByValue}</span>
+      ) : null}
+      {countryValue ? (
+        <span className="font-medium text-red-600">Country {countryValue}</span>
       ) : null}
     </p>
   );

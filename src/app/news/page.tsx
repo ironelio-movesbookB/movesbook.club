@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import { X } from 'lucide-react';
 import ModernNavbar from '@/components/ModernNavbar';
 import AdvertisementCarousel from '@/components/AdvertisementCarousel';
@@ -14,7 +14,8 @@ import NewsTopicBar, { type NewsTopic, ALL_TOPICS, isDefaultTopic } from './comp
 import NewTopicModal from './components/NewTopicModal';
 import NewsTopicSortModal from './components/NewsTopicSortModal';
 import OGPForm from './components/OGPForm';
-import NewsArticlesList from './components/NewsArticlesList';
+import NewsArticlesList, { type ArticlePasted } from './components/NewsArticlesList';
+import { defaultSettings } from './components/NewsSettingModal';
 import NewsRightSidebar from './components/NewsRightSidebar';
 import { useDisplayLayoutOptions } from '@/hooks/useDisplayLayoutOptions';
 
@@ -48,6 +49,7 @@ export default function NewsPage() {
     removePastedArticle,
     updatePastedArticleSettings,
     updatePastedArticleTopic,
+    updatePastedArticle,
     saveOgpNewsGroup,
     removeOgpNewsGroup,
     updateOgpNewsGroup,
@@ -57,6 +59,8 @@ export default function NewsPage() {
   } = useNewsData();
   const [isExpanded, setIsExpanded] = useState(false);
   const [showOgpForm, setShowOgpForm] = useState(false);
+  /** OGP News being edited (pencil) — the Add article form opens prefilled with all its fields. */
+  const [editingArticle, setEditingArticle] = useState<ArticlePasted | null>(null);
   const [activeTopic, setActiveTopic] = useState<NewsTopic | null>(null);
   const prevLoading = useRef(true);
   const [showNewTopicModal, setShowNewTopicModal] = useState(false);
@@ -166,16 +170,34 @@ export default function NewsPage() {
     [updatePastedArticleTopic]
   );
 
+  const closeOgpForm = useCallback(() => {
+    setShowOgpForm(false);
+    setEditingArticle(null);
+  }, []);
+
+  const handleEditPasted = useCallback((article: ArticlePasted) => {
+    setEditingArticle(article);
+    setShowOgpForm(true);
+  }, []);
+
+  /** Real topics for the edit form's Topic select (no "All" pseudo-topic). */
+  const editTopicOptions = useMemo(() => topics.filter((t) => t !== ALL_TOPICS), [topics]);
+
   const handlePastedArticle = useCallback(
     async (data: Parameters<Parameters<typeof OGPForm>[0]['onPastedArticle']>[0]) => {
       try {
+        if (editingArticle) {
+          await updatePastedArticle(editingArticle.id, data);
+          closeOgpForm();
+          return;
+        }
         await addPastedArticle(data, activeTopic === ALL_TOPICS ? 'News' : (activeTopic ?? 'News'));
         setShowOgpForm(false);
       } catch (e) {
         console.error(e);
       }
     },
-    [activeTopic, addPastedArticle]
+    [activeTopic, addPastedArticle, editingArticle, updatePastedArticle, closeOgpForm]
   );
 
   const handleSaveTyped = useCallback(
@@ -273,7 +295,7 @@ export default function NewsPage() {
           {showOgpForm && (
             <div
               className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
-              onClick={() => setShowOgpForm(false)}
+              onClick={closeOgpForm}
               role="dialog"
               aria-modal="true"
               aria-labelledby="ogp-modal-title"
@@ -281,15 +303,15 @@ export default function NewsPage() {
               <div
                 className="bg-white rounded-xl shadow-xl max-w-3xl w-full max-h-[90vh] overflow-y-auto"
                 onClick={(e) => e.stopPropagation()}
-                onKeyDown={(e) => e.key === 'Escape' && setShowOgpForm(false)}
+                onKeyDown={(e) => e.key === 'Escape' && closeOgpForm()}
               >
-                <div className="flex justify-between items-center p-4 border-b border-gray-200 sticky top-0 bg-white rounded-t-xl">
+                <div className="flex justify-between items-center p-4 border-b border-gray-200 sticky top-0 z-10 bg-white rounded-t-xl">
                   <h2 id="ogp-modal-title" className="text-lg font-semibold text-gray-900">
-                    Add article
+                    {editingArticle ? 'Edit article' : 'Add article'}
                   </h2>
                   <button
                     type="button"
-                    onClick={() => setShowOgpForm(false)}
+                    onClick={closeOgpForm}
                     className="p-1 rounded-lg text-gray-500 hover:bg-gray-100 hover:text-gray-700 transition-colors"
                     aria-label="Close"
                   >
@@ -298,9 +320,30 @@ export default function NewsPage() {
                 </div>
                 <div className="p-6">
                   <OGPForm
+                    key={editingArticle?.id ?? 'new-news'}
+                    initialValues={
+                      editingArticle
+                        ? {
+                            url: editingArticle.url,
+                            description: editingArticle.customDescription ?? '',
+                            languageCode: editingArticle.languageCode ?? '',
+                            topic: editingArticle.topic ?? null,
+                            visibility: editingArticle.visibility ?? defaultSettings,
+                            og: {
+                              title: editingArticle.title,
+                              image: editingArticle.image,
+                              description: editingArticle.description,
+                              url: editingArticle.url,
+                              siteName: editingArticle.siteName,
+                              type: editingArticle.type,
+                            },
+                          }
+                        : null
+                    }
+                    topicOptions={editingArticle ? editTopicOptions : undefined}
                     onPastedArticle={handlePastedArticle}
-                    onSaveTyped={handleSaveTyped}
-                    onCancel={() => setShowOgpForm(false)}
+                    onSaveTyped={editingArticle ? undefined : handleSaveTyped}
+                    onCancel={closeOgpForm}
                   />
                 </div>
               </div>
@@ -319,7 +362,11 @@ export default function NewsPage() {
             currentUserCountry={user?.country ?? null}
             onUpdatePastedSettings={handleUpdatePastedSettings}
             onUpdatePastedTopic={handleUpdatePastedTopic}
-            onAddClick={() => setShowOgpForm((prev) => !prev)}
+            onEditPasted={handleEditPasted}
+            onAddClick={() => {
+              setEditingArticle(null);
+              setShowOgpForm((prev) => !prev);
+            }}
             addButtonDisabled={activeTopic === ALL_TOPICS}
             ogpNewsGroups={ogpNewsGroups}
             onSaveOgpNewsGroup={saveOgpNewsGroup}

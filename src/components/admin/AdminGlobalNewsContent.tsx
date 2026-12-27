@@ -16,6 +16,10 @@ import {
 import type { GlobalNewsFeedItem } from '@/lib/globalNewsAuth';
 import { resolveIsSuperAdminFromStorage } from '@/lib/panelSession';
 import NewsFeedMetaLine from '@/components/news/NewsFeedMetaLine';
+import SharedNewsItemPreviewModal, {
+  previewPayloadFromFeedItem,
+  type SharedNewsPreviewPayload,
+} from '@/components/news/SharedNewsItemPreviewModal';
 
 type GlobalKindFilter = 'all' | 'news' | 'ogp' | 'ogp-group';
 type SortMode = 'date-desc' | 'date-asc' | 'alpha-asc' | 'alpha-desc';
@@ -147,6 +151,8 @@ export default function AdminGlobalNewsContent({
   const [excludeExpiredAndDeleted, setExcludeExpiredAndDeleted] = useState(false);
   const [showExpired, setShowExpired] = useState(false);
   const [showDeleted, setShowDeleted] = useState(false);
+  /** Item shown in the preview popup (same popup as the OGP News / Movesbook News cards). */
+  const [preview, setPreview] = useState<SharedNewsPreviewPayload | null>(null);
 
   const movesbookIdSet = useMemo(() => new Set(movesbookUserIds), [movesbookUserIds]);
 
@@ -582,6 +588,19 @@ export default function AdminGlobalNewsContent({
                   </div>
 
                   <div className="min-w-0 flex-1">
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => setPreview(previewPayloadFromFeedItem(item))}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setPreview(previewPayloadFromFeedItem(item));
+                        }
+                      }}
+                      className="-m-1 cursor-pointer rounded-lg p-1 transition-colors hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500"
+                      aria-label={`Preview ${title}`}
+                    >
                     <div className="mb-1 flex flex-wrap items-center gap-2">
                       <span
                         className={`rounded px-2 py-0.5 text-xs font-semibold uppercase tracking-wide ${
@@ -620,7 +639,9 @@ export default function AdminGlobalNewsContent({
                       sector={item.kind === 'news' ? item.categoryName : item.topic}
                       mode={item.kind === 'news' ? item.method : null}
                       postedBy={item.kind === 'news' ? item.author : item.creatorUsername}
+                      country={item.creatorCountry}
                     />
+                    </div>
 
                     <div className="mt-3 flex flex-wrap items-center gap-3">
                       <Link
@@ -655,6 +676,8 @@ export default function AdminGlobalNewsContent({
           </ul>
         )}
       </div>
+
+      <SharedNewsItemPreviewModal item={preview} onClose={() => setPreview(null)} />
     </div>
   );
 }

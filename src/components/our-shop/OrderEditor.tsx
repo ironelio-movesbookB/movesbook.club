@@ -1,18 +1,30 @@
 
 'use client';
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { shopFetch } from '@/lib/shop/browser';
 import { ShopHeader } from '@/components/our-shop/pageChrome';
 import {
-  normalizePaymentTypeValue,
-  PAYMENT_TYPE_OPTIONS,
-  RECURRING_ONLY_PAY_MODES,
+  deskPaymentFormOptions,
+  EXTERNAL_VERIFY_METHODS,
+  normalizeDeskPayMode,
+  PAY_LINK_METHODS,
+  PAY_MODE_TONE_COLOR,
+  payModeLabel,
+  payModeTone,
 } from '@/lib/procedures/payModes';
+import PaymentLinkChannelModal, {
+  type PaymentLinkChannel,
+  type PaymentLinkResult,
+} from '@/components/club/PaymentLinkChannelModal';
+import { clubApiFetch } from '@/lib/club/servicePurchasesClient';
+import { PROCEDURE_TYPE_CODES } from '@/lib/procedures/types';
+import { useClubEnabledPaymentMethods } from '@/lib/club/useClubEnabledPaymentMethods';
 import {
   ArrowLeft,
+  Package,
   Save,
   Search,
   Trash2,
@@ -20,6 +32,8 @@ import {
   Receipt,
   User,
 } from 'lucide-react';
+import { resolvePublicImageUrl } from '@/lib/profileImageUrl';
+import { displaySellingNumber } from '@/lib/shop/sellingNumber';
 
 const inputClass =
   'w-full rounded-lg border border-gray-200 bg-white px-3.5 py-3 text-sm text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-purple-500 focus:ring-2 focus:ring-purple-100';
@@ -31,13 +45,29 @@ type Product = {
   name: string;
   unitPrice: number;
   quantity: number;
+  imageUrl?: string | null;
 };
 
 type CatalogProduct = {
   id: string;
   name: string;
   price: number;
+  imageUrl?: string | null;
 };
+
+function ProductThumb({ name, imageUrl }: { name: string; imageUrl?: string | null }) {
+  const src = resolvePublicImageUrl(imageUrl);
+  return (
+    <span className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-gray-200 bg-white">
+      {src ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={src} alt={name} className="h-full w-full object-cover" />
+      ) : (
+        <Package className="h-6 w-6 text-gray-400" aria-hidden />
+      )}
+    </span>
+  );
+}
 
 function Field({
   label,
@@ -63,9 +93,11 @@ function formatPrice(price: number) {
   return `€${price.toFixed(2)}`;
 }
 
-/** Order payment method as a Pay Mode of the payment form; on-site/online pick nothing. */
-function payModeOf(paymentMethod: string) {
-  return normalizePaymentTypeValue(paymentMethod.replace(/-/g, '_'));
+/** Pay ALL must archive with the method selected (Cash / Cheque / POS…), like Cheque already does. */
+function payAllArchiveMethod(paymentMethod: string) {
+  const mode = normalizeDeskPayMode(paymentMethod) || paymentMethod.replace(/-/g, '_').trim();
+  if (!mode || mode === 'pickup') return '';
+  return mode;
 }
 
 export default function OrderEditor({ orderId }: { orderId: string }) {
@@ -81,6 +113,7 @@ export default function OrderEditor({ orderId }: { orderId: string }) {
   const [paymentMethod, setPaymentMethod] = useState('pickup');
   const [discount, setDiscount] = useState('0.00');
   const [orderDate, setOrderDate] = useState('');
+  const [orderNumber, setOrderNumber] = useState('');
   const [customerName, setCustomerName] = useState('');
   const [firstName, setFirstName] = useState('');
   const [surname, setSurname] = useState('');
@@ -100,8 +133,31 @@ export default function OrderEditor({ orderId }: { orderId: string }) {
   const cancelled = savedStatus === 'cancelled';
   const [opening, setOpening] = useState(false);
   const [restAmount, setRestAmount] = useState(0);
+  const [paidAmount, setPaidAmount] = useState(0);
   const [payingAll, setPayingAll] = useState(false);
+  const [updatingTotals, setUpdatingTotals] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  const [memberUserId, setMemberUserId] = useState('');
+  const [linkModalOpen, setLinkModalOpen] = useState(false);
+  const [stripeEnabled, setStripeEnabled] = useState(false);
+  const enabledMethods = useClubEnabledPaymentMethods();
+  const paymentOptions = useMemo(
+    () =>
+      deskPaymentFormOptions({
+        enabledMethods,
+        stripeEnabled,
+        includeCollectOnSite: true,
+      }),
+    [enabledMethods, stripeEnabled],
+  );
+
+  useEffect(() => {
+    clubApiFetch<{ settings?: { stripeEnabled?: boolean } }>(
+      '/api/club/settings/member-payment-methods',
+    )
+      .then((data) => setStripeEnabled(Boolean(data.settings?.stripeEnabled)))
+      .catch(() => setStripeEnabled(false));
+  }, []);
 
   useEffect(() => {
     shopFetch('/api/club/shop/products')
@@ -123,23 +179,35 @@ export default function OrderEditor({ orderId }: { orderId: string }) {
           return;
         }
         setOrderProducts(
-          order.items.map((item: { productId: string; name: string; price: number; quantity: number }) => ({
-            id: item.productId || item.name,
-            name: item.name,
-            unitPrice: item.price,
-            quantity: item.quantity,
-          })),
+          order.items.map(
+            (item: {
+              productId: string;
+              name: string;
+              price: number;
+              quantity: number;
+              imageUrl?: string | null;
+            }) => ({
+              id: item.productId || item.name,
+              name: item.name,
+              unitPrice: item.price,
+              quantity: item.quantity,
+              imageUrl: item.imageUrl || null,
+            }),
+          ),
         );
         setOrderStatus(order.status);
         setSavedStatus(order.status);
         setPaid(Boolean(order.paid));
         setRestAmount(Number(order.restAmount) || 0);
+        setPaidAmount(Number(order.paidAmount) || 0);
         setProcedureRecordId(order.procedureRecordId || '');
         setSaleClubId(order.clubId || '');
         setPaymentMethod(order.paymentMethod || 'pickup');
         setDiscount(String(order.discount ?? 0));
         setOrderDate(order.orderDate || '');
+        setOrderNumber(displaySellingNumber(order.orderNumber) || String(order.orderNumber || ''));
         setCustomerName(order.customerName || '');
+        setMemberUserId(order.memberUserId || '');
         setReceiptNumber(order.receiptNumber || '');
         setInvoiceNumber(order.invoiceNumber || '');
         const party = order.customer;
@@ -158,6 +226,30 @@ export default function OrderEditor({ orderId }: { orderId: string }) {
       .catch(() => setError('Could not load the order.'));
   }, [orderId, reloadKey]);
 
+  // Fill product photos from the catalog when order lines have no imageUrl yet.
+  // Must re-run after the order loads (catalog alone is not enough — race with order fetch).
+  useEffect(() => {
+    if (catalog.length === 0 || orderProducts.length === 0) return;
+    if (orderProducts.every((product) => Boolean(product.imageUrl))) return;
+    setOrderProducts((current) => {
+      let changed = false;
+      const next = current.map((product) => {
+        if (product.imageUrl) return product;
+        const byId = catalog.find((item) => item.id === product.id);
+        const byName =
+          byId ||
+          catalog.find(
+            (item) => item.name.trim().toLowerCase() === product.name.trim().toLowerCase(),
+          );
+        const imageUrl = byId?.imageUrl || byName?.imageUrl || null;
+        if (!imageUrl) return product;
+        changed = true;
+        return { ...product, imageUrl };
+      });
+      return changed ? next : current;
+    });
+  }, [catalog, orderProducts]);
+
   async function saveOrder() {
     if (await persistOrder()) router.push('/clubs/shop/orders');
   }
@@ -170,37 +262,99 @@ export default function OrderEditor({ orderId }: { orderId: string }) {
     if (!saved) return;
     const params = new URLSearchParams({ type: 'product_sale' });
     if (saleClubId) params.set('clubId', saleClubId);
-    const payMode = payModeOf(paymentMethod);
+    const payMode = normalizeDeskPayMode(paymentMethod);
     if (payMode) params.set('payMode', payMode);
     router.push(`/clubs/payment_detail/${encodeURIComponent(procedureRecordId)}?${params.toString()}`);
   }
 
+  function orderLinesLookIncomplete() {
+    return orderProducts.some(
+      (product) => !product.id || product.id === product.name || product.unitPrice < 0 || product.quantity <= 0,
+    );
+  }
+
   async function payAll() {
-    if (!payModeOf(paymentMethod)) {
+    const mode = normalizeDeskPayMode(paymentMethod) || paymentMethod.replace(/-/g, '_').trim();
+    if (!mode || mode === 'pickup') {
       setError('Select the payment method used, then press Pay ALL now.');
       return;
     }
-    if (!window.confirm(`Pay the whole rest of ${formatPrice(restAmount)} now?`)) return;
+    const tone = payModeTone(mode);
+    const needsSendLink =
+      tone === 'link' ||
+      tone === 'external' ||
+      PAY_LINK_METHODS.includes(mode) ||
+      EXTERNAL_VERIFY_METHODS.includes(mode) ||
+      mode === 'stripe' ||
+      mode === 'paypal' ||
+      mode === 'debit_card' ||
+      mode === 'credit_card';
+
+    // Red / blue (Debit, PayPal, STRIPE, Bank transfer…): never archive yet —
+    // operator must pick Mail / Telegram / WhatsApp first.
+    if (needsSendLink) {
+      if (!procedureRecordId) {
+        setError('This selling has no deadline yet.');
+        return;
+      }
+      if (!memberUserId) {
+        setError(
+          'This order has no member linked, so a payment link cannot be sent. Open the payment form or assign a member first.',
+        );
+        return;
+      }
+      if (orderLinesLookIncomplete()) {
+        setError(
+          'Cannot open the send-link popup: one or more products on this order are incomplete (missing catalog product id). Fix the order lines first, then try Pay ALL again.',
+        );
+        return;
+      }
+      // Full save must succeed — same rule as black Pay ALL — before the channel popup.
+      // If products are invalid, persistOrder sets a visible error and we do not open the popup.
+      const savedLink = await persistOrder();
+      if (!savedLink) {
+        setError((current) =>
+          current
+            ? `${current} — send-link popup was not opened until the order can be saved.`
+            : 'Cannot open the send-link popup because the order could not be saved. Check the products on this order, then try again.',
+        );
+        return;
+      }
+      if (!(savedLink.restAmount > 0)) {
+        setError('Nothing is left to pay on this order.');
+        return;
+      }
+      setMessage('');
+      setLinkModalOpen(true);
+      return;
+    }
+
     setPayingAll(true);
     try {
-      if (!(await persistOrder())) return;
+      const saved = await persistOrder();
+      if (!saved) return;
+      if (!(saved.restAmount > 0)) {
+        setError('Nothing is left to pay on this order.');
+        return;
+      }
+      if (!window.confirm(`Pay the whole rest of ${formatPrice(saved.restAmount)} now?`)) return;
       const response = await shopFetch(`/api/club/shop/orders/${encodeURIComponent(orderId)}/pay-all`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ paymentMethod }),
+        body: JSON.stringify({ paymentMethod: payAllArchiveMethod(paymentMethod) || mode }),
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {
         setError(data.error || 'Could not pay this order.');
         return;
       }
-      const paidText = `Paid ${formatPrice(Number(data.paid) || 0)}.`;
+      const paidText = `Paid ${formatPrice(Number(data.paid) || 0)} (${payModeLabel(String(data.payMode || mode))}).`;
       setMessage(
-        data.invoice === 'on_confirm'
-          ? `${paidText} The payment is "To be verified": the invoice is emailed once it is confirmed in the Archive of Payments.`
-          : data.emailedTo
-            ? `${paidText} Invoice ${data.invoiceNumber} emailed to ${data.emailedTo}.`
-            : `${paidText} Invoice ${data.invoiceNumber ?? ''} created, but it was not emailed: this order has no email address.`,
+        data.emailedTo
+          ? `${paidText} Invoice ${data.invoiceNumber} emailed to ${data.emailedTo}.`
+          : data.invoiceNumber
+            ? `${paidText} Invoice ${data.invoiceNumber} created, but it was not emailed: this order has no email address.`
+            : `${paidText}`,
       );
       setReloadKey((key) => key + 1);
     } finally {
@@ -208,9 +362,40 @@ export default function OrderEditor({ orderId }: { orderId: string }) {
     }
   }
 
-  async function persistOrder() {
+  async function sendPayAllLink(channel: PaymentLinkChannel, email: string): Promise<PaymentLinkResult> {
+    const mode = normalizeDeskPayMode(paymentMethod) || paymentMethod;
+    // Prefer the latest saved rest (state refreshed by persistOrder / Update).
+    const amount = restAmount;
+    return clubApiFetch<PaymentLinkResult>('/api/club/member-online-payments', {
+      method: 'POST',
+      body: JSON.stringify({
+        memberUserId,
+        amountEur: amount,
+        description: `Shop order · ${customerName || 'Customer'}`.slice(0, 255),
+        payMode: mode,
+        procedureType: PROCEDURE_TYPE_CODES.PRODUCT_SALE,
+        lines: [{ recordId: procedureRecordId, amount }],
+        channel,
+        email,
+      }),
+    });
+  }
+
+  async function persistOrder(): Promise<false | { restAmount: number }> {
     setError('');
     setMessage('');
+    const nextDiscount = Math.max(0, Number(discount) || 0);
+    const nextSubtotal = orderProducts.reduce(
+      (total, product) => total + product.unitPrice * product.quantity,
+      0,
+    );
+    const nextTotal = Math.max(0, nextSubtotal - nextDiscount);
+    if (nextTotal + 0.005 < paidAmount) {
+      setError(
+        `Discount too high: total cannot be less than the amount already paid (${formatPrice(paidAmount)}).`,
+      );
+      return false;
+    }
     const response = await shopFetch('/api/club/shop/orders', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -243,7 +428,50 @@ export default function OrderEditor({ orderId }: { orderId: string }) {
       setError(data.error || 'Could not save the order.');
       return false;
     }
-    return true;
+    // Keep Pay ALL / rest in sync with the saved deadline (Archives of Orders + Deadlines).
+    const order = data.order as
+      | {
+          restAmount?: number;
+          paidAmount?: number;
+          paid?: boolean;
+          status?: string;
+          discount?: number;
+          receiptNumber?: string | null;
+          invoiceNumber?: string | null;
+          procedureRecordId?: string | null;
+        }
+      | undefined;
+    const nextRest = Number(order?.restAmount) || 0;
+    if (order) {
+      setRestAmount(nextRest);
+      if (order.paidAmount != null) setPaidAmount(Number(order.paidAmount) || 0);
+      setPaid(Boolean(order.paid));
+      if (order.status) {
+        setOrderStatus(order.status);
+        setSavedStatus(order.status);
+      }
+      if (order.discount != null) setDiscount(String(order.discount));
+      if (order.receiptNumber != null) setReceiptNumber(order.receiptNumber || '');
+      if (order.invoiceNumber != null) setInvoiceNumber(order.invoiceNumber || '');
+      if (order.procedureRecordId) setProcedureRecordId(order.procedureRecordId);
+    }
+    return { restAmount: nextRest };
+  }
+
+  /** Save lines/total to the deadline, then refresh Pay ALL now (€ rest). */
+  async function updateOrderTotals() {
+    if (linesLocked) return;
+    setUpdatingTotals(true);
+    try {
+      const saved = await persistOrder();
+      if (saved) {
+        setMessage(
+          `Total updated. Pay ALL now shows ${formatPrice(saved.restAmount)} (rest due). Order and deadline archives were updated.`,
+        );
+      }
+    } finally {
+      setUpdatingTotals(false);
+    }
   }
 
   async function issue(kind: 'receipt' | 'invoice') {
@@ -281,6 +509,8 @@ export default function OrderEditor({ orderId }: { orderId: string }) {
 
   const discountAmount = Math.max(0, Number(discount) || 0);
   const totalPrice = Math.max(0, subtotal - discountAmount);
+  const maxDiscount = Math.max(0, Math.round((subtotal - paidAmount) * 100) / 100);
+  const discountTooHigh = totalPrice + 0.005 < paidAmount;
 
   const updateQuantity = (id: string, quantity: number) => {
     setOrderProducts((current) =>
@@ -318,7 +548,13 @@ export default function OrderEditor({ orderId }: { orderId: string }) {
       }
       return [
         ...current,
-        { id: product.id, name: product.name, unitPrice: product.price, quantity: 1 },
+        {
+          id: product.id,
+          name: product.name,
+          unitPrice: product.price,
+          quantity: 1,
+          imageUrl: product.imageUrl || null,
+        },
       ];
     });
     setProductSearch('');
@@ -365,7 +601,7 @@ export default function OrderEditor({ orderId }: { orderId: string }) {
 
         <div className="min-w-0 lg:col-span-2">
           <div className="space-y-6 rounded-xl border border-gray-100 bg-white p-5 shadow-sm sm:p-7">
-            <Field label="Select product">
+            <Field label="Select product and add products">
               <div className="relative">
                 <Search
                   size={18}
@@ -390,10 +626,11 @@ export default function OrderEditor({ orderId }: { orderId: string }) {
                       key={product.id}
                       type="button"
                       onClick={() => addProduct(product)}
-                      className="flex w-full items-center justify-between px-3 py-2 text-left text-sm hover:bg-purple-50"
+                      className="flex w-full items-center gap-3 px-3 py-2 text-left text-sm hover:bg-purple-50"
                     >
-                      <span>{product.name}</span>
-                      <span className="text-gray-500">{formatPrice(product.price)}</span>
+                      <ProductThumb name={product.name} imageUrl={product.imageUrl} />
+                      <span className="min-w-0 flex-1 truncate">{product.name}</span>
+                      <span className="shrink-0 text-gray-500">{formatPrice(product.price)}</span>
                     </button>
                   ))}
                 </div>
@@ -415,14 +652,33 @@ export default function OrderEditor({ orderId }: { orderId: string }) {
                 {orderProducts.map((product) => (
                   <div
                     key={product.id}
-                    className="flex min-w-0 items-center gap-3 rounded-xl border border-gray-200 bg-white p-3 sm:gap-4"
+                    className="flex min-w-0 items-center gap-3 rounded-xl border border-gray-200 p-3 sm:gap-4"
+                    style={{ backgroundColor: 'rgb(255, 255, 200)' }}
                   >
-                    <div className="w-[76px] shrink-0 sm:w-24">
+                    <ProductThumb name={product.name} imageUrl={product.imageUrl} />
+
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium text-gray-800">
+                        {product.name}
+                      </p>
+                      <p className="mt-1 text-xs text-gray-500">
+                        {formatPrice(product.unitPrice)} per unit
+                      </p>
+                    </div>
+
+                    <div className="w-[90px] shrink-0 text-right sm:w-28">
+                      <p className="text-xs text-gray-500">Line total</p>
+                      <p className="mt-1 text-sm font-semibold tabular-nums text-gray-900">
+                        {formatPrice(product.unitPrice * product.quantity)}
+                      </p>
+                    </div>
+
+                    <div className="w-[72px] shrink-0 sm:w-20">
                       <label
                         htmlFor={`quantity-${product.id}`}
-                        className="mb-1 block text-xs text-gray-500"
+                        className="mb-1 block text-center text-xs font-semibold uppercase tracking-wide text-gray-500"
                       >
-                        Quantity
+                        Qt
                       </label>
                       <input
                         id={`quantity-${product.id}`}
@@ -447,32 +703,25 @@ export default function OrderEditor({ orderId }: { orderId: string }) {
                       />
                     </div>
 
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium text-gray-800">
-                        {product.name}
-                      </p>
-                      <p className="mt-1 text-xs text-gray-500">
-                        {formatPrice(product.unitPrice)} per unit
-                      </p>
+                    <div className="flex shrink-0 flex-col items-center">
+                      {/* Same label height as Qt so the trash lines up with the quantity input. */}
+                      <span
+                        className="mb-1 block text-center text-xs font-semibold uppercase tracking-wide text-transparent"
+                        aria-hidden
+                      >
+                        Qt
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => removeProduct(product.id)}
+                        disabled={linesLocked}
+                        aria-label={`Remove ${product.name}`}
+                        title={`Remove ${product.name}`}
+                        className="flex h-[42px] w-9 items-center justify-center rounded-lg border border-red-200 bg-white text-red-600 transition hover:bg-red-50 disabled:opacity-50"
+                      >
+                        <Trash2 size={16} />
+                      </button>
                     </div>
-
-                    <div className="w-[90px] shrink-0 text-right sm:w-28">
-                      <p className="text-xs text-gray-500">Line total</p>
-                      <p className="mt-1 text-sm font-semibold tabular-nums text-gray-900">
-                        {formatPrice(product.unitPrice * product.quantity)}
-                      </p>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => removeProduct(product.id)}
-                      disabled={linesLocked}
-                      aria-label={`Remove ${product.name}`}
-                      title={`Remove ${product.name}`}
-                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-red-200 bg-white text-red-600 transition hover:bg-red-50"
-                    >
-                      <Trash2 size={16} />
-                    </button>
                   </div>
                 ))}
 
@@ -488,8 +737,8 @@ export default function OrderEditor({ orderId }: { orderId: string }) {
                 )}
               </div>
 
-              {/* Total price */}
-              <div className="mt-5 flex justify-end border-t border-gray-200 pt-4">
+              {/* Total price + Update (writes deadline, refreshes Pay ALL rest) */}
+              <div className="mt-5 flex flex-wrap items-end justify-end gap-4 border-t border-gray-200 pt-4">
                 <div className="text-right">
                   <p className="text-sm text-gray-500">Subtotal</p>
                   <p className="mt-1 text-base font-semibold tabular-nums text-gray-800">
@@ -499,9 +748,21 @@ export default function OrderEditor({ orderId }: { orderId: string }) {
                     Discount: {formatPrice(discountAmount)}
                   </p>
                   <p className="mt-1 text-sm text-gray-500">Total price</p>
-                  <p className="mt-1 text-2xl font-bold tabular-nums text-gray-900">
-                    {formatPrice(totalPrice)}
-                  </p>
+                  <div className="mt-1 flex items-center justify-end gap-3">
+                    {!linesLocked ? (
+                      <button
+                        type="button"
+                        disabled={updatingTotals || orderProducts.length === 0}
+                        onClick={() => void updateOrderTotals()}
+                        className="rounded-lg border border-purple-300 bg-purple-50 px-3 py-1.5 text-xs font-semibold text-purple-700 transition hover:bg-purple-100 disabled:opacity-50"
+                      >
+                        {updatingTotals ? 'Updating...' : 'Update'}
+                      </button>
+                    ) : null}
+                    <p className="text-2xl font-bold tabular-nums text-gray-900">
+                      {formatPrice(totalPrice)}
+                    </p>
+                  </div>
                 </div>
               </div>
             </div>
@@ -517,54 +778,67 @@ export default function OrderEditor({ orderId }: { orderId: string }) {
 
         <div className="min-w-0 lg:col-span-2">
           <div className="space-y-6 rounded-xl border border-gray-100 bg-white p-5 shadow-sm sm:p-7">
-            {/* Status and discount */}
+            {/* No. of order (same selling number as payment form) + status / discount / date */}
             <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-              <div>
-                <Field label="Order status" required>
-                  <select
-                    value={orderStatus}
-                    disabled={linesLocked}
-                    onChange={(event) => setOrderStatus(event.target.value)}
-                    className={inputClass}
-                  >
-                    <option value="pending">Pending</option>
-                    <option value="completed">Completed</option>
-                    <option value="cancelled">Cancelled</option>
-                  </select>
-                </Field>
+              <Field label="No. of order">
+                <input
+                  type="text"
+                  value={orderNumber || '—'}
+                  readOnly
+                  className={`${inputClass} bg-gray-50 font-semibold text-gray-900`}
+                />
+              </Field>
 
-                {orderStatus === 'completed' && (
-                  <p className="mt-2 text-xs leading-5 text-red-600">
-                    {savedStatus === 'completed'
-                      ? 'This order is completed: only the email and the payment method can be changed. Use Open payment form to take the payment.'
-                      : 'Once saved as completed, only the email and the payment method can be changed, and the payment is taken with Open payment form.'}
-                  </p>
-                )}
-              </div>
+              <Field label="Order status" required>
+                <select
+                  value={orderStatus}
+                  disabled={linesLocked}
+                  onChange={(event) => setOrderStatus(event.target.value)}
+                  className={inputClass}
+                >
+                  <option value="pending">Pending</option>
+                  <option value="completed">Completed</option>
+                  <option value="cancelled">Cancelled</option>
+                </select>
+              </Field>
+
+              {orderStatus === 'completed' ? (
+                <p className="text-xs leading-5 text-red-600 sm:col-span-2">
+                  {savedStatus === 'completed'
+                    ? 'This order is completed: only the email and the payment method can be changed. Use Open payment form to take the payment.'
+                    : 'Once saved as completed, only the email and the payment method can be changed, and the payment is taken with Open payment form.'}
+                </p>
+              ) : null}
 
               <Field label="Possible discount (€)">
                 <input
                   type="number"
                   min="0"
+                  max={maxDiscount || undefined}
                   step="0.01"
                   value={discount}
                   disabled={linesLocked}
                   onChange={(event) => setDiscount(event.target.value)}
                   placeholder="0.00"
                   className={inputClass}
+                  aria-invalid={discountTooHigh}
                 />
+                {paidAmount > 0 ? (
+                  <p
+                    className={`mt-1 text-xs leading-5 ${
+                      discountTooHigh ? 'text-red-600' : 'text-gray-500'
+                    }`}
+                  >
+                    Already paid {formatPrice(paidAmount)}. Discount cannot make the total
+                    lower than that (max discount {formatPrice(maxDiscount)}).
+                  </p>
+                ) : null}
+              </Field>
+
+              <Field label="Order date" required>
+                <input type="date" value={orderDate} readOnly className={inputClass} />
               </Field>
             </div>
-
-            {/* Order date */}
-            <Field label="Order date" required>
-              <input
-                type="date"
-                value={orderDate}
-                readOnly
-                className={inputClass}
-              />
-            </Field>
           </div>
         </div>
       </section>
@@ -620,36 +894,33 @@ export default function OrderEditor({ orderId }: { orderId: string }) {
                   disabled={cancelled}
                   onChange={(event) => setPaymentMethod(event.target.value)}
                   className={inputClass}
+                  style={{ color: PAY_MODE_TONE_COLOR[payModeTone(paymentMethod)] }}
                 >
                   <option value="">Select payment method</option>
-                  <option value="pickup">Collect and pay on site</option>
-                  {PAYMENT_TYPE_OPTIONS.map((option) => {
-                    const blocked = RECURRING_ONLY_PAY_MODES.includes(option.value);
-                    return (
-                      <option
-                        key={option.value}
-                        value={option.value}
-                        disabled={blocked}
-                        className={blocked ? 'text-gray-400' : undefined}
-                      >
-                        {option.label}
-                      </option>
-                    );
-                  })}
+                  {paymentOptions.map((option) => (
+                    <option
+                      key={option.value}
+                      value={option.value}
+                      style={{ color: PAY_MODE_TONE_COLOR[payModeTone(option.value)] }}
+                    >
+                      {option.label}
+                    </option>
+                  ))}
                   {paymentMethod &&
-                  paymentMethod !== 'pickup' &&
-                  !PAYMENT_TYPE_OPTIONS.some((option) => option.value === paymentMethod) ? (
-                    <option value={paymentMethod}>
-                      {PAYMENT_TYPE_OPTIONS.find((option) => option.value === payModeOf(paymentMethod))?.label ??
-                        paymentMethod}
+                  !paymentOptions.some((option) => option.value === paymentMethod) ? (
+                    <option
+                      value={paymentMethod}
+                      style={{ color: PAY_MODE_TONE_COLOR[payModeTone(paymentMethod)] }}
+                    >
+                      {payModeLabel(paymentMethod)}
                     </option>
                   ) : null}
                 </select>
               </Field>
               <p className="mt-2 text-xs leading-5 text-gray-500">
-                Open payment form starts with this method as the Pay Mode. Pay ALL now pays the whole rest with it:
-                Cash, Card and Cheque email the invoice at once, any other method emails it once the payment is
-                confirmed.
+                Black (Cash, Pay with POS, Cheque…): Pay ALL archives the payment now and emails the invoice.
+                Red (PayPal, STRIPE, SATISPAY…) / blue (Bank transfer…): Pay ALL opens Mail / Telegram /
+                WhatsApp — Archives and invoice update only after the member pays.
               </p>
             </div>
           </div>
@@ -825,6 +1096,19 @@ export default function OrderEditor({ orderId }: { orderId: string }) {
           Save changes
         </button>
       </div>
+
+      <PaymentLinkChannelModal
+        open={linkModalOpen}
+        memberUserId={memberUserId}
+        memberName={customerName}
+        amountEur={restAmount}
+        onClose={() => setLinkModalOpen(false)}
+        sendLink={sendPayAllLink}
+        onSent={(notice) => {
+          setLinkModalOpen(false);
+          setMessage(notice);
+        }}
+      />
     </div>
   );
 }

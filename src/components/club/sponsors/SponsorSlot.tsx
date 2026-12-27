@@ -42,22 +42,33 @@ export function useSponsorViews(items: Array<{ id: string; section: string }>) {
 /** Sponsors of a club/team placed in the given sections (members app, dashboards). */
 export function useSectionSponsors(orgId: string | null | undefined, sections: SponsorSectionKey[]) {
   const [items, setItems] = useState<SponsorSlotItem[]>([]);
+  const [membersAppPosition, setMembersAppPosition] = useState<'top' | 'bottom'>('bottom');
   const key = sections.join(',');
   useEffect(() => {
     if (!orgId || !key) {
       setItems([]);
+      setMembersAppPosition('bottom');
       return;
     }
     let cancelled = false;
     fetch(`/api/public/sponsors/placements?org=${encodeURIComponent(orgId)}&sections=${encodeURIComponent(key)}`)
-      .then((res) => (res.ok ? res.json() : { items: [] }))
-      .then((d: { items?: SponsorSlotItem[] }) => !cancelled && setItems(d.items ?? []))
-      .catch(() => !cancelled && setItems([]));
+      .then((res) => (res.ok ? res.json() : { items: [], membersAppPosition: 'bottom' }))
+      .then((d: { items?: SponsorSlotItem[]; membersAppPosition?: string }) => {
+        if (cancelled) return;
+        setItems(d.items ?? []);
+        setMembersAppPosition(d.membersAppPosition === 'top' ? 'top' : 'bottom');
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setItems([]);
+          setMembersAppPosition('bottom');
+        }
+      });
     return () => {
       cancelled = true;
     };
   }, [orgId, key]);
-  return items;
+  return { items, membersAppPosition };
 }
 
 /** Sponsor logos / banners with view counting and tracked clicks. Renders nothing without items. */

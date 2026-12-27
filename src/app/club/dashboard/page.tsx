@@ -634,7 +634,7 @@ function ClubDashboardContent() {
           {!hasFormClub ? (
             <div className="flex-1 flex items-center justify-center">
               <div className="text-center text-gray-500">
-                <Building2 className="w-20 h-20 mx-auto mb-6 opacity-60" />
+                <Building2 className="club-setup-empty-icon w-20 h-20 mx-auto mb-6 opacity-60" />
                 <p className="text-2xl font-bold mb-2">Set up your club</p>
                 <p className="text-lg mb-4 max-w-md">
                   Expand <strong>My clubs</strong> in the sidebar, click <strong>Create a club</strong>,

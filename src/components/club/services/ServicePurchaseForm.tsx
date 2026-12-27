@@ -3,7 +3,7 @@ import Image from 'next/image';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Eye, EyeOff } from 'lucide-react';
+import { Eye, EyeOff, User } from 'lucide-react';
 import ProcedureFormSection, {
   ProcedureFormCell,
   ProcedureFormGrid,
@@ -20,7 +20,12 @@ import PaymentLinkChannelModal, {
 } from '@/components/club/PaymentLinkChannelModal';
 import { useClubDefaultPaymentMethods } from '@/hooks/useClubDefaultPaymentMethods';
 import { clubApiFetch } from '@/lib/club/servicePurchasesClient';
-import { PAY_LINK_METHODS } from '@/lib/procedures/payModes';
+import {
+  EXTERNAL_VERIFY_METHODS,
+  PAY_BY_LINK_METHOD,
+  PAY_LINK_METHODS,
+  payModeTone,
+} from '@/lib/procedures/payModes';
 import {
   createPurchase,
   fetchFormOptions,
@@ -30,6 +35,7 @@ import {
 } from '@/lib/club/serviceSaleClient';
 import { fetchCompanies } from '@/lib/club/archives/clubArchiveClient';
 import { fetchOtherSettings } from '@/lib/club/otherSettingsClient';
+import { resolvePublicImageUrl } from '@/lib/profileImageUrl';
 
 type Props = {
   initialMemberId?: string;
@@ -151,6 +157,7 @@ export default function ServicePurchaseForm({ initialMemberId }: Props) {
   }, [options, sectorId]);
 
   const selectedMember = options?.members.find((m) => m.id === memberId);
+  const memberImageUrl = resolvePublicImageUrl(selectedMember?.image);
   const selectedService = options?.services.find((s) => s.id === serviceId);
   const total = Number(value) || 0;
   const paid = pay === '' ? 0 : Number(pay);
@@ -221,13 +228,38 @@ export default function ServicePurchaseForm({ initialMemberId }: Props) {
     if (!operatorId) return setError('Please select an operator.');
     if (isPasswordEnabled && !operatorPassword.trim()) return setError('Operator password is required.');
 
-    if (paid > 0 && PAY_LINK_METHODS.includes(payMode)) {
+    // Red link methods + blue Bank transfer (Money Transfer): send link, do not archive cash yet.
+    if (
+      paid > 0 &&
+      (PAY_LINK_METHODS.includes(payMode) ||
+        EXTERNAL_VERIFY_METHODS.includes(payMode) ||
+        payModeTone(payMode) === 'link' ||
+        payModeTone(payMode) === 'external' ||
+        payMode === 'stripe' ||
+        payMode === PAY_BY_LINK_METHOD)
+    ) {
       setLinkOpen(true);
       return;
     }
 
     setSaving(true);
     try {
+      if (isPasswordEnabled) {
+        const check = await clubApiFetch<{ valid: boolean }>(
+          '/api/club/procedures/expense/verify-operator-password',
+          {
+            method: 'POST',
+            body: JSON.stringify({ operatorId, password: operatorPassword }),
+          },
+        );
+        if (!check.valid) throw new Error('Operator password is incorrect');
+      }
+
+      if (paid > 0 && PAY_LINK_METHODS.includes(payMode)) {
+        setLinkOpen(true);
+        return;
+      }
+
       const result = await createPurchase(purchasePayload(paid));
       router.push(`/clubs/archive_service_list?created=${result.purchaseId}`);
     } catch (err) {
@@ -260,8 +292,8 @@ export default function ServicePurchaseForm({ initialMemberId }: Props) {
       taxDocument: taxDocument ?? undefined,
       companyId: companyId || undefined,
       companyName: companies.find((c) => c.id === companyId)?.name,
-      createReceipt: Boolean(taxDoc && taxDocument && payNow > 0),
-      receiptDocumentType: taxDocument?.documentType ?? 'Invoice',
+      createReceipt: Boolean(taxDoc && payNow > 0),
+      receiptDocumentType: taxDocument?.documentType || undefined,
       receiptNumber: taxDocument?.documentNumber || undefined,
       receiptAnnotations: taxDocument?.causal || undefined,
     };
@@ -286,15 +318,14 @@ export default function ServicePurchaseForm({ initialMemberId }: Props) {
         lines: [{ recordId: linkRecordId.current, amount: paid }],
         channel,
         email,
-        receipt:
-          taxDoc && taxDocument
-            ? {
-                documentType: taxDocument.documentType,
-                documentNumber: taxDocument.documentNumber,
-                annotations: taxDocument.causal,
-                serviceName: selectedService?.name,
-              }
-            : null,
+        receipt: taxDoc
+          ? {
+              documentType: taxDocument?.documentType || undefined,
+              documentNumber: taxDocument?.documentNumber || undefined,
+              annotations: taxDocument?.causal || causal.trim() || undefined,
+              serviceName: selectedService?.name,
+            }
+          : null,
       }),
     });
   }
@@ -309,16 +340,38 @@ export default function ServicePurchaseForm({ initialMemberId }: Props) {
         <ProcedureFormSection title="Movement data">
           <ProcedureFormGrid>
             <ProcedureFormCell label="User Selected">
-              <select
-                className={procedureInputClass}
-                value={memberId}
-                onChange={(e) => setMemberId(e.target.value)}
-              >
-                <option value="">Select user</option>
-                {options?.members.map((m) => (
-                  <option key={m.id} value={m.id}>{m.name}</option>
-                ))}
-              </select>
+              <div className="flex items-center gap-3">
+                <select
+                  className={`${procedureInputClass} min-w-0 flex-1`}
+                  value={memberId}
+                  onChange={(e) => setMemberId(e.target.value)}
+                >
+                  <option value="">Select user</option>
+                  {options?.members.map((m) => (
+                    <option key={m.id} value={m.id}>{m.name}</option>
+                  ))}
+                </select>
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-md border border-gray-200 bg-gray-50 text-gray-400">
+                  {memberImageUrl ? (
+                    <Image
+                      src={memberImageUrl}
+                      alt={selectedMember?.name ?? 'Selected member'}
+                      className="h-full w-full object-cover"
+                      width={48}
+                      height={48}
+                      unoptimized
+                      onError={(e) => {
+                        e.currentTarget.style.display = 'none';
+                        const fallback = e.currentTarget.nextElementSibling as HTMLElement | null;
+                        if (fallback) fallback.classList.remove('hidden');
+                      }}
+                    />
+                  ) : null}
+                  <div className={`flex h-full w-full items-center justify-center bg-gray-100 ${memberImageUrl ? 'hidden' : ''}`}>
+                    <User aria-hidden="true" className="h-6 w-6" />
+                  </div>
+                </div>
+              </div>
             </ProcedureFormCell>
             <ProcedureFormCell label="Discount">
               <div className="flex items-center gap-2">
@@ -456,7 +509,9 @@ export default function ServicePurchaseForm({ initialMemberId }: Props) {
                 value={payMode}
                 onChange={setPayMode}
                 defaultPaymentMethods={defaultPaymentMethods}
+                deskCatalog
                 allowEmpty={false}
+                payByLink
               />
             </ProcedureFormCell>
             <ProcedureFormCell label="Tax document">
@@ -587,6 +642,7 @@ export default function ServicePurchaseForm({ initialMemberId }: Props) {
         memberName={selectedMember?.name ?? ''}
         defaultCausal={causal}
         defaultTotal={total}
+        defaultPaid={paid}
         defaultResidual={rest}
         initial={taxDocument ?? undefined}
         hideMemberName={notEnterCustData}

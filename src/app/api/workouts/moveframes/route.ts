@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { verifyToken } from '@/lib/auth';
 import { restTypeDisplayToDb } from '@/utils/restTypeDb';
+import { sectionSnapshotFromRow } from '@/lib/moveframeSectionSnapshot';
 
 function convertRestTypeToEnum(restType: string | null | undefined): string | null {
   return restTypeDisplayToDb(restType ?? undefined);
@@ -118,6 +119,12 @@ export async function POST(request: NextRequest) {
       finalSectionId = defaultSection.id;
     }
 
+    const sectionRow = await prisma.workoutSection.findUnique({
+      where: { id: finalSectionId },
+      select: { name: true, code: true, color: true },
+    });
+    const sectionSnap = sectionSnapshotFromRow(sectionRow);
+
     // Get existing moveframes count to determine letter
     const existingCount = await prisma.moveframe.count({
       where: { workoutSessionId }
@@ -140,6 +147,7 @@ export async function POST(request: NextRequest) {
       letter: indexToLetter(existingCount),
       sport: sport as any,
       sectionId: finalSectionId,
+      ...sectionSnap,
       type: type as any,
       description: description || '',
       notes: notes || null,

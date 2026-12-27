@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { verifyToken } from '@/lib/auth';
+import { sectionSnapshotFromRow } from '@/lib/moveframeSectionSnapshot';
 
 /**
  * POST /api/workouts/moveframes/create-with-movelaps
@@ -106,6 +107,7 @@ export async function POST(request: NextRequest) {
       const moveframeDataToSave = {
         workoutSessionId,
         sectionId,
+        ...sectionSnapshotFromRow(section),
         letter,
         sport,
         type: moveframeType,

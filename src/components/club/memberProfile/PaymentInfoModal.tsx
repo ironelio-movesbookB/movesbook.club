@@ -2,8 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
-import { getInfoRepsCloseLabel } from '@/constants/infoRepsLongText';
-import { fetchPaymentInfoText } from '@/constants/paymentInfoLongText';
+import { fetchPaymentInfoText, paymentInfoCloseLabel, paymentInfoLoadingLabel } from '@/constants/paymentInfoLongText';
 import { useLanguage } from '@/contexts/LanguageContext';
 import {
   normalizeToolsLanguage,
@@ -37,7 +36,7 @@ export default function PaymentInfoModal({
   const [body, setBody] = useState('');
   const [loading, setLoading] = useState(false);
   const bodyHtml = useMemo(() => sanitizeRichHtml(longTextDisplayHtml(body)), [body]);
-  const closeLabel = getInfoRepsCloseLabel(language);
+  const closeLabel = paymentInfoCloseLabel(language);
 
   useEffect(() => {
     if (!open) return;
@@ -93,7 +92,7 @@ export default function PaymentInfoModal({
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 text-sm leading-relaxed text-gray-700">
           {loading ? (
-            <p className="text-gray-500">{language === 'it' ? 'Caricamento…' : 'Loading…'}</p>
+            <p className="text-gray-500">{paymentInfoLoadingLabel(language)}</p>
           ) : (
             <div
               className="long-text-display [&_h3]:mb-3 [&_h3]:mt-5 [&_h3:first-child]:mt-0 [&_h3]:text-base [&_h3]:font-bold [&_h3]:text-gray-900 [&_h4]:mb-2 [&_h4]:mt-4 [&_h4]:font-bold [&_h4]:text-red-700 [&_p]:mb-3 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5"

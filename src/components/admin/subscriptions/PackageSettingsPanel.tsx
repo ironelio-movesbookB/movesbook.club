@@ -42,12 +42,16 @@ import {
   saveGlobalPackages,
   setPackageViewMode,
   updatePackageTiersForUserType,
+  userTypeHasAthleteAccountPackages,
 } from '@/lib/admin/packageSettingsMock';
 import type { PackageViewMode } from '@/types/adminPackageSettings';
+import { PackageSeparatorIcon } from '@/components/admin/subscriptions/PackageSeparatorIcon';
 import {
   buildCopyAllSettingsWarning,
+  buildCopySectionBetweenUserTypesWarning,
   buildCopySinglePackageWarning,
   copyAllPackageSettingsToUserType,
+  copyPackageSectionBetweenUserTypes,
   copySinglePackageToUserType,
   getPackageCopyTargetOptions,
 } from '@/lib/admin/packageSettingsCopy';
@@ -121,14 +125,28 @@ function SortablePackageRow({
   };
 
   const greyed = !row.published;
+  const isSeparator = row.kind === 'separator';
+  const separatorBg = isSeparator && !greyed ? row.backgroundColor || '#e8e8e8' : undefined;
+  const cellBg = separatorBg ? { backgroundColor: separatorBg } : undefined;
   return (
     <tr
       ref={setNodeRef}
-      style={style}
-      className={greyed ? 'bg-gray-300 text-gray-500' : index % 2 === 0 ? 'bg-white' : 'bg-[#f5f5f5]'}
+      style={{
+        ...style,
+        ...(separatorBg ? { backgroundColor: separatorBg } : {}),
+      }}
+      className={
+        separatorBg
+          ? undefined
+          : greyed
+            ? 'bg-gray-300 text-gray-500'
+            : index % 2 === 0
+              ? 'bg-white'
+              : 'bg-[#f5f5f5]'
+      }
       title={greyed ? 'Unpublished — shown grey here and hidden on the registration form' : undefined}
     >
-      <td className="border border-gray-300 px-2 py-2 text-center w-10">
+      <td className="border border-gray-300 px-2 py-2 text-center w-10" style={cellBg}>
         <button
           type="button"
           className="mx-auto flex cursor-grab items-center justify-center text-gray-500 active:cursor-grabbing"
@@ -139,26 +157,29 @@ function SortablePackageRow({
           <GripVertical className="h-4 w-4" />
         </button>
       </td>
-      <td className={`border border-gray-300 px-3 py-2 ${greyed ? 'text-gray-500' : 'text-gray-800'}`}>
-        {row.kind === 'separator' ? (
-          <span className="font-bold" style={{ color: greyed ? undefined : row.titleColor }}>
-            {row.icon ? `${row.icon} ` : ''}
+      <td
+        className={`border border-gray-300 px-3 py-2 ${greyed ? 'text-gray-500' : 'text-gray-800'}`}
+        style={cellBg}
+      >
+        {isSeparator ? (
+          <span className="inline-flex items-center gap-2 font-bold" style={{ color: greyed ? undefined : row.titleColor }}>
+            <PackageSeparatorIcon icon={row.icon} className="h-4 w-4" titleColor={greyed ? undefined : row.titleColor} />
             {getPackageDisplayTitle(row.titlesByLang, lang)}
-            <span className="ml-2 text-[10px] font-semibold uppercase text-gray-500">Separator</span>
+            <span className="ml-1 text-[10px] font-semibold uppercase text-gray-500">Separator</span>
           </span>
         ) : (
           getPackageDisplayTitle(row.titlesByLang, lang)
         )}
       </td>
-      <td className="border border-gray-300 px-2 py-2 text-center">
+      <td className="border border-gray-300 px-2 py-2 text-center" style={cellBg}>
         <TierCheck
           checked={row.published}
           onChange={(published) => onTogglePublish(row.id, published)}
         />
       </td>
       {tiers.map((tier) => (
-        <td key={tier.key} className="border border-gray-300 px-2 py-2 text-center">
-          {row.kind === 'separator' ? (
+        <td key={tier.key} className="border border-gray-300 px-2 py-2 text-center" style={cellBg}>
+          {isSeparator ? (
             <span className="text-gray-400">—</span>
           ) : (
             <TierCheck
@@ -168,7 +189,7 @@ function SortablePackageRow({
           )}
         </td>
       ))}
-      <td className="border border-gray-300 px-2 py-2 text-center align-top">
+      <td className="border border-gray-300 px-2 py-2 text-center align-top" style={cellBg}>
         <div className="flex min-w-[120px] flex-col items-stretch gap-1">
           <select
             value={rowCopyTarget}
@@ -194,7 +215,7 @@ function SortablePackageRow({
           </button>
         </div>
       </td>
-      <td className="border border-gray-300 px-2 py-2 text-center">
+      <td className="border border-gray-300 px-2 py-2 text-center" style={cellBg}>
         <Link
           href={getPackageEditHref(userTypeId, row.id, lang)}
           className="mx-auto flex items-center justify-center"
@@ -203,7 +224,7 @@ function SortablePackageRow({
           <Pencil className="h-4 w-4 text-[#f0ad4e]" />
         </Link>
       </td>
-      <td className="border border-gray-300 px-2 py-2 text-center">
+      <td className="border border-gray-300 px-2 py-2 text-center" style={cellBg}>
         <button
           type="button"
           onClick={() => onDelete(row.id)}
@@ -226,9 +247,18 @@ export default function PackageSettingsPanel({ initialData }: PackageSettingsPan
   const [saving, setSaving] = useState(false);
   const [copyAllTarget, setCopyAllTarget] = useState<string>('');
   const [sectionCopy, setSectionCopy] = useState<PackageSection | null>(null);
+  const [sectionUserCopy, setSectionUserCopy] = useState<{
+    section: PackageSection;
+    targetId: PackageSettingsView['userTypeId'];
+  } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: number; title: string } | null>(null);
+  const [copyAllPending, setCopyAllPending] = useState<PackageSettingsView['userTypeId'] | null>(
+    null,
+  );
+  const showAthleteAccounts = userTypeHasAthleteAccountPackages(data.userTypeId);
 
   useEffect(() => {
-    ensurePackageSettingsLoaded();
+    ensurePackageSettingsLoaded({ force: true });
     setAthletePackages(getAthleteAccountPackages());
     setData((prev) => ({ ...prev, packages: getGlobalPackages() }));
     setViewMode(getPackageViewMode());
@@ -290,18 +320,28 @@ export default function PackageSettingsPanel({ initialData }: PackageSettingsPan
   };
 
   const handleLangChange = (nextLang: string) => {
-    saveGlobalPackages(data.packages);
+    // Memory/localStorage is already authoritative — do not overwrite with stale React state
+    // (that was wiping row Copy tags / deletes when switching language).
     router.push(getPackageSettingsHref(data.userTypeId, nextLang));
   };
 
   const handleUserTypeTab = (userTypeId: number) => {
-    saveGlobalPackages(data.packages);
     router.push(getPackageSettingsHref(userTypeId as PackageSettingsView['userTypeId'], data.lang));
   };
 
   const handleDelete = (id: number) => {
-    removePackageItem(id);
+    const row = [...data.packages, ...athletePackages].find((p) => p.id === id);
+    setDeleteTarget({
+      id,
+      title: row ? getPackageDisplayTitle(row.titlesByLang, data.lang) : `Package #${id}`,
+    });
+  };
+
+  const confirmDelete = () => {
+    if (!deleteTarget) return;
+    removePackageItem(deleteTarget.id);
     refreshFromGlobal();
+    setDeleteTarget(null);
   };
 
   const handleAddNew = (catalog: PackageCatalog, section: PackageSection) => {
@@ -328,15 +368,33 @@ export default function PackageSettingsPanel({ initialData }: PackageSettingsPan
     refreshFromGlobal();
   };
 
-  const handleCopySection = (section: PackageSection) => {
+  const handleCopySectionToAthleteAccounts = (section: PackageSection) => {
     setSectionCopy(section);
   };
 
-  const confirmCopySection = () => {
+  const confirmCopySectionToAthleteAccounts = () => {
     if (!sectionCopy) return;
     copyPackageSectionToAthleteAccounts(sectionCopy);
     refreshFromGlobal();
     setSectionCopy(null);
+  };
+
+  const handleCopySectionToUserType = (
+    section: PackageSection,
+    targetUserTypeId: PackageSettingsView['userTypeId'],
+  ) => {
+    setSectionUserCopy({ section, targetId: targetUserTypeId });
+  };
+
+  const confirmCopySectionToUserType = () => {
+    if (!sectionUserCopy) return;
+    copyPackageSectionBetweenUserTypes(
+      sectionUserCopy.section,
+      data.userTypeId,
+      sectionUserCopy.targetId,
+    );
+    refreshFromGlobal();
+    setSectionUserCopy(null);
   };
 
   const handleViewMode = (mode: PackageViewMode) => {
@@ -346,8 +404,10 @@ export default function PackageSettingsPanel({ initialData }: PackageSettingsPan
 
   const handleSave = async () => {
     setSaving(true);
+    // Persist current editor lists (already kept in sync after delete/copy/toggle).
     saveGlobalPackages(data.packages);
     saveAthleteAccountPackages(athletePackages);
+    refreshFromGlobal();
     await new Promise((r) => setTimeout(r, 300));
     setSaving(false);
   };
@@ -355,17 +415,16 @@ export default function PackageSettingsPanel({ initialData }: PackageSettingsPan
   const handleCopyAllSettings = () => {
     if (!copyAllTarget) return;
     const targetId = Number(copyAllTarget) as PackageSettingsView['userTypeId'];
-    const targetConfig = PACKAGE_TYPE_CONFIGS.find((c) => c.id === targetId);
-    if (!targetConfig) return;
+    if (!PACKAGE_TYPE_CONFIGS.some((c) => c.id === targetId) || targetId === 9) return;
+    setCopyAllPending(targetId);
+  };
 
-    const confirmed = window.confirm(
-      buildCopyAllSettingsWarning(config.label, targetConfig.label),
-    );
-    if (!confirmed) return;
-
-    copyAllPackageSettingsToUserType(data.userTypeId, targetId);
+  const confirmCopyAllSettings = () => {
+    if (copyAllPending == null) return;
+    copyAllPackageSettingsToUserType(data.userTypeId, copyAllPending);
     refreshFromGlobal();
     setCopyAllTarget('');
+    setCopyAllPending(null);
   };
 
   const handleCopySinglePackage = (
@@ -430,11 +489,14 @@ export default function PackageSettingsPanel({ initialData }: PackageSettingsPan
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-sm font-semibold text-gray-800">Copy current on</span>
+            <span className="text-sm font-semibold text-gray-800" title="Copy all sections (whole table) to another user type">
+              Copy current on
+            </span>
             <select
               value={copyAllTarget}
               onChange={(e) => setCopyAllTarget(e.target.value)}
               className="border border-gray-400 bg-white px-2 py-1.5 text-sm"
+              aria-label="Copy whole table to user type"
             >
               <option value="">Select user type…</option>
               {copyTargetOptions.map((target) => (
@@ -450,7 +512,7 @@ export default function PackageSettingsPanel({ initialData }: PackageSettingsPan
               className="inline-flex items-center gap-1 border border-gray-800 bg-[#333] px-4 py-1.5 text-sm font-bold text-white hover:bg-black disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Copy className="h-4 w-4" />
-              Copy
+              Copy whole table
             </button>
           </div>
         </div>
@@ -464,8 +526,11 @@ export default function PackageSettingsPanel({ initialData }: PackageSettingsPan
           userTypeLabel={config.label}
           tiers={config.tiers}
           sensors={sensors}
-          showCopyToAthlete
-          onCopySection={handleCopySection}
+          showCopyToAthlete={showAthleteAccounts}
+          showCopySectionToUserType
+          copyUserTypeOptions={copyTargetOptions}
+          onCopySectionToAthlete={handleCopySectionToAthleteAccounts}
+          onCopySectionToUserType={handleCopySectionToUserType}
           onAddNew={handleAddNew}
           onAddSeparator={handleAddSeparator}
           onDragEnd={handleDragEnd}
@@ -475,23 +540,25 @@ export default function PackageSettingsPanel({ initialData }: PackageSettingsPan
           onCopyPackage={handleCopySinglePackage}
         />
 
-        <PackageCatalogBlock
-          title="Athlete Accounts Packages"
-          catalog="athlete_accounts"
-          packages={athletePackages}
-          lang={data.lang}
-          userTypeId={data.userTypeId}
-          userTypeLabel={config.label}
-          tiers={config.tiers}
-          sensors={sensors}
-          onAddNew={handleAddNew}
-          onAddSeparator={handleAddSeparator}
-          onDragEnd={handleDragEnd}
-          onTogglePublish={updatePackagePublished}
-          onToggleTier={toggleTier}
-          onDelete={handleDelete}
-          onCopyPackage={handleCopySinglePackage}
-        />
+        {showAthleteAccounts ? (
+          <PackageCatalogBlock
+            title="Athlete Accounts Packages"
+            catalog="athlete_accounts"
+            packages={athletePackages}
+            lang={data.lang}
+            userTypeId={data.userTypeId}
+            userTypeLabel={config.label}
+            tiers={config.tiers}
+            sensors={sensors}
+            onAddNew={handleAddNew}
+            onAddSeparator={handleAddSeparator}
+            onDragEnd={handleDragEnd}
+            onTogglePublish={updatePackagePublished}
+            onToggleTier={toggleTier}
+            onDelete={handleDelete}
+            onCopyPackage={handleCopySinglePackage}
+          />
+        ) : null}
 
         <PromocodeConfirmModal
           open={sectionCopy !== null}
@@ -504,7 +571,59 @@ export default function PackageSettingsPanel({ initialData }: PackageSettingsPan
           confirmLabel="Copy"
           cancelLabel="Cancel"
           onClose={() => setSectionCopy(null)}
-          onConfirm={confirmCopySection}
+          onConfirm={confirmCopySectionToAthleteAccounts}
+        />
+
+        <PromocodeConfirmModal
+          open={sectionUserCopy !== null}
+          title="Copy this section on another type of user"
+          message={
+            sectionUserCopy
+              ? buildCopySectionBetweenUserTypesWarning(
+                  PACKAGE_SECTIONS.find((entry) => entry.key === sectionUserCopy.section)?.label ??
+                    sectionUserCopy.section,
+                  config.label,
+                  PACKAGE_TYPE_CONFIGS.find((c) => c.id === sectionUserCopy.targetId)?.label ??
+                    String(sectionUserCopy.targetId),
+                )
+              : ''
+          }
+          confirmLabel="Copy"
+          cancelLabel="Cancel"
+          onClose={() => setSectionUserCopy(null)}
+          onConfirm={confirmCopySectionToUserType}
+        />
+
+        <PromocodeConfirmModal
+          open={copyAllPending !== null}
+          title="Copy whole table to another user type"
+          message={
+            copyAllPending != null
+              ? buildCopyAllSettingsWarning(
+                  config.label,
+                  PACKAGE_TYPE_CONFIGS.find((c) => c.id === copyAllPending)?.label ??
+                    String(copyAllPending),
+                )
+              : ''
+          }
+          confirmLabel="Copy"
+          cancelLabel="Cancel"
+          onClose={() => setCopyAllPending(null)}
+          onConfirm={confirmCopyAllSettings}
+        />
+
+        <PromocodeConfirmModal
+          open={deleteTarget !== null}
+          title="Remove package"
+          message={
+            deleteTarget
+              ? `Remove "${deleteTarget.title}" from Packages infos? This cannot be undone.`
+              : ''
+          }
+          confirmLabel="Remove"
+          cancelLabel="Cancel"
+          onClose={() => setDeleteTarget(null)}
+          onConfirm={confirmDelete}
         />
 
         <div className="flex justify-center gap-3 py-6 bg-gray-50 border-t border-gray-200">
@@ -538,7 +657,10 @@ function PackageCatalogBlock({
   tiers,
   sensors,
   showCopyToAthlete = false,
-  onCopySection,
+  showCopySectionToUserType = false,
+  copyUserTypeOptions = [],
+  onCopySectionToAthlete,
+  onCopySectionToUserType,
   onAddNew,
   onAddSeparator,
   onDragEnd,
@@ -556,7 +678,13 @@ function PackageCatalogBlock({
   tiers: { key: string; label: string }[];
   sensors: SensorDescriptor<SensorOptions>[];
   showCopyToAthlete?: boolean;
-  onCopySection?: (section: PackageSection) => void;
+  showCopySectionToUserType?: boolean;
+  copyUserTypeOptions?: { id: number; label: string }[];
+  onCopySectionToAthlete?: (section: PackageSection) => void;
+  onCopySectionToUserType?: (
+    section: PackageSection,
+    targetUserTypeId: PackageSettingsView['userTypeId'],
+  ) => void;
   onAddNew: (catalog: PackageCatalog, section: PackageSection) => void;
   onAddSeparator: (catalog: PackageCatalog, section: PackageSection) => void;
   onDragEnd: (
@@ -580,14 +708,131 @@ function PackageCatalogBlock({
           .filter((row) => (row.section ?? 'training') === section.key)
           .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
         return (
-          <div key={`${catalog}-${section.key}`} className="border-b border-gray-300">
+          <SectionBlock
+            key={`${catalog}-${section.key}`}
+            catalog={catalog}
+            section={section}
+            rows={rows}
+            lang={lang}
+            userTypeId={userTypeId}
+            userTypeLabel={userTypeLabel}
+            tiers={tiers}
+            sensors={sensors}
+            showCopyToAthlete={showCopyToAthlete}
+            showCopySectionToUserType={showCopySectionToUserType}
+            copyUserTypeOptions={copyUserTypeOptions}
+            onCopySectionToAthlete={onCopySectionToAthlete}
+            onCopySectionToUserType={onCopySectionToUserType}
+            onAddNew={onAddNew}
+            onAddSeparator={onAddSeparator}
+            onDragEnd={onDragEnd}
+            onTogglePublish={onTogglePublish}
+            onToggleTier={onToggleTier}
+            onDelete={onDelete}
+            onCopyPackage={onCopyPackage}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
+function SectionBlock({
+  catalog,
+  section,
+  rows,
+  lang,
+  userTypeId,
+  userTypeLabel,
+  tiers,
+  sensors,
+  showCopyToAthlete,
+  showCopySectionToUserType,
+  copyUserTypeOptions,
+  onCopySectionToAthlete,
+  onCopySectionToUserType,
+  onAddNew,
+  onAddSeparator,
+  onDragEnd,
+  onTogglePublish,
+  onToggleTier,
+  onDelete,
+  onCopyPackage,
+}: {
+  catalog: PackageCatalog;
+  section: { key: PackageSection; label: string };
+  rows: PackageItem[];
+  lang: string;
+  userTypeId: PackageSettingsView['userTypeId'];
+  userTypeLabel: string;
+  tiers: { key: string; label: string }[];
+  sensors: SensorDescriptor<SensorOptions>[];
+  showCopyToAthlete: boolean;
+  showCopySectionToUserType: boolean;
+  copyUserTypeOptions: { id: number; label: string }[];
+  onCopySectionToAthlete?: (section: PackageSection) => void;
+  onCopySectionToUserType?: (
+    section: PackageSection,
+    targetUserTypeId: PackageSettingsView['userTypeId'],
+  ) => void;
+  onAddNew: (catalog: PackageCatalog, section: PackageSection) => void;
+  onAddSeparator: (catalog: PackageCatalog, section: PackageSection) => void;
+  onDragEnd: (
+    catalog: PackageCatalog,
+    section: PackageSection,
+    rows: PackageItem[],
+    event: DragEndEvent,
+  ) => void;
+  onTogglePublish: (id: number, published: boolean) => void;
+  onToggleTier: (id: number, tierKey: string) => void;
+  onDelete: (id: number) => void;
+  onCopyPackage: (itemId: number, targetUserTypeId: PackageSettingsView['userTypeId']) => void;
+}) {
+  const [sectionTarget, setSectionTarget] = useState('');
+  return (
+          <div className="border-b border-gray-300">
             <div className="flex flex-wrap items-center justify-between gap-2 bg-[#e6e6e6] px-4 py-2">
               <h3 className="text-sm font-bold text-gray-900">{section.label}</h3>
-              <div className="flex flex-wrap gap-2">
-                {showCopyToAthlete && onCopySection ? (
+              <div className="flex flex-wrap items-center gap-2">
+                {showCopySectionToUserType && onCopySectionToUserType ? (
+                  <div className="flex flex-wrap items-center gap-1 rounded border border-teal-700 bg-teal-50 px-2 py-1">
+                    <span className="text-[11px] font-bold text-teal-900">
+                      Copy this section on another type of user
+                    </span>
+                    <select
+                      value={sectionTarget}
+                      onChange={(e) => setSectionTarget(e.target.value)}
+                      className="border border-gray-800 bg-white px-2 py-1 text-xs"
+                      aria-label={`Copy ${section.label} section to another user type`}
+                    >
+                      <option value="">Coach / Team / Club…</option>
+                      {copyUserTypeOptions.map((target) => (
+                        <option key={target.id} value={target.id}>
+                          {target.label}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={!sectionTarget}
+                      onClick={() => {
+                        if (!sectionTarget) return;
+                        onCopySectionToUserType(
+                          section.key,
+                          Number(sectionTarget) as PackageSettingsView['userTypeId'],
+                        );
+                        setSectionTarget('');
+                      }}
+                      className="border border-teal-800 bg-teal-700 px-3 py-1 text-xs font-bold text-white hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      Copy
+                    </button>
+                  </div>
+                ) : null}
+                {showCopyToAthlete && onCopySectionToAthlete ? (
                   <button
                     type="button"
-                    onClick={() => onCopySection(section.key)}
+                    onClick={() => onCopySectionToAthlete(section.key)}
                     className="border border-gray-800 bg-white px-3 py-1 text-xs font-bold text-gray-900 hover:bg-gray-100"
                   >
                     Copy to Athlete Accounts Packages
@@ -674,8 +919,5 @@ function PackageCatalogBlock({
               </DndContext>
             </div>
           </div>
-        );
-      })}
-    </div>
   );
 }

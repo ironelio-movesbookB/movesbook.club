@@ -7,6 +7,8 @@ import {
   type MemberArchiveStatus,
 } from '@/lib/club/memberArchiveStatus';
 import { syncProfileAthleteStatusFromArchive } from '@/lib/club/memberProfileService';
+import { syncStaffDetailsFromArchiveStatus } from '@/lib/club/clubStaffNotMemberSync';
+import { settleCreditsOnApprove } from '@/lib/club/promocodes/clubPromocodeService';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,6 +16,7 @@ export const dynamic = 'force-dynamic';
  * PATCH body: { membershipStatus: 'member' | 'pending' | 'not_member' | 'archived' }
  * Updates ClubMember.role / TeamMember.role for Archive of Users buckets
  * and mirrors Athlete status on the member profile.
+ * Also syncs staff Company role “SET AS NOT MEMBER” when the user is club/team staff.
  */
 export async function PATCH(request: NextRequest) {
   try {
@@ -39,6 +42,11 @@ export async function PATCH(request: NextRequest) {
     const membershipStatus = statusRaw as MemberArchiveStatus;
     const role = roleValueForMemberArchiveStatus(membershipStatus);
     const workspaceId = auth.ctx.club.id;
+    const ws = {
+      kind: (auth.ctx.workspaceKind === 'team' ? 'team' : 'club') as 'club' | 'team',
+      id: workspaceId,
+      name: auth.ctx.club.name,
+    };
 
     if (auth.ctx.workspaceKind === 'team') {
       const existing = await prisma.teamMember.findFirst({
@@ -74,6 +82,20 @@ export async function PATCH(request: NextRequest) {
         membershipRowId: existing.id,
         membershipStatus,
       });
+    }
+
+    await syncStaffDetailsFromArchiveStatus(ws, memberId, membershipStatus);
+
+    // Approving a pending member into Members settles club credit components.
+    if (
+      auth.ctx.workspaceKind !== 'team' &&
+      membershipStatus === 'member'
+    ) {
+      try {
+        await settleCreditsOnApprove(workspaceId, memberId);
+      } catch (e) {
+        console.warn('settleCreditsOnApprove:', e);
+      }
     }
 
     return NextResponse.json({ ok: true, memberId, membershipStatus });

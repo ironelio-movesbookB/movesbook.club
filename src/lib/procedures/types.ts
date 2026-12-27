@@ -25,6 +25,11 @@ export type ExpenseInvoiceImage = {
   name: string;
   url: string;
 };
+export type MemberCreditReceiptDocument = {
+  name: string;
+  url: string;
+  contentType: string;
+};
 
 export type ExpenseRecurrenceInterval =
   | "7d"
@@ -98,6 +103,8 @@ export type ProcedureReceiptDto = {
   procedurePaymentId: string | null;
   memberId: string;
   memberName: string;
+  /** Member account email when available (archive share default To). */
+  memberEmail?: string | null;
   documentType: string | null;
   documentNumber: string | null;
   amount: number;
@@ -109,6 +116,8 @@ export type ProcedureReceiptDto = {
   annotations: string | null;
   typology: string;
   operatorName: string;
+  /** Pay mode of the linked procedure payment. */
+  payMode?: string | null;
   /** True when another receipt in the club shares the same document type + number. */
   isDuplicate?: boolean;
 };
@@ -171,10 +180,13 @@ export type AddProcedurePaymentInput = {
   notes?: string | null;
   operatorId?: string | null;
   operatorPassword?: string | null;
+  requireOperatorPassword?: boolean;
   /** Set only when the member pay link is confirmed. The desk already checked the password. */
   skipOperatorPassword?: boolean;
   payMode?: string | null;
   paymentType?: string | null;
+  /** Voucher amount requested by the desk form; server clamps it to availability. */
+  creditVoucherAmount?: number | null;
   taxDoc?: boolean;
   debtTotal?: number | null;
   debtExpire?: string | null;
@@ -185,6 +197,11 @@ export type AddProcedurePaymentInput = {
   receiptAnnotations?: string | null;
   serviceName?: string | null;
   taxDocument?: TaxDocumentInput | null;
+  /**
+   * When true, create the payment row as to-be-verified without updating
+   * balances or creating a receipt. Settlement runs on operator confirm.
+   */
+  deferSettlement?: boolean;
 };
 
 export type ListQuery = {

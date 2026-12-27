@@ -3,12 +3,14 @@
 import Image from 'next/image';
 import {
   UserCircle,
+  User,
   BookOpen,
   Building2,
   Eye,
   ChevronDown,
   Settings,
 } from 'lucide-react';
+import { useRouter } from 'next/navigation';
 import { useLanguage } from '@/contexts/LanguageContext';
 import ClubMembersDashboardSection from '@/components/club/ClubMembersDashboardSection';
 import ClubMyClubInfoSubmenu from '@/components/club/ClubMyClubInfoSubmenu';
@@ -65,6 +67,8 @@ export default function SidebarClubMyEntityTop({
   onClubBootstrapped,
   onChatClick,
   onMessagesClick,
+  onMemberInfoClick,
+  memberOfKind = 'club',
 }: {
   personName: string;
   club: ClubEntity | null;
@@ -78,10 +82,31 @@ export default function SidebarClubMyEntityTop({
   }) => void;
   onChatClick?: () => void;
   onMessagesClick?: () => void;
+  /** Opens this user's Member profile for the selected club/team. */
+  onMemberInfoClick?: () => void;
+  memberOfKind?: string;
 }) {
   const { t } = useLanguage();
   const { user } = useAuth();
+  const router = useRouter();
   const canManageClub = canManageClubWebsite(user?.id, userType, club);
+
+  const openMemberInfo = () => {
+    if (onMemberInfoClick) {
+      onMemberInfoClick();
+      return;
+    }
+    if (!user?.id || !club?.id) return;
+    const q = new URLSearchParams();
+    const kind = memberOfKind || 'club';
+    if (kind === 'team') q.set('teamId', club.id);
+    else if (kind === 'coaching-group') q.set('coachId', club.id);
+    else q.set('clubId', club.id);
+    q.set('mode', 'edit');
+    router.push(
+      `/clubMembers/memberProfile/${encodeURIComponent(user.id)}?${q.toString()}`,
+    );
+  };
   const logoInputRef = useEntityImageInput();
   const entityVisual = useEntityVisual(club?.id, club?.description);
   const logoUrl = entityVisual.logoUrl || resolvePublicImageUrl(club?.imageUrl);
@@ -216,6 +241,21 @@ export default function SidebarClubMyEntityTop({
             <ChevronDown className="w-4 h-4 opacity-90" />
           </button>
         )}
+
+        {!officialClubLayout && user?.id && club?.id ? (
+          <button
+            type="button"
+            onClick={openMemberInfo}
+            className="w-full bg-teal-800 hover:bg-teal-700 text-white py-2.5 px-3 flex items-center justify-between transition-colors border-b border-teal-700"
+            title="Open your Member profile for this club"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <User className="w-5 h-5 shrink-0" />
+              <span className="font-semibold tracking-wide truncate">Member Info</span>
+            </div>
+            <ChevronDown className="w-4 h-4 opacity-90" />
+          </button>
+        ) : null}
 
         {officialClubLayout ? null : (
           <button

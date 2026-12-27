@@ -37,7 +37,8 @@ interface NewsToolboxProps {
   languages?: Language[];
 }
 
-const getFlagFileName = (code: string): string => {
+/** Flag image file under /public/flags for a language code. */
+export const getFlagFileName = (code: string): string => {
   const flagMap: Record<string, string> = {
     'en': 'en.png',
     'fr': 'fr.png',

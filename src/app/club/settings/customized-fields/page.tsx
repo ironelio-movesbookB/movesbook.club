@@ -188,7 +188,7 @@ export default function CustomizedFieldsPage() {
                 />
               </Field>
               {draftType === 'list' ? (
-                <Field label="Options (comma separated)">
+                <Field label="Options (comma separated, shown as multicheck)">
                   <TextInput
                     disabled={!canEdit}
                     value={draftListOptions}

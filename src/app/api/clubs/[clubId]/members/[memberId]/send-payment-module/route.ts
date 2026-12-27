@@ -140,6 +140,7 @@ export async function POST(
       payUrl = `${registrationOrigin(request)}/pay/club/${payment.id}`;
       emailed = await emailMemberPayLink({
         memberUserId: params.memberId,
+        entityId: params.clubId,
         entityName,
         amountEur: amount,
         payUrl,
