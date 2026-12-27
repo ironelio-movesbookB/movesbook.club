@@ -81,7 +81,7 @@ export default function SponsorPurchaseWizard({ orgId }: { orgId: string }) {
     if (!terms) return;
     setDeadlinesCount((c) => Math.min(terms.maxDeadlines, Math.max(1, c)));
     setPaidAmount(terms.totalCost > 0 ? String(terms.totalCost) : '');
-  }, [contractChoice, terms?.maxDeadlines, terms?.totalCost]);
+  }, [contractChoice, terms]);
 
   const installmentHint = useMemo(() => {
     if (!terms || deadlinesCount < 1) return '';

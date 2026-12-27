@@ -60,7 +60,7 @@ export function MarketingMediaManager({ sectionKey }: Props) {
     [sports]
   );
 
-  const items = marketing?.[sectionKey] || [];
+  const items = useMemo(() => marketing?.[sectionKey] || [], [marketing, sectionKey]);
 
   const visible = useMemo(() => {
     return items.filter((item) => {

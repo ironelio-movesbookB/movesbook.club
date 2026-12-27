@@ -523,13 +523,13 @@ export default function ClubDocumentsFolderPage() {
     top: number;
   } | null>(null);
 
-  const closeIncludedTip = () => {
+  const closeIncludedTip = useCallback(() => {
     includedTipOpenRef.current = false;
     tipAnchorRef.current = null;
     setIncludedTip(null);
-  };
+  }, []);
 
-  const placeIncludedTip = (labels: string[], anchor: HTMLElement) => {
+  const placeIncludedTip = useCallback((labels: string[], anchor: HTMLElement) => {
     if (!includedTipOpenRef.current) return;
     if (!anchor.isConnected) {
       closeIncludedTip();
@@ -542,7 +542,7 @@ export default function ClubDocumentsFolderPage() {
     const below = rect.bottom + 6;
     const top = below + height > window.innerHeight - 8 ? Math.max(8, rect.top - height - 6) : below;
     setIncludedTip({ labels, left, top });
-  };
+  }, [closeIncludedTip]);
 
   const openIncludedTip = (labels: string[], anchor: HTMLElement) => {
     includedTipOpenRef.current = true;
@@ -572,7 +572,7 @@ export default function ClubDocumentsFolderPage() {
       window.removeEventListener('resize', place);
       document.removeEventListener('pointerdown', onPointerDown);
     };
-  }, [includedTipOpen, includedTip]);
+  }, [includedTipOpen, includedTip, placeIncludedTip, closeIncludedTip]);
 
   const renderFolderTitle = (item: FolderItem) => {
     const keys = item.sourceKeys || [];

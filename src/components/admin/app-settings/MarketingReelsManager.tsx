@@ -102,7 +102,7 @@ export function MarketingReelsManager() {
   );
   const [filterCountry, setFilterCountry] = useState('');
 
-  const items = marketing?.reels || [];
+  const items = useMemo(() => marketing?.reels || [], [marketing]);
 
   const filledSlots = useMemo(() => {
     const keys = new Set<string>();

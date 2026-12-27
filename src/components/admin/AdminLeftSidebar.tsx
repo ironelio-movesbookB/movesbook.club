@@ -110,7 +110,7 @@ interface AdminSidebarProps {
 export default function AdminLeftSidebar({ isOpen, onToggle }: AdminSidebarProps) {
   const pathname = usePathname() || '';
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({
-    stats: true,
+    stats: false,
     promo: false,
     club: false,
     membership: false,
@@ -142,7 +142,7 @@ export default function AdminLeftSidebar({ isOpen, onToggle }: AdminSidebarProps
   });
 
   const [openSubSections, setOpenSubSections] = useState<Record<string, boolean>>({
-    stats_super_admin: true,
+    stats_super_admin: false,
   });
   const [internalIsOpen, setInternalIsOpen] = useState(true);
   const [isDndMounted, setIsDndMounted] = useState(false);

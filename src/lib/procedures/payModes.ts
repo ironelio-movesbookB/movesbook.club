@@ -331,6 +331,28 @@ export function normalizePaymentTypeValue(
   return byLabel?.value ?? '';
 }
 
+/**
+ * Order / desk payment form modes, including POS, credit voucher, Stripe and Pay by link
+ * (those are not in PAYMENT_TYPE_OPTIONS, so normalizePaymentTypeValue would drop them).
+ * "Pay with link" is the same send-link process, so it maps to pay_by_link.
+ * "Collect and pay on site" (pickup) has no pay-mode default — returns ''.
+ */
+export function normalizeDeskPayMode(value: string | null | undefined): string {
+  if (!value) return '';
+  const raw = String(value).trim().replace(/-/g, '_');
+  if (!raw || raw === 'pickup') return '';
+  if (raw === PAY_WITH_LINK_METHOD) return PAY_BY_LINK_METHOD;
+  if (
+    raw === 'pos' ||
+    raw === 'credit_voucher' ||
+    raw === 'stripe' ||
+    raw === PAY_BY_LINK_METHOD
+  ) {
+    return raw;
+  }
+  return normalizePaymentTypeValue(raw);
+}
+
 export function legacyPayModeToValue(
   code: string | number | null | undefined,
 ): PaymentTypeValue | (typeof RETIRED_PAYMENT_TYPES)[number]['value'] {

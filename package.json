@@ -1,9 +1,6 @@
 {
   "name": "workout-management-system",
   "version": "1.0.0",
-  "prisma": {
-    "seed": "ts-node -r tsconfig-paths/register --transpile-only -P prisma/tsconfig.seed.json prisma/seed.ts"
-  },
   "scripts": {
     "dev": "next dev -p 3000",
     "build": "prisma generate && node --max-old-space-size=6144 ./node_modules/next/dist/bin/next build",

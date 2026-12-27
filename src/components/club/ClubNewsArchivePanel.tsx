@@ -157,11 +157,13 @@ export default function ClubNewsArchivePanel({
     movesbook: string[];
   }>({ adminStaff: [], members: [], movesbook: [] });
   /** Admin & staff ids; a club admin viewer counts too (their own posts show under "posted by admin & staff"). */
-  const adminStaffIdsWithViewer = (): string[] => {
+  const viewerId = user?.id;
+  const viewerUserType = user?.userType;
+  const adminStaffIdsWithViewer = useCallback((): string[] => {
     const ids = roleIdsRef.current.adminStaff;
-    const viewerIsClubAdmin = Boolean(user?.userType && isClubAccountUserType(user.userType));
-    return viewerIsClubAdmin && user?.id && !ids.includes(user.id) ? [...ids, user.id] : ids;
-  };
+    const viewerIsClubAdmin = Boolean(viewerUserType && isClubAccountUserType(viewerUserType));
+    return viewerIsClubAdmin && viewerId && !ids.includes(viewerId) ? [...ids, viewerId] : ids;
+  }, [viewerId, viewerUserType]);
 
   useEffect(() => {
     if (hasFetchedDropdownDataRef.current) return;
@@ -429,7 +431,7 @@ export default function ClubNewsArchivePanel({
     languages,
     postedByFilter,
     user?.id,
-    user?.userType,
+    adminStaffIdsWithViewer,
   ]);
 
   useEffect(() => {

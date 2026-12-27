@@ -677,8 +677,6 @@ function MemberListPageContent() {
     [
       archiveViewMode,
       busyId,
-      archiveViewMode,
-      busyId,
       clubId,
       creditLedgers,
       eventsMode,

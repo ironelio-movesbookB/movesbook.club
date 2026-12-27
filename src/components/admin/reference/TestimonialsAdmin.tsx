@@ -783,8 +783,8 @@ export default function TestimonialsAdmin() {
                       <Settings className="h-4 w-4" />
                     </button>
                     <div className="h-14 w-14 flex-shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
                       {(entry.photoUrl || entry.user?.image) && (
+                        // eslint-disable-next-line @next/next/no-img-element
                         <img
                           src={entry.photoUrl || entry.user?.image || ''}
                           alt=""

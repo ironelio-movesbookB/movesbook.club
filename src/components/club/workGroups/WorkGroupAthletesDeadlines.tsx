@@ -81,9 +81,10 @@ export default function WorkGroupAthletesDeadlines({
     }
   }, [groupId]);
 
+  const memberIdsKey = members.map((m) => m.id).join(',');
   useEffect(() => {
     void load();
-  }, [load, members.map((m) => m.id).join(',')]);
+  }, [load, memberIdsKey]);
 
   const rowFor = (memberId: string) => rows.find((r) => r.memberId === memberId);
 
