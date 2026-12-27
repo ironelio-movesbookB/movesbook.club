@@ -10,6 +10,7 @@ export function SectionCard({
   titleClassName,
   collapsible = false,
   defaultOpen = true,
+  headerAction,
 }: {
   title: string;
   children: ReactNode;
@@ -18,6 +19,8 @@ export function SectionCard({
   /** Header becomes a show/hide toggle. */
   collapsible?: boolean;
   defaultOpen?: boolean;
+  /** Optional control on the right of the header (e.g. Create link). */
+  headerAction?: ReactNode;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const bar =
@@ -30,6 +33,20 @@ export function SectionCard({
           : 'bg-gray-700';
   const headerClass = `${bar} px-3 py-2 font-semibold text-white ${titleClassName || 'text-sm'}`;
   const isOpen = !collapsible || open;
+  const titleRow = (
+    <div className="flex w-full items-center justify-between gap-3">
+      <span className="min-w-0">{title}</span>
+      {headerAction ? (
+        <div
+          className="shrink-0"
+          onClick={(e) => e.stopPropagation()}
+          onKeyDown={(e) => e.stopPropagation()}
+        >
+          {headerAction}
+        </div>
+      ) : null}
+    </div>
+  );
   return (
     <section className="mb-4 overflow-hidden rounded border border-gray-300 bg-white">
       {collapsible ? (
@@ -39,7 +56,7 @@ export function SectionCard({
           aria-expanded={open}
           className={`${headerClass} flex w-full items-center justify-between gap-2 text-left`}
         >
-          <span>{title}</span>
+          {titleRow}
           <ChevronDown
             className={`h-5 w-5 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`}
             aria-hidden
@@ -47,7 +64,7 @@ export function SectionCard({
           <span className="sr-only">{open ? 'Hide section' : 'Show section'}</span>
         </button>
       ) : (
-        <div className={headerClass}>{title}</div>
+        <div className={headerClass}>{titleRow}</div>
       )}
       {isOpen ? <div className="space-y-3 p-3 md:p-4">{children}</div> : null}
     </section>

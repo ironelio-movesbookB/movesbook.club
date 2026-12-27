@@ -12,6 +12,7 @@ import {
   SUBSCRIPTION_TIERS as TIERS,
   usesCoachTeamClubSharingLayout,
 } from '@/lib/admin/subscriptionEditSettingsLayout';
+import { getRegistrationUiLabels } from '@/lib/registration/registrationUiLabels';
 
 /** Days value shown in availability / sharing panels (renewal duration, else first). */
 export function getSubscriptionSharingDaysValue(days1: number, days2: number): number {
@@ -28,6 +29,7 @@ type SubscriptionMembershipSharingDisplayProps = {
   mode?: SubscriptionSharingDisplayMode;
   /** Hide the days-duration tier row (coach / team / club admin preview). */
   hideDaysDuration?: boolean;
+  lang?: string;
 };
 
 function roleLabel(userType: SubscriptionUserType): string {
@@ -39,7 +41,8 @@ function roleLabel(userType: SubscriptionUserType): string {
 }
 
 function showsAthletesRelation(userType: SubscriptionUserType): boolean {
-  return userType === 'coach' || userType === 'team' || userType === 'club';
+  // Coach: no Free athlete accounts block (Team / Club keep it).
+  return userType === 'team' || userType === 'club';
 }
 
 export default function SubscriptionMembershipSharingDisplay({
@@ -48,31 +51,50 @@ export default function SubscriptionMembershipSharingDisplay({
   daysValue,
   mode = 'registration',
   hideDaysDuration = false,
+  lang = 'en',
 }: SubscriptionMembershipSharingDisplayProps) {
+  const labels = getRegistrationUiLabels(lang);
   const role = roleLabel(userType);
   const coachTeamClubLayout = usesCoachTeamClubSharingLayout(userType);
-  const showDaysDuration = !hideDaysDuration && !coachTeamClubLayout;
+  // Athlete: Duration removed — show 1 Coach instead. Coach/team/club already hide duration.
+  const showDaysDuration = false;
+  void daysValue;
+  void hideDaysDuration;
   const athletesRelation = showsAthletesRelation(userType);
-  const relationLabel = athletesRelation
-    ? 'Free athlete accounts included in the package'
-    : 'Coaches';
+  const showOneCoach = userType === 'athlete';
   const athleteTierLimits = getAthleteTierLimits(settings);
   const tierValue = (tier: SubscriptionTier): string => {
-    if (athletesRelation) {
-      const value = athleteTierLimits[tier];
-      return value === -1 ? '∞' : String(value);
-    }
-    return settings.coachTiers[tier] ? String(settings.coachesLimit) : '';
+    const value = athleteTierLimits[tier];
+    return value === -1 ? '∞' : String(value);
   };
   const coachSharing = settings.coachSharing ?? { limit: 1, sharingEnabled: true };
+  const oneCoachValue = settings.coachesLimit || 1;
 
   const membershipRows = [
     ...(coachTeamClubLayout
-      ? [{ label: 'Coaches' as const, setting: coachSharing, shareLabel: 'Sharing with coaches' }]
+      ? [
+          {
+            label: labels.coaches,
+            setting: coachSharing,
+            shareLabel: labels.sharingWith(labels.coaches.toLowerCase()),
+          },
+        ]
       : []),
-    { label: 'Teams' as const, setting: settings.teams, shareLabel: 'Sharing with teams' },
-    { label: 'Groups' as const, setting: settings.groups, shareLabel: 'Sharing with groups' },
-    { label: 'Clubs' as const, setting: settings.clubs, shareLabel: 'Sharing with clubs' },
+    {
+      label: labels.teams,
+      setting: settings.teams,
+      shareLabel: labels.sharingWith(labels.teams.toLowerCase()),
+    },
+    {
+      label: labels.clubs,
+      setting: settings.clubs,
+      shareLabel: labels.sharingWith(labels.clubs.toLowerCase()),
+    },
+    {
+      label: labels.groups,
+      setting: settings.groups,
+      shareLabel: labels.sharingWith(labels.groups.toLowerCase()),
+    },
   ];
 
   const wrapperClass =
@@ -88,19 +110,15 @@ export default function SubscriptionMembershipSharingDisplay({
         </p>
       ) : null}
 
-      {showDaysDuration ? (
+      {showDaysDuration ? null : null}
+
+      {showOneCoach ? (
         <div>
-          <div className="mb-2 text-sm font-medium text-gray-800">Days duration</div>
-          <div className="flex flex-wrap items-center gap-2">
-            {TIERS.map((tier) => (
-              <span
-                key={tier.key}
-                className="inline-flex h-10 w-14 items-center justify-center border border-gray-300 bg-[#e8e8e8] text-sm"
-                title={tier.label}
-              >
-                {daysValue}!
-              </span>
-            ))}
+          <div className="mb-2 text-sm font-medium text-gray-800">{labels.oneCoach}</div>
+          <div className="flex flex-wrap items-end gap-2">
+            <span className="inline-flex h-10 w-14 items-center justify-center border border-gray-300 bg-[#e8e8e8] text-sm">
+              {oneCoachValue === -1 ? '∞' : oneCoachValue}
+            </span>
             <span className="ml-auto border border-gray-300 px-2 py-1 text-xs text-gray-600">
               -1=Unlimited
             </span>
@@ -108,38 +126,36 @@ export default function SubscriptionMembershipSharingDisplay({
         </div>
       ) : null}
 
-      <div>
-        <div className="mb-2 text-sm font-medium text-gray-800">{relationLabel}</div>
-        {athletesRelation ? (
+      {athletesRelation ? (
+        <div>
+          <div className="mb-2 text-sm font-medium text-gray-800">{labels.freeAthleteAccounts}</div>
           <p className="mb-2 max-w-3xl text-xs leading-5 text-gray-600">
-            With Trial and Basic accounts, athletes can freely view all their financial data and
-            receive information and notifications from the club or team. The Premium and Pro
-            versions offer athletes a wide range of additional features.
+            {labels.freeAthleteAccountsBlurb}
           </p>
-        ) : null}
-        <div className="flex flex-wrap items-end gap-2">
-          {TIERS.map((tier) => (
-            <div key={tier.key} className="flex flex-col items-center gap-1">
-              {coachTeamClubLayout ? (
-                <span className="text-[10px] font-semibold uppercase tracking-wide text-gray-500">
-                  {tier.label}
+          <div className="flex flex-wrap items-end gap-2">
+            {TIERS.map((tier) => (
+              <div key={tier.key} className="flex flex-col items-center gap-1">
+                {coachTeamClubLayout ? (
+                  <span className="text-[10px] font-semibold uppercase tracking-wide text-gray-500">
+                    {tier.label === 'Pro' ? 'Professional' : tier.label}
+                  </span>
+                ) : null}
+                <span
+                  className="inline-flex h-10 w-14 items-center justify-center border border-gray-300 bg-[#e8e8e8] text-sm"
+                  title={tier.label}
+                >
+                  {tierValue(tier.key)}
                 </span>
-              ) : null}
-              <span
-                className="inline-flex h-10 w-14 items-center justify-center border border-gray-300 bg-[#e8e8e8] text-sm"
-                title={tier.label}
-              >
-                {tierValue(tier.key)}
-              </span>
-            </div>
-          ))}
+              </div>
+            ))}
+          </div>
         </div>
-      </div>
+      ) : null}
 
       <div className="border border-gray-300 p-4">
         <p className="mb-1 text-sm text-gray-700">{getMembershipSectionLabel(userType, role)}</p>
         {coachTeamClubLayout ? (
-          <p className="mb-3 text-xs text-gray-600">The areas to be shared can be selected</p>
+          <p className="mb-3 text-xs text-gray-600">{labels.shareAreas}</p>
         ) : null}
         {membershipRows.map(({ label, setting, shareLabel }) => (
           <div
@@ -165,6 +181,24 @@ export default function SubscriptionMembershipSharingDisplay({
         ))}
         <p className="mt-2 text-xs text-gray-500">-1=Unlimited</p>
       </div>
+
+      {coachTeamClubLayout && settings.creatableCompanies != null ? (
+        <div className="border border-gray-300 bg-[#f7f7f7] p-4">
+          <div className="text-sm font-bold text-[#7a1f2e]">{labels.creatableCompaniesTitle}</div>
+          <p className="mt-1 text-xs text-gray-600">{labels.creatableCompaniesHint}</p>
+          <div className="mt-3 flex items-center gap-4">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/images/crane-structure.png"
+              alt=""
+              className="h-16 w-16 object-contain"
+            />
+            <span className="inline-flex min-h-14 min-w-14 items-center justify-center border-2 border-gray-400 bg-white px-4 text-3xl font-bold text-[#c0392b]">
+              {settings.creatableCompanies}
+            </span>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -173,10 +207,13 @@ export default function SubscriptionMembershipSharingDisplay({
 export function SubscriptionSharingSummary({
   settings,
   userType,
+  lang = 'en',
 }: {
   settings: SubscriptionEditSettings;
   userType: SubscriptionUserType;
+  lang?: string;
 }) {
+  const labels = getRegistrationUiLabels(lang);
   const role = roleLabel(userType);
   const coachTeamClubLayout = usesCoachTeamClubSharingLayout(userType);
   const coachSharing = settings.coachSharing ?? { limit: 1, sharingEnabled: true };
@@ -187,24 +224,32 @@ export function SubscriptionSharingSummary({
 
   if (coachTeamClubLayout) {
     rows.push({
-      label: 'Coaches',
+      label: labels.coaches,
       limit: coachSharing.limit,
       sharingEnabled: coachSharing.sharingEnabled,
     });
   }
 
   rows.push(
-    { label: 'Teams', limit: settings.teams.limit, sharingEnabled: settings.teams.sharingEnabled },
     {
-      label: 'Groups',
+      label: labels.teams,
+      limit: settings.teams.limit,
+      sharingEnabled: settings.teams.sharingEnabled,
+    },
+    {
+      label: labels.clubs,
+      limit: settings.clubs.limit,
+      sharingEnabled: settings.clubs.sharingEnabled,
+    },
+    {
+      label: labels.groups,
       limit: settings.groups.limit,
       sharingEnabled: settings.groups.sharingEnabled,
     },
-    { label: 'Clubs', limit: settings.clubs.limit, sharingEnabled: settings.clubs.sharingEnabled },
   );
 
   const enabled = rows.filter((row) => row.sharingEnabled);
-  const showAthletes = coachTeamClubLayout && athleteTiersShown.length > 0;
+  const showAthletes = showsAthletesRelation(userType) && athleteTiersShown.length > 0;
   if (enabled.length === 0 && !showAthletes) return null;
 
   return (
@@ -217,13 +262,14 @@ export function SubscriptionSharingSummary({
           <li className="flex items-start gap-2">
             <Share2 className="mt-0.5 h-4 w-4 shrink-0 text-[#5cb85c]" aria-hidden />
             <span>
-              Athletes (free accounts):{' '}
+              {labels.freeAthleteAccounts}:{' '}
               {athleteTiersShown.map((tier, i) => {
                 const value = athleteTierLimits[tier.key];
                 return (
                   <span key={tier.key}>
                     {i > 0 ? ' · ' : ''}
-                    {tier.label} <span className="font-semibold">{value === -1 ? 'Unlimited' : value}</span>
+                    {tier.label}{' '}
+                    <span className="font-semibold">{value === -1 ? 'Unlimited' : value}</span>
                   </span>
                 );
               })}
@@ -235,15 +281,13 @@ export function SubscriptionSharingSummary({
             <Share2 className="h-4 w-4 shrink-0 text-[#5cb85c]" aria-hidden />
             <span>
               {label}:{' '}
-              <span className="font-semibold">
-                {limit === -1 ? 'Unlimited' : limit}
-              </span>
+              <span className="font-semibold">{limit === -1 ? 'Unlimited' : limit}</span>
             </span>
           </li>
         ))}
       </ul>
       <p className="mt-1 text-[10px] text-gray-500">
-        Full details in Package → Availability shares
+        Full details in Package → {labels.availabilityShares}
       </p>
     </div>
   );

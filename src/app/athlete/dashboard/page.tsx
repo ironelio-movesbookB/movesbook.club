@@ -98,6 +98,7 @@ import AthleteMyPageRightSidebarExtras from '@/components/dashboard/AthleteMyPag
 import AthleteMyClubRightSidebar from '@/components/dashboard/AthleteMyClubRightSidebar';
 import MemberRegistrationInfoPanel from '@/components/member/MemberRegistrationInfoPanel';
 import MemberContactActivitiesPanel from '@/components/member/MemberContactActivitiesPanel';
+import MemberSelfProfilePanel from '@/components/profile/MemberSelfProfilePanel';
 import {
   getDashboardPathForUserType,
   isClubAccountUserType,
@@ -168,6 +169,8 @@ function AthleteDashboardContent() {
     | 'mood-music'
     | 'registration-info'
     | 'contact-activities'
+    | 'alert-posted'
+    | 'coach-notes'
     | 'staff-feedbacks'
     | 'club-staff-messages'
   >('overview');
@@ -826,6 +829,8 @@ function AthleteDashboardContent() {
                   </button>
                   <button
                     type="button"
+                    onClick={() => window.open('/faqs', '_blank', 'noopener')}
+                    title="Open the FAQs"
                     className="bg-transparent border-0 text-sm font-sans text-yellow-400 hover:text-yellow-300 whitespace-nowrap shrink-0 font-medium cursor-pointer rounded px-1 py-0.5 -mx-1 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-yellow-400/70 focus-visible:ring-offset-2 focus-visible:ring-offset-gray-800"
                   >
                     FAQ
@@ -983,6 +988,13 @@ function AthleteDashboardContent() {
               <DarkSidebar
                 userType={asMember ? 'ATHLETE' : user?.userType || ''}
                 entityTabLabel={asMember ? memberTabLabel : undefined}
+                memberOfEntity={
+                  asMember && memberId
+                    ? { kind: memberKind || 'club', id: memberId }
+                    : selectedClubId || myClubs[0]?.id
+                      ? { kind: 'club', id: selectedClubId ?? myClubs[0]!.id }
+                      : null
+                }
                 entities={
                   asMember && memberId
                     ? [{ id: memberId, name: memberName || memberTabLabel }]
@@ -1021,6 +1033,14 @@ function AthleteDashboardContent() {
                 onContactActivitiesClick={() => {
                   setActiveTab('my-page');
                   setActiveSection('contact-activities');
+                }}
+                onAlertPostedClick={() => {
+                  setActiveTab('my-page');
+                  setActiveSection('alert-posted');
+                }}
+                onCoachNotesClick={() => {
+                  setActiveTab('my-page');
+                  setActiveSection('coach-notes');
                 }}
                 onMyFeedbacksStaffClick={() => {
                   setActiveTab('my-page');
@@ -1191,6 +1211,38 @@ function AthleteDashboardContent() {
                         id: c.id,
                         name: c.name,
                       }))}
+                      onClose={() => setActiveSection('overview')}
+                    />
+                  </div>
+                ) : null}
+                {activeSection === 'alert-posted' && user?.id ? (
+                  <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-gray-200 bg-white p-4 shadow-sm md:p-5">
+                    <MemberSelfProfilePanel
+                      userId={user.id}
+                      clubs={myClubs.map((c: { id: string; name: string }) => ({
+                        id: c.id,
+                        name: c.name,
+                      }))}
+                      initialTab="messages-staff"
+                      onlyTabs={['messages-staff']}
+                      title="Alert posted"
+                      description="Alerts posted by club/team staff about your membership."
+                      onClose={() => setActiveSection('overview')}
+                    />
+                  </div>
+                ) : null}
+                {activeSection === 'coach-notes' && user?.id ? (
+                  <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-gray-200 bg-white p-4 shadow-sm md:p-5">
+                    <MemberSelfProfilePanel
+                      userId={user.id}
+                      clubs={myClubs.map((c: { id: string; name: string }) => ({
+                        id: c.id,
+                        name: c.name,
+                      }))}
+                      initialTab="notes-coach"
+                      onlyTabs={['notes-coach']}
+                      title="Coach Info"
+                      description="Coach notes and reflections for you as a member."
                       onClose={() => setActiveSection('overview')}
                     />
                   </div>

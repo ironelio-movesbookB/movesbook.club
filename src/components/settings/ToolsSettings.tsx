@@ -97,7 +97,6 @@ function getAllowedTabs(isAdmin: boolean, mode: 'tools' | 'technical'): ToolsTab
       'sections',
       'bodyBuildingTechniques',
       'commonDailyActions',
-      'insertActions',
       'sportDropdownParameters',
     ];
   }
@@ -1143,46 +1142,120 @@ export default function ToolsSettings({
   // Handle Load from Movesbook (for non-admin users)
   const handleLoadAdminDefaults = async () => {
     const languageName = SUPPORTED_LANGUAGES.find(l => l.code === selectedLanguage)?.name || selectedLanguage;
+    const lang = (selectedLanguage || 'en').toLowerCase().split('-')[0];
     
     const confirmed = window.confirm(
-      "Do you want to continue?"
+      `Load Movesbook ${languageName} defaults and ADD them to your current list?\n\nExisting items stay. You can delete any duplicates yourself.\n\nNote: sections already used in workout plans are kept even if you delete them later from this list.`
     );
     
     if (!confirmed) return;
+
+    const remintImported = <T extends { id?: string }>(items: T[]): T[] =>
+      items.map((item, index) => ({
+        ...item,
+        id: `mb-import-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 8)}`,
+        isUserCreated: true,
+      }));
+
+    const localizeItem = (item: any) => {
+      const titleByLanguage =
+        item?.titleByLanguage && typeof item.titleByLanguage === 'object'
+          ? item.titleByLanguage
+          : undefined;
+      const descriptionByLanguage =
+        item?.descriptionByLanguage && typeof item.descriptionByLanguage === 'object'
+          ? item.descriptionByLanguage
+          : undefined;
+      const title =
+        (typeof titleByLanguage?.[lang] === 'string' && titleByLanguage[lang].trim()) ||
+        (typeof item?.title === 'string' && item.title.trim()) ||
+        (typeof item?.name === 'string' && item.name.trim()) ||
+        '';
+      const description =
+        (typeof descriptionByLanguage?.[lang] === 'string' &&
+          descriptionByLanguage[lang].trim()) ||
+        (typeof item?.description === 'string' && item.description) ||
+        '';
+      return {
+        ...item,
+        title,
+        description,
+        name: title,
+      };
+    };
+
+    const localizeList = (items: any[] | undefined) =>
+      Array.isArray(items) ? remintImported(items.map(localizeItem)) : [];
     
     try {
-      const response = await fetch(`/api/admin/tools-defaults/load?language=${selectedLanguage}`);
-      const data = await response.json();
+      let response = await fetch(`/api/admin/tools-defaults/load?language=${encodeURIComponent(lang)}`);
+      let data = await response.json().catch(() => ({}));
+      let usedEnglishFallback = false;
+
+      // If Super Admin has not published this language yet, fall back to English defaults
+      // and apply translated titles when available.
+      if ((!response.ok || !data.toolsData) && lang !== 'en') {
+        const enRes = await fetch('/api/admin/tools-defaults/load?language=en');
+        const enData = await enRes.json().catch(() => ({}));
+        if (enRes.ok && enData.toolsData) {
+          response = enRes;
+          data = enData;
+          usedEnglishFallback = true;
+        }
+      }
 
       if (response.ok && data.toolsData) {
-        // Get current user-created items (items with isUserCreated flag)
-        const userPeriods = periods.filter((p: any) => p.isUserCreated);
-        const userSections = sections.filter((s: any) => s.isUserCreated);
-        const userEquipment = equipment.filter((e: any) => e.isUserCreated);
-        const userExercises = exercises.filter((ex: any) => ex.isUserCreated);
-        const userDevices = devices.filter((d: any) => d.isUserCreated);
-        
-        // Load admin defaults and merge with user-created items
-        if (data.toolsData.periods) {
-          setPeriods([...data.toolsData.periods, ...userPeriods]);
+        const imported = data.toolsData;
+        let addedCount = 0;
+        const onPeriods = activeTab === 'periods';
+        const onSections = activeTab === 'sections' || activeTab === 'commonDailyActions';
+        const onTechniques = activeTab === 'bodyBuildingTechniques';
+        const loadAllTabs = !onPeriods && !onSections && !onTechniques;
+
+        // ADD to current lists (do not replace). Prefer active-tab scope.
+        if (imported.periods && (onPeriods || loadAllTabs)) {
+          const incoming = localizeList(imported.periods);
+          addedCount += incoming.length;
+          setPeriods((prev) => [...prev, ...incoming]);
         }
-        if (data.toolsData.sections) {
-          setSections([...data.toolsData.sections, ...userSections]);
+        if (imported.sections && (onSections || loadAllTabs)) {
+          const incoming = localizeList(imported.sections);
+          addedCount += incoming.length;
+          setSections((prev) => {
+            const baseOrder = prev.length;
+            return [
+              ...prev,
+              ...incoming.map((s: any, i: number) => ({ ...s, order: baseOrder + i })),
+            ];
+          });
         }
-        if (data.toolsData.sports) {
-          setSports([...data.toolsData.sports]); // Sports are read-only for users
+        if (imported.equipment && loadAllTabs) {
+          const incoming = localizeList(imported.equipment);
+          addedCount += incoming.length;
+          setEquipment((prev) => [...prev, ...incoming]);
         }
-        if (data.toolsData.equipment) {
-          setEquipment([...data.toolsData.equipment, ...userEquipment]);
+        if (imported.exercises && loadAllTabs) {
+          const incoming = localizeList(imported.exercises);
+          addedCount += incoming.length;
+          setExercises((prev) => [...prev, ...incoming]);
         }
-        if (data.toolsData.exercises) {
-          setExercises([...data.toolsData.exercises, ...userExercises]);
+        if (imported.devices && loadAllTabs) {
+          const incoming = localizeList(imported.devices);
+          addedCount += incoming.length;
+          setDevices((prev) => [...prev, ...incoming]);
         }
-        if (data.toolsData.devices) {
-          setDevices([...data.toolsData.devices, ...userDevices]);
+        // Sports stay as Movesbook catalog (replace is OK — users don't author sports)
+        if (imported.sports && Array.isArray(imported.sports) && imported.sports.length > 0 && loadAllTabs) {
+          setSports([...imported.sports]);
         }
-        
-        alert(`✅ Success!\n\nMovesbook settings for ${languageName} have been loaded and added to your current list.\n\nYour manually created items are preserved.`);
+
+        const fallbackNote = usedEnglishFallback
+          ? `\n\nNo published ${languageName} defaults were found, so English Movesbook defaults were used (with ${languageName} titles when available). Ask Super Admin to save ${languageName} defaults for exact language packs.`
+          : '';
+
+        alert(
+          `✅ Success!\n\nAdded ${addedCount} Movesbook item(s) to your current list.${fallbackNote}\n\nDuplicates are not removed automatically.`
+        );
       } else {
         alert(`❌ No admin defaults found for ${languageName}`);
       }
@@ -1495,7 +1568,7 @@ export default function ToolsSettings({
       {!periodizationOnly && !exerciseBankWorkspaceExpanded && (
         <div>
           <h2 className="text-3xl font-bold text-gray-900 dark:text-white">
-            {mode === 'technical' ? 'Technical Settings' : 'Tools Settings'}
+            {mode === 'technical' ? 'Technical Settings' : isAdmin ? 'Tools Settings' : 'Personal Tools'}
           </h2>
           <p className="text-gray-600 dark:text-gray-300 mt-1">
             {mode === 'technical'
@@ -1657,18 +1730,6 @@ export default function ToolsSettings({
             <span className="flex flex-col items-center leading-tight">
               <span>My Library of Exercises</span>
             </span>
-          </button>
-        )}
-        {allowedTabs.includes('insertActions') && (
-          <button
-            onClick={() => setActiveTab('insertActions')}
-            className={`px-6 py-3 font-semibold transition ${
-              activeTab === 'insertActions'
-                ? 'border-b-2 border-blue-600 text-blue-600'
-                : 'text-gray-600 hover:text-gray-900'
-            }`}
-          >
-            Action settings
           </button>
         )}
         {allowedTabs.includes('sportDropdownParameters') && (

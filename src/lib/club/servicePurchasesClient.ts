@@ -56,6 +56,8 @@ export function formatEuro(value: number | undefined | null): string {
 
 export function formatDate(value: string | Date | null | undefined): string {
   if (!value) return '-';
+  // Pending online pay-link labels must stay readable (not parsed as dates).
+  if (typeof value === 'string' && /^Pending by /i.test(value.trim())) return value.trim();
   // `new Date('yyyy-MM-dd')` is UTC midnight, which shows the previous day west of UTC.
   const dateOnly = typeof value === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(value) : null;
   const d = dateOnly

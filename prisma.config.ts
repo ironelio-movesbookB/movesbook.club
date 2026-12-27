@@ -42,6 +42,8 @@ export default defineConfig({
       'club_setting_subscription_typologies',
       'club_setting_typology_listprices',
       'club_setting_subscription_packages',
+      'club_card_timetables',
+      'club_card_timetable',
       'lanes_for_days',
       'subscription_modality_presets',
       'movesbook_deadlines',
@@ -52,6 +54,17 @@ export default defineConfig({
       'faq_entry_pages',
       'faq_list_items',
       'faq_view_settings',
+      // Back Office "Subjects" — created at runtime by src/lib/subjects/subjectService.ts.
+      'subject_entries',
+      'subject_entry_sections',
+      'subject_entry_translations',
+      'subject_entry_pages',
+      'subject_list_items',
+      'subject_view_settings',
+      // App settings (FitAI Coach mobile CMS) — created at runtime by src/lib/app-settings.
+      'app_settings',
+      'app_mobile_users', // former mobile-only accounts, emptied by Mobile users → Move now
+      'app_mobile_user_meta', // mobile app sport ids per website account
     ]
   }
 });

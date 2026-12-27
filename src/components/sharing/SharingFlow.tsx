@@ -30,6 +30,14 @@ const COMPANY_GROUP_LABELS: Partial<Record<SharePartyKind, string>> = {
   group: 'My Groups',
 };
 
+/** Colors for “Which company shares?” section headers. */
+const COMPANY_GROUP_LABEL_CLASS: Partial<Record<SharePartyKind, string>> = {
+  club: 'text-red-600',
+  team: 'text-blue-600',
+  coach: 'text-orange-500',
+  group: 'text-violet-600',
+};
+
 async function verifyAdminPassword(password: string): Promise<void> {
   await sharingFetch('/api/user/verify-password', {
     method: 'POST',
@@ -67,8 +75,12 @@ export default function SharingFlow({
       setSearching(true);
       setError(null);
       try {
+        const senderQs =
+          sender?.kind && sender.id
+            ? `&senderKind=${encodeURIComponent(sender.kind)}&senderId=${encodeURIComponent(sender.id)}`
+            : '';
         const data = await sharingFetch<{ rows: ShareSearchRow[] }>(
-          `/api/sharing/search?kind=${listKind}&q=${encodeURIComponent(q)}`,
+          `/api/sharing/search?kind=${listKind}&q=${encodeURIComponent(q)}${senderQs}`,
         );
         setRows(data.rows);
       } catch (e) {
@@ -77,7 +89,7 @@ export default function SharingFlow({
         setSearching(false);
       }
     },
-    [listKind],
+    [listKind, sender?.kind, sender?.id],
   );
 
   useEffect(() => {
@@ -85,7 +97,7 @@ export default function SharingFlow({
   }, [step, runSearch]);
 
   const chooseRecipient = async (row: ShareSearchRow) => {
-    if (!sender) return;
+    if (!sender || row.pendingShare) return;
     const party: ShareParty = { kind: row.kind, id: row.id, name: row.name, logo: row.logo };
     setRecipient(party);
     setStep('panel');
@@ -160,7 +172,11 @@ export default function SharingFlow({
           <div className="space-y-3">
             {groups.map((group) => (
               <div key={group.kind}>
-                <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-gray-500">
+                <p
+                  className={`mb-1 text-xs font-semibold uppercase tracking-wide ${
+                    COMPANY_GROUP_LABEL_CLASS[group.kind] ?? 'text-gray-500'
+                  }`}
+                >
                   {COMPANY_GROUP_LABELS[group.kind]}
                 </p>
                 <ul className="space-y-1">
@@ -248,25 +264,44 @@ export default function SharingFlow({
               <p className="py-12 text-center text-sm text-gray-500">No results</p>
             ) : (
               <ul className="space-y-2">
-                {rows.map((row) => (
-                  <li
-                    key={`${row.kind}-${row.id}`}
-                    className="flex items-center gap-3 rounded border border-gray-200 bg-white p-3 shadow-sm"
-                  >
-                    <ShareLogo party={row} size={48} />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate font-semibold text-blue-700">{row.name}</p>
-                      <p className="truncate text-xs text-gray-500">{row.subtitle}</p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => void chooseRecipient(row)}
-                      className="rounded bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700"
+                {rows.map((row) => {
+                  const pending = Boolean(row.pendingShare);
+                  return (
+                    <li
+                      key={`${row.kind}-${row.id}`}
+                      className={`flex items-center gap-3 rounded border p-3 shadow-sm ${
+                        pending
+                          ? 'border-gray-300 bg-gray-300'
+                          : 'border-gray-200 bg-white'
+                      }`}
                     >
-                      Select
-                    </button>
-                  </li>
-                ))}
+                      <ShareLogo party={row} size={48} />
+                      <div className="min-w-0 flex-1">
+                        <p className={`truncate font-semibold ${pending ? 'text-gray-700' : 'text-blue-700'}`}>
+                          {row.name}
+                        </p>
+                        <p className="truncate text-xs text-gray-500">{row.subtitle}</p>
+                      </div>
+                      {pending ? (
+                        <span className="shrink-0 text-xs font-semibold text-red-600">
+                          Request of sharing in pending
+                        </span>
+                      ) : null}
+                      <button
+                        type="button"
+                        disabled={pending}
+                        onClick={() => void chooseRecipient(row)}
+                        className={`rounded px-3 py-1.5 text-xs font-semibold text-white ${
+                          pending
+                            ? 'cursor-not-allowed bg-gray-400'
+                            : 'bg-red-600 hover:bg-red-700'
+                        }`}
+                      >
+                        Select
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>

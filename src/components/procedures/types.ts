@@ -1,5 +1,6 @@
 import React from 'react';
 import type { Member, Column } from '@/types/clubTable';
+import type { TaxDocumentFormValues } from './TaxDocumentModal';
 
 export type { Member, Column };
 
@@ -41,16 +42,24 @@ export type PaymentFormValues = {
   payMode?: string;
   operatorId?: string;
   operatorPassword?: string;
-  taxDocument?: Record<string, unknown>;
+  taxDocument?: TaxDocumentFormValues;
 };
 
 export type PaymentFormProps = {
   maxAmount: number;
+  memberName: string;
+  totalAmount: number;
   disabled?: boolean;
   saving?: boolean;
   error?: string;
   success?: string;
-  onSubmit: (values: PaymentFormValues) => Promise<void>;
+  /** Return false when the payment was not saved (keep Payment IN / receipt draft). */
+  onSubmit: (values: PaymentFormValues) => Promise<boolean | void>;
+  /**
+   * Product selling: PayPal / Stripe / bank transfer etc. open the send-link
+   * module instead of archiving the payment immediately.
+   */
+  onRequestSendLink?: (values: PaymentFormValues) => void;
   onCancel?: () => void;
   cancelLabel?: string;
   /** Product selling: payment mode, operator password and the receipt popup. */

@@ -10,10 +10,17 @@ export type ParentsAcceptanceMailCopy = {
   privacyTitle: string;
 };
 
+export function normalizeParentsMailLanguage(code: string | null | undefined): string {
+  const raw = String(code || '').trim().toLowerCase();
+  if (!raw) return '';
+  if (raw === '4' || raw === 'italian' || raw === 'italiano' || raw === 'it' || raw.startsWith('it-') || raw.startsWith('it_')) {
+    return 'it';
+  }
+  return raw.split(/[-_]/)[0] || '';
+}
+
 function normalizeLang(code: string | null | undefined): string {
-  const raw = String(code || 'en').trim().toLowerCase();
-  if (!raw) return 'en';
-  return raw.split(/[-_]/)[0] || 'en';
+  return normalizeParentsMailLanguage(code) || 'en';
 }
 
 export function parentsAcceptanceMailCopy(

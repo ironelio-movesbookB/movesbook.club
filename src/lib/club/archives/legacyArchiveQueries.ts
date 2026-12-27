@@ -33,6 +33,11 @@ export type ArchiveQueryParams = {
   membershipStatus?: 'member' | 'pending' | 'not_member' | 'archived' | 'all';
   /** Archive of Payments: only payments still to be verified. */
   toBeVerified?: boolean;
+  /**
+   * When false, drop settled rows (rest ≈ 0). Used by Archive of Sellings
+   * "Hide paid". Undefined keeps current list behaviour (show all).
+   */
+  includePaid?: boolean;
 };
 
 export type PaginatedArchive<T> = {
@@ -73,13 +78,36 @@ function applyFilters(
   let result = [...items];
   const search = params.search?.trim().toLowerCase();
   if (search) {
-    result = result.filter((row) =>
-      Object.values(row).some((v) =>
-        String(v ?? '')
-          .toLowerCase()
-          .includes(search),
-      ),
-    );
+    // Prefer visible text columns (incl. Sector=`casual`, Receipt=`service`) so
+    // Filter matches what operators see in the grid, then fall back to other scalars.
+    const textKeys = [
+      'name',
+      'typology',
+      'casual',
+      'service',
+      'course',
+      'category',
+      'operator',
+      'status',
+      'notes',
+      'description',
+    ] as const;
+    result = result.filter((row) => {
+      if (
+        textKeys.some((key) =>
+          String(row[key] ?? '')
+            .toLowerCase()
+            .includes(search),
+        )
+      ) {
+        return true;
+      }
+      return Object.entries(row).some(([key, value]) => {
+        if ((textKeys as readonly string[]).includes(key)) return false;
+        if (value == null || typeof value === 'object') return false;
+        return String(value).toLowerCase().includes(search);
+      });
+    });
   }
   if (params.fromDate) {
     result = result.filter((row) => {
@@ -220,7 +248,16 @@ export async function queryClubMemberSubscriptions(
 
     for (const row of rows) {
       const user = userMap.get(String(row.user_id ?? ''));
-      const dateEnd = row.end_date ? String(row.end_date).slice(0, 10) : null;
+      const dateStart = row.start_date ? String(row.start_date).slice(0, 10) : '';
+      let dateEnd = row.end_date ? String(row.end_date).slice(0, 10) : '';
+      // Date END defaults to 1 year after Date START when not stored.
+      if (!dateEnd && dateStart) {
+        const start = new Date(`${dateStart}T00:00:00`);
+        if (!Number.isNaN(start.getTime())) {
+          start.setFullYear(start.getFullYear() + 1);
+          dateEnd = start.toISOString().slice(0, 10);
+        }
+      }
       const course =
         text(row.activity_name) ||
         text(row.subscription_name) ||
@@ -228,19 +265,21 @@ export async function queryClubMemberSubscriptions(
         '-';
       items.push({
         id: String(row.id),
+        memberId: String(row.user_id ?? '') || undefined,
+        userId: String(row.user_id ?? '') || undefined,
         name: user ? formatName(user.firstName, user.surname, user.name) : '-',
         image: user?.image ?? null,
         typology: text(row.area) || 'Affiliation',
         course,
         service: text(row.subscription_name) || '-',
-        dateStart: row.start_date ? String(row.start_date).slice(0, 10) : '-',
-        dateEnd,
-        membershipEndDate: dateEnd,
-        insertDate: row.start_date ? String(row.start_date).slice(0, 10) : '-',
+        dateStart: dateStart || '-',
+        dateEnd: dateEnd || null,
+        membershipEndDate: dateEnd || null,
+        insertDate: dateStart || '-',
         value: num(row.amount),
         installments: num(row.installments) || text(row.installments) || '-',
         installment: text(row.installments) || '-',
-        status: subscriptionStatus(dateEnd),
+        status: subscriptionStatus(dateEnd || null),
       });
     }
   }

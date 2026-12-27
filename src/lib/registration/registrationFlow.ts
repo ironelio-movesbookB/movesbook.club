@@ -22,6 +22,7 @@ import {
   createDeadlinesForPayment,
   ensureMovesbookDeadlinesTable,
   markFirstDeadlinePaid,
+  registrationTypologyForUser,
 } from '@/lib/movesbookDeadlines/movesbookDeadlines';
 import { completeRenewalPayment, settleDeadlinePayment } from '@/lib/movesbookDeadlines/subscriptionStatus';
 import { quickRegisterUser, type QuickRegisterPayload } from '@/lib/users/quickRegisterService';
@@ -56,10 +57,39 @@ export async function registrationLongText(
 
 type OriginRequest = Parameters<typeof resolvePublicOrigin>[0];
 
-/** Base URL for payment returns and activation links (keeps localhost while developing). */
+/**
+ * Base URL for payment returns, emails and activation links.
+ * Keeps localhost only while developing; in production always uses the public origin
+ * so pay mails never point at http://localhost:3000.
+ */
 export function registrationOrigin(request: OriginRequest): string {
   const own = request.nextUrl.origin.replace(/\/$/, '');
-  if (isLocalOrigin(own) && !request.headers.get('x-forwarded-host')) return own;
+  if (isLocalOrigin(own)) {
+    if (process.env.NODE_ENV !== 'production') return own;
+    return resolvePublicOrigin(request);
+  }
+
+  const forwardedHost = request.headers.get('x-forwarded-host')?.split(',')[0]?.trim();
+  if (
+    forwardedHost &&
+    (/^localhost(:\d+)?$/i.test(forwardedHost) || /^127\.0\.0\.1(:\d+)?$/i.test(forwardedHost))
+  ) {
+    if (process.env.NODE_ENV !== 'production') {
+      const proto = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim() || 'http';
+      return `${proto}://${forwardedHost}`.replace(/\/$/, '');
+    }
+    return resolvePublicOrigin(request);
+  }
+
+  const host = request.headers.get('host')?.trim();
+  if (host && (/^localhost(:\d+)?$/i.test(host) || /^127\.0\.0\.1(:\d+)?$/i.test(host))) {
+    if (process.env.NODE_ENV !== 'production') {
+      const proto = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim() || 'http';
+      return `${proto}://${host}`.replace(/\/$/, '');
+    }
+    return resolvePublicOrigin(request);
+  }
+
   return resolvePublicOrigin(request);
 }
 
@@ -215,9 +245,11 @@ async function syncPaidPaymentDeadlines(paymentId: string): Promise<void> {
     const fresh = await getRegistrationPayment(paymentId);
     if (!fresh) return;
     await ensureMovesbookDeadlinesTable();
+    const typology = await registrationTypologyForUser(fresh.userId);
     await createDeadlinesForPayment(prisma, fresh, {
       dateStart: fresh.createdAt.toISOString().slice(0, 10),
-      typology: 'A',
+      typology,
+      detail: { versionName: fresh.versionName },
     });
     await markFirstDeadlinePaid(fresh.id, fresh.provider);
   } catch (e) {

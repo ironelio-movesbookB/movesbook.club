@@ -17,23 +17,19 @@ const SUBSCRIPTION_TIER_MAP: Partial<
   Record<PackageTypeId, Record<number, SubscriptionTierMapping>>
 > = {
   5: {
-    1: { packageTierKey: 'trail_base', functionSettingsKey: 'trial_base' },
-    2: { packageTierKey: 'trail_premium', functionSettingsKey: 'trial_club' },
+    1: { packageTierKey: 'trial', functionSettingsKey: 'trial_base' },
+    2: { packageTierKey: 'trial', functionSettingsKey: 'trial_club' },
     3: { packageTierKey: 'basic', functionSettingsKey: 'user_base' },
     4: { packageTierKey: 'prem', functionSettingsKey: 'user_premium' },
     5: { packageTierKey: 'pro', functionSettingsKey: 'user_professional' },
   },
   6: {
     6: { packageTierKey: 'basic', functionSettingsKey: 'coach_base_pfu' },
-    7: { packageTierKey: 'basic', functionSettingsKey: 'coach_base_no_pfu' },
-    8: { packageTierKey: 'prem', functionSettingsKey: 'coach_premium_pfu' },
     9: { packageTierKey: 'prem', functionSettingsKey: 'coach_premium' },
     19: { packageTierKey: 'pro', functionSettingsKey: 'coach_pro_pfu' },
   },
   7: {
     10: { packageTierKey: 'basic', functionSettingsKey: 'team_base_pfu' },
-    11: { packageTierKey: 'basic', functionSettingsKey: 'team_base_no_pfu' },
-    12: { packageTierKey: 'prem', functionSettingsKey: 'team_premium_pfu' },
     22: { packageTierKey: 'prem', functionSettingsKey: 'team_premium' },
     23: { packageTierKey: 'pro', functionSettingsKey: 'team_pro_pfu' },
   },
@@ -41,7 +37,6 @@ const SUBSCRIPTION_TIER_MAP: Partial<
     15: { packageTierKey: 'base', functionSettingsKey: 'club_base' },
     16: { packageTierKey: 'prem', functionSettingsKey: 'club_premium' },
     17: { packageTierKey: 'pro', functionSettingsKey: 'club_pro' },
-    18: { packageTierKey: 'trial', functionSettingsKey: 'club_trial' },
   },
   9: {
     13: { packageTierKey: 'standard', functionSettingsKey: 'group_standard' },

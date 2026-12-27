@@ -30,6 +30,8 @@
 
 # User-generated uploads - never commit
 /public/uploads/
+/private_uploads/
+/movesbook-mobile
 
 # Debug
 npm-debug.log*
@@ -46,6 +48,7 @@ next-env.d.ts
 
 # Database
 *.sql
+!/prisma/migrations/20261203000000_tactical_action_document/migration.sql
 *.sql.gz
 /prisma/dev.db
 /prisma/prod.db
@@ -80,9 +83,6 @@ tmp/
 test-*.js
 
 # Environment / secrets (never commit)
-.env
-.env.*
-.env.local
 .env.development.local
 .env.test.local
 .env.production.local
@@ -105,3 +105,11 @@ package-lock.json
 branch_structure.json
 *.bak
 data/long-text-keys.json
+
+/private_uploads/tactical-actions/
+config.bat
+
+# Local environment files (secrets): never commit them
+.env
+.env.local
+.env.*

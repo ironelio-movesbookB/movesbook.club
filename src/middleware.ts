@@ -60,6 +60,11 @@ const publicApiRoutes = [
   '/api/public/',
   /** OGP News sponsored cards placement — loaded by the news grid without an Authorization header */
   '/api/news/ogp-sponsors',
+  /** FitAI Coach mobile app: live CMS config (App settings) + end-user signup/login */
+  '/api/mobile-config',
+  '/api/app-mobile/auth/login',
+  '/api/app-mobile/auth/register',
+  '/api/app-mobile/fx',
   /** Used by admin editors (Settings, subscriptions, recipes) — token is often in localStorage only */
   '/api/translate',
   /** Site texts per language (section languages) — read by every visitor, logged in or not */
@@ -79,6 +84,10 @@ const publicApiRoutes = [
   '/api/registration-payments',
   /** Member pay link from the club payment module (no login required) */
   '/api/club-member-payments',
+  /** Club promocode invite join — guests validate code before signup */
+  '/api/club/promocodes/validate',
+  /** Club promocode invite join — create ATHLETE + apply code (no token yet) */
+  '/api/club/credits/register-signup',
 ];
 
 /** Public share links (read-only workout day / session). */
@@ -105,6 +114,23 @@ function isPublicClubDocumentsFolderApi(request: NextRequest): boolean {
   return /^\/api\/clubs\/[^/]+\/documents-folder\/public\/?$/.test(
     request.nextUrl.pathname,
   );
+}
+
+/** Staff QR contact card API — public read-only. */
+function isPublicStaffContactApi(request: NextRequest): boolean {
+  if (request.method !== 'GET') return false;
+  return /^\/api\/club\/staff\/[^/]+\/contact\/?$/.test(request.nextUrl.pathname);
+}
+
+/** Member Create-link public contacts — only showInPublicInfo fields. */
+function isPublicMemberContactsApi(request: NextRequest): boolean {
+  if (request.method !== 'GET') return false;
+  return /^\/api\/members\/[^/]+\/public-contacts\/?$/.test(request.nextUrl.pathname);
+}
+
+/** Public member autofill profile (reception link) — GET + POST + upload. */
+function isPublicMemberAutofillApi(pathname: string): boolean {
+  return /^\/api\/public\/member-autofill(\/|$)/.test(pathname);
 }
 
 export function middleware(request: NextRequest) {
@@ -147,7 +173,10 @@ export function middleware(request: NextRequest) {
       !isPublicSharedWorkoutApi(pathname) &&
       !isPublicMemberProfileView(request) &&
       !isPublicMemberPhoto(request) &&
-      !isPublicClubDocumentsFolderApi(request)
+      !isPublicClubDocumentsFolderApi(request) &&
+      !isPublicStaffContactApi(request) &&
+      !isPublicMemberContactsApi(request) &&
+      !isPublicMemberAutofillApi(pathname)
     ) {
       return NextResponse.json(
         { error: 'Unauthorized' },

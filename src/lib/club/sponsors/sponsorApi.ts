@@ -5,14 +5,14 @@ import { SponsorError, type SponsorWorkspace } from '@/lib/club/sponsors/sponsor
 /** Club / team owner of the selected workspace (`?clubId=`). */
 export async function resolveSponsorWorkspace(
   request: NextRequest,
-): Promise<{ ws: SponsorWorkspace } | { error: NextResponse }> {
+): Promise<{ ws: SponsorWorkspace; userId: string } | { error: NextResponse }> {
   const auth = await getClubAuthContext(request);
   if ('error' in auth) return { error: auth.error };
   const { ctx } = auth;
   if (ctx.workspaceKind !== 'club' && ctx.workspaceKind !== 'team') {
     return { error: NextResponse.json({ error: 'Forbidden' }, { status: 403 }) };
   }
-  return { ws: { kind: ctx.workspaceKind, id: ctx.club.id } };
+  return { ws: { kind: ctx.workspaceKind, id: ctx.club.id }, userId: ctx.userId };
 }
 
 export function sponsorErrorResponse(error: unknown, label: string): NextResponse {

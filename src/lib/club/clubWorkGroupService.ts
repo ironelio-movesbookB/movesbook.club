@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto';
 import { prisma } from '@/lib/prisma';
+import { ensureDbColumn } from '@/lib/ensureDbColumn';
 import { sendIonosEmail } from '@/lib/ionosEmail';
 import { listClubCoaches, type CoachWorkspace } from '@/lib/club/clubCoachService';
 import { coachFullName } from '@/lib/club/clubCoach.constants';
@@ -12,13 +13,20 @@ import {
   dayHasOverlappingSlots,
 } from '@/lib/clubCardTimetable';
 import {
+  linkifyBareUrlsInHtml,
+  linkifyBareUrlsInText,
+  sanitizeRichHtml,
+} from '@/lib/sanitizeRichHtml';
+import {
   DEADLINE_RECURRENCES,
+  DEFAULT_ANNOUNCEMENT_AUTO_DELETE_DAYS,
   MAX_ANNOUNCEMENT_ATTACHMENT_BYTES,
   MAX_DEADLINES,
   WORK_GROUP_CATEGORIES,
   emptyWorkGroupTimetable,
   type WorkGroup,
   type WorkGroupAnnouncement,
+  type WorkGroupAnnouncementAutoDelete,
   type WorkGroupAnnouncementInput,
   type WorkGroupInput,
   type WorkGroupListItem,
@@ -113,6 +121,17 @@ async function ensureTables() {
       KEY club_work_group_announcements_group_idx (group_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
+  for (const ddl of [
+    'announce_auto_delete TINYINT(1) NOT NULL DEFAULT 0',
+    `announce_auto_delete_days INT NOT NULL DEFAULT ${DEFAULT_ANNOUNCEMENT_AUTO_DELETE_DAYS}`,
+  ]) {
+    await ensureDbColumn(GROUPS, ddl);
+  }
+  try {
+    await prisma.$executeRawUnsafe(`ALTER TABLE \`${ANNOUNCEMENTS}\` MODIFY COLUMN message LONGTEXT NOT NULL`);
+  } catch {
+    /* ignore if unsupported */
+  }
   tablesReady = true;
 }
 
@@ -320,6 +339,8 @@ type GroupRow = {
   price: string | number | null;
   timetable_json: string | null;
   payment_plans_json: string | null;
+  announce_auto_delete?: number | boolean;
+  announce_auto_delete_days?: number | null;
   created_at: Date;
 };
 
@@ -568,20 +589,88 @@ const toAnnouncement = (r: AnnouncementRow): WorkGroupAnnouncement => ({
   createdAt: new Date(r.created_at).toISOString(),
 });
 
-export async function listAnnouncements(ws: CoachWorkspace, groupId: string): Promise<WorkGroupAnnouncement[]> {
-  await getGroupRow(ws, groupId);
+async function purgeExpiredAnnouncements(groupId: string, days: number): Promise<number> {
+  // Only announcements with a display end date can "expire"; delete once that date
+  // is more than `days` in the past.
+  const result = await prisma.$executeRawUnsafe(
+    `DELETE FROM \`${ANNOUNCEMENTS}\`
+     WHERE group_id = ?
+       AND enable_to IS NOT NULL
+       AND enable_to < DATE_SUB(CURDATE(), INTERVAL ? DAY)`,
+    groupId,
+    days,
+  );
+  return Number(result) || 0;
+}
+
+export async function listAnnouncements(
+  ws: CoachWorkspace,
+  groupId: string,
+): Promise<{ items: WorkGroupAnnouncement[]; autoDelete: WorkGroupAnnouncementAutoDelete }> {
+  const group = await getGroupRow(ws, groupId);
+  const autoDelete = autoDeleteFromRow(group);
+  if (autoDelete.enabled) {
+    await purgeExpiredAnnouncements(groupId, autoDelete.days);
+  }
   const rows = await prisma.$queryRawUnsafe<AnnouncementRow[]>(
     `SELECT * FROM \`${ANNOUNCEMENTS}\` WHERE group_id = ? ORDER BY created_at DESC`,
     groupId,
   );
-  return rows.map(toAnnouncement);
+  return { items: rows.map(toAnnouncement), autoDelete };
+}
+
+export async function deleteAnnouncement(ws: CoachWorkspace, groupId: string, announcementId: string): Promise<void> {
+  await getGroupRow(ws, groupId);
+  const result = await prisma.$executeRawUnsafe(
+    `DELETE FROM \`${ANNOUNCEMENTS}\` WHERE id = ? AND group_id = ?`,
+    announcementId,
+    groupId,
+  );
+  if (!Number(result)) throw new WorkGroupError('Announcement not found', 404);
+}
+
+export async function updateAnnouncementAutoDelete(
+  ws: CoachWorkspace,
+  groupId: string,
+  input: { enabled: boolean; days: number },
+): Promise<WorkGroupAnnouncementAutoDelete> {
+  await getGroupRow(ws, groupId);
+  const days = Math.max(1, Math.min(3650, Math.round(Number(input.days)) || DEFAULT_ANNOUNCEMENT_AUTO_DELETE_DAYS));
+  const enabled = Boolean(input.enabled);
+  await prisma.$executeRawUnsafe(
+    `UPDATE \`${GROUPS}\` SET announce_auto_delete = ?, announce_auto_delete_days = ?, updated_at = NOW(3) WHERE id = ?`,
+    enabled ? 1 : 0,
+    days,
+    groupId,
+  );
+  if (enabled) await purgeExpiredAnnouncements(groupId, days);
+  return { enabled, days };
+}
+
+function announcementPlainText(message: string): string {
+  return sanitizeRichHtml(message)
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/p>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function autoDeleteFromRow(row: GroupRow): WorkGroupAnnouncementAutoDelete {
+  const days = Math.max(1, Math.min(3650, Number(row.announce_auto_delete_days) || DEFAULT_ANNOUNCEMENT_AUTO_DELETE_DAYS));
+  return { enabled: Boolean(Number(row.announce_auto_delete)), days };
 }
 
 export function parseAnnouncementInput(body: Record<string, unknown>): WorkGroupAnnouncementInput {
   const title = str(body.title, 191);
-  const message = String(body.message ?? '').trim().slice(0, 10000);
+  const message = sanitizeRichHtml(String(body.message ?? '')).slice(0, 50000);
   if (!title) throw new WorkGroupError('Announcement title is required', 400);
-  if (!message) throw new WorkGroupError('Message is required', 400);
+  if (!announcementPlainText(message)) throw new WorkGroupError('Message is required', 400);
   const sendMail = Boolean(body.sendMail);
   const postToAccount = Boolean(body.postToAccount);
   if (!sendMail && !postToAccount) {
@@ -610,11 +699,15 @@ export function parseAnnouncementInput(body: Record<string, unknown>): WorkGroup
 const escapeHtml = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-const messageHtml = (message: string) =>
-  message
+/** Accepts pasted HTML documents or plain text; always returns sanitized HTML. */
+const messageHtml = (message: string) => {
+  const cleaned = sanitizeRichHtml(message);
+  if (/<[a-z][\s\S]*>/i.test(cleaned)) return linkifyBareUrlsInHtml(cleaned);
+  return cleaned
     .split(/\n{2,}/)
-    .map((p) => `<p>${escapeHtml(p).replace(/\n/g, '<br>')}</p>`)
+    .map((p) => `<p>${linkifyBareUrlsInText(p).replace(/\n/g, '<br>')}</p>`)
     .join('');
+};
 
 /** Emails of the member and of the parents saved in the member's club/team profile. */
 async function recipientEmails(ws: CoachWorkspace, memberships: Map<string, string>): Promise<string[]> {
@@ -692,9 +785,10 @@ export async function sendAnnouncement(
         }]
       : undefined;
     const html = `<p><strong>${escapeHtml(ws.name)} · ${escapeHtml(group.name)}</strong></p>${messageHtml(input.message)}`;
+    const plain = announcementPlainText(input.message) || input.title;
     for (const to of emails) {
       try {
-        await sendIonosEmail({ to, subject: input.title, html, text: input.message, attachments });
+        await sendIonosEmail({ to, subject: input.title, html, text: plain, attachments });
         mailedCount += 1;
       } catch (e) {
         mailFailed += 1;

@@ -26,7 +26,10 @@ import {
 } from '@/lib/messages/supportImages';
 import { syncMemberSettingsDeadlines } from '@/lib/club/memberSettingsDeadlines';
 import { isCoachAthlete } from '@/lib/club/coachMemberLists';
-import { CREATE_DEADLINES_PAYMENT_STATUS } from '@/lib/club/memberProfileTypes';
+import {
+  CREATE_DEADLINES_PAYMENT_STATUS,
+  PUBLIC_CONTACT_LINK_KEYS,
+} from '@/lib/club/memberProfileTypes';
 import type {
   ActivitiesData,
   ClubMemberScopedData,
@@ -35,6 +38,8 @@ import type {
   MemberProfileBundle,
   OwnerProfileData,
   ParentData,
+  PublicMemberContactLink,
+  PublicMemberContactsPayload,
 } from '@/lib/club/memberProfileTypes';
 import {
   archiveStatusToAthleteStatus,
@@ -709,6 +714,10 @@ async function loadTeamMemberProfileBundle(opts: {
           birthdate: true,
           country: true,
           image: true,
+          profileBanner: true,
+          profileBannerAlignment: true,
+          profileBannerSequence: true,
+          profileBannerVideo: true,
         },
       },
     },
@@ -852,6 +861,10 @@ async function loadTeamMemberProfileBundle(opts: {
       birthdate: birthIso || null,
       country: teamMember.athlete.country,
       image: teamMember.athlete.image,
+      profileBanner: teamMember.athlete.profileBanner,
+      profileBannerAlignment: teamMember.athlete.profileBannerAlignment,
+      profileBannerSequence: teamMember.athlete.profileBannerSequence,
+      profileBannerVideo: teamMember.athlete.profileBannerVideo,
     },
     owner,
     contacts,
@@ -999,6 +1012,10 @@ export async function loadMemberProfileBundle(opts: {
           birthdate: true,
           country: true,
           image: true,
+          profileBanner: true,
+          profileBannerAlignment: true,
+          profileBannerSequence: true,
+          profileBannerVideo: true,
         },
       },
     },
@@ -1285,6 +1302,10 @@ export async function loadMemberProfileBundle(opts: {
       birthdate: birthIso || null,
       country: clubMember.member.country,
       image: clubMember.member.image,
+      profileBanner: clubMember.member.profileBanner,
+      profileBannerAlignment: clubMember.member.profileBannerAlignment,
+      profileBannerSequence: clubMember.member.profileBannerSequence,
+      profileBannerVideo: clubMember.member.profileBannerVideo,
     },
     owner,
     contacts,
@@ -2460,4 +2481,51 @@ export async function duplicateMemberProfileSections(opts: {
   }
 
   return { ok: true, copied };
+}
+
+export type { PublicMemberContactLink, PublicMemberContactsPayload };
+
+/** Read-only public contacts card (Create link) — no private fields. */
+export async function getPublicMemberContacts(
+  userId: string,
+): Promise<PublicMemberContactsPayload | null> {
+  const id = String(userId || '').trim();
+  if (!id) return null;
+
+  const user = await prisma.user.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      username: true,
+      name: true,
+      firstName: true,
+      surname: true,
+      image: true,
+    },
+  });
+  if (!user) return null;
+
+  const extras = await getExtras(user.id);
+  const contacts = normalizeContacts(safeJsonParse(extras?.contactsJson, emptyContacts()));
+
+  const links: PublicMemberContactLink[] = [];
+  for (const { key, label } of PUBLIC_CONTACT_LINK_KEYS) {
+    const entry = contacts[key];
+    const url = String(entry?.url || '').trim();
+    if (!entry?.showInPublicInfo || !url) continue;
+    links.push({ key, label, url });
+  }
+
+  const displayName =
+    [user.firstName, user.surname].filter(Boolean).join(' ').trim() ||
+    String(user.name || '').trim() ||
+    user.username;
+
+  return {
+    userId: user.id,
+    username: user.username,
+    displayName,
+    image: user.image || null,
+    links,
+  };
 }

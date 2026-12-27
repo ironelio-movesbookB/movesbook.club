@@ -1,10 +1,13 @@
 'use client';
 
+import { withSelectedClubId } from '@/lib/club/servicePurchasesClient';
+
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, Loader2, Save } from 'lucide-react';
 import ClubSettingsTypologyTabs from '@/components/club/settings/ClubSettingsTypologyTabs';
 import ListpriceEditSubTabs from '@/components/club/settings/subscriptionPackages/ListpriceEditSubTabs';
+import TypologyBadge from '@/components/club/settings/subscriptionPackages/TypologyBadge';
 import {
   createEmptyListpriceForm,
   type TypologyListpriceForm as FormState
@@ -111,6 +114,8 @@ export default function TypologyListpriceForm({ mode, listpriceId, initialTypolo
   const [loading, setLoading] = useState(mode === 'edit');
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // Typology the page was opened with: Back returns to its list prices even if the dropdown is changed without saving.
+  const [backTypologyId, setBackTypologyId] = useState(initialTypologyId);
 
   useEffect(() => {
     let cancelled = false;
@@ -122,7 +127,7 @@ export default function TypologyListpriceForm({ mode, listpriceId, initialTypolo
           mode === 'edit' && listpriceId
             ? `?id=${encodeURIComponent(listpriceId)}`
             : '';
-        const response = await fetch(`/api/club/settings/typology-listprice${query}`, {
+        const response = await fetch(withSelectedClubId(`/api/club/settings/typology-listprice${query}`), {
           headers: token ? { Authorization: `Bearer ${token}` } : {}
         });
         const data = await response.json().catch(() => null);
@@ -131,6 +136,7 @@ export default function TypologyListpriceForm({ mode, listpriceId, initialTypolo
         setTypologies(Array.isArray(data.typologies) ? data.typologies : []);
         if (mode === 'edit' && data.listprice) {
           setForm({ ...createEmptyListpriceForm(), ...data.listprice });
+          setBackTypologyId(String(data.listprice.typologyId ?? ''));
         } else if (initialTypologyId) {
           setForm((c) => ({ ...c, typologyId: initialTypologyId }));
         }
@@ -163,7 +169,7 @@ export default function TypologyListpriceForm({ mode, listpriceId, initialTypolo
     setSaving(true);
     try {
       const token = localStorage.getItem('token');
-      const response = await fetch('/api/club/settings/typology-listprice', {
+      const response = await fetch(withSelectedClubId('/api/club/settings/typology-listprice'), {
         method: mode === 'edit' ? 'PUT' : 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -206,6 +212,9 @@ export default function TypologyListpriceForm({ mode, listpriceId, initialTypolo
     );
   }
 
+  // Back to the list prices of the typology being edited (not the first typology).
+  const backHref = backTypologyId ? `${LIST_PATH}?typologyId=${encodeURIComponent(backTypologyId)}` : LIST_PATH;
+
   return (
     <div className="p-4 lg:p-6">
       <section className="rounded-md border border-gray-200 bg-white shadow-sm">
@@ -213,12 +222,15 @@ export default function TypologyListpriceForm({ mode, listpriceId, initialTypolo
         {mode === 'edit' && listpriceId && <ListpriceEditSubTabs listpriceId={listpriceId} showAllPackagesLink />}
         <form onSubmit={onSubmit} className="divide-y divide-gray-200">
           <div className="flex items-center justify-between border-b border-gray-200 bg-gray-50 px-4 py-4">
-            <h1 className="text-xl font-semibold">
-              {mode === 'edit' ? 'Modify list price' : 'Add list price'}
-            </h1>
+            <div className="flex min-w-0 flex-wrap items-center gap-3">
+              <h1 className="text-xl font-semibold">
+                {mode === 'edit' ? 'Modify list price' : 'Add list price'}
+              </h1>
+              <TypologyBadge name={typologies.find((t) => t.id === form.typologyId)?.name} />
+            </div>
             <button
               type="button"
-              onClick={() => router.push(LIST_PATH)}
+              onClick={() => router.push(backHref)}
               className="inline-flex items-center gap-2 rounded-md border border-gray-300 px-3 py-2 text-sm font-semibold"
             >
               <ArrowLeft className="h-4 w-4" />
@@ -227,8 +239,8 @@ export default function TypologyListpriceForm({ mode, listpriceId, initialTypolo
           </div>
 
           <div className="space-y-6 p-4">
-            <Section title="Typology">
-              <Field label="Typology" error={fieldErrors.typologyId}>
+            <Section title="Typology of course">
+              <Field label="Typology of course" error={fieldErrors.typologyId}>
                 <select
                   value={form.typologyId}
                   onChange={(e) => set('typologyId', e.target.value)}
@@ -423,7 +435,7 @@ export default function TypologyListpriceForm({ mode, listpriceId, initialTypolo
           </div>
 
           <div className="flex justify-end gap-2 bg-gray-50 px-4 py-4">
-            <button type="button" onClick={() => router.push(LIST_PATH)} className="rounded-md border px-4 py-2 text-sm font-semibold">
+            <button type="button" onClick={() => router.push(backHref)} className="rounded-md border px-4 py-2 text-sm font-semibold">
               Cancel
             </button>
             <button

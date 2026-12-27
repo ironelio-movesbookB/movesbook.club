@@ -4,12 +4,14 @@ import { useSearchParams } from 'next/navigation';
 import { Suspense } from 'react';
 import AutoTranslate from '@/components/i18n/AutoTranslate';
 import BillingCreditNotesList from '@/components/club/billing/BillingCreditNotesList';
+import type { BillingInvoiceTypeFilter } from '@/lib/club/clubBilling.constants';
 
 function CreditNotesInner() {
   const searchParams = useSearchParams();
-  return (
-    <BillingCreditNotesList initialDirection={searchParams?.get('type') === 'incoming' ? 'incoming' : 'outgoing'} />
-  );
+  const type = searchParams?.get('type');
+  const initialDirection: BillingInvoiceTypeFilter =
+    type === 'incoming' || type === 'all' ? type : 'outgoing';
+  return <BillingCreditNotesList initialDirection={initialDirection} />;
 }
 
 export default function BillingCreditNotesPage() {

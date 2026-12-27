@@ -3,7 +3,10 @@
 import { Suspense } from 'react';
 import { useParams } from 'next/navigation';
 import PackageSettingsPanel from '@/components/admin/subscriptions/PackageSettingsPanel';
-import { getPackageSettingsView } from '@/lib/admin/packageSettingsMock';
+import {
+  ensurePackageSettingsLoaded,
+  getPackageSettingsView,
+} from '@/lib/admin/packageSettingsMock';
 import type { PackageTypeId } from '@/types/adminPackageSettings';
 
 const VALID_USER_TYPE_IDS: PackageTypeId[] = [5, 6, 7, 8, 9];
@@ -25,6 +28,8 @@ function PackageSettingsPageContent() {
     );
   }
 
+  // Client page: hydrate from localStorage before first paint of the panel data.
+  ensurePackageSettingsLoaded();
   const data = getPackageSettingsView(userTypeId, lang);
 
   if (!data) {

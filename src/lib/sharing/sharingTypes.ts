@@ -11,7 +11,7 @@ export function isSharePartyKind(value: unknown): value is SharePartyKind {
 
 /** Communities sidebar list for each recipient kind. */
 export const SHARE_LIST_LABELS: Record<SharePartyKind, string> = {
-  user: 'Sharing friends',
+  user: 'My Athletes shared',
   club: 'My Clubs',
   coach: 'My Coaches',
   team: 'My teams',
@@ -112,7 +112,11 @@ export type SharingSummary = {
   companyQuota: CreatableCompaniesQuota | null;
 };
 
-export type ShareSearchRow = ShareParty & { subtitle: string };
+export type ShareSearchRow = ShareParty & {
+  subtitle: string;
+  /** Sender already has a pending share request to this recipient. */
+  pendingShare?: boolean;
+};
 
 export const SHARING_CHANGED_EVENT = 'movesbook:sharing-changed';
 

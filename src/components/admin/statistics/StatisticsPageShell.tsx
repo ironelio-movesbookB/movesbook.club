@@ -27,6 +27,8 @@ type StatisticsPageShellProps = {
   loading?: boolean;
   error?: string | null;
   filters?: ReactNode;
+  /** When set, shows a Back control next to the theme buttons (e.g. after drilling into a bar). */
+  onBack?: () => void;
   children: ReactNode;
 };
 
@@ -69,6 +71,7 @@ function StatisticsPageShellInner({
   loading,
   error,
   filters,
+  onBack,
   children,
 }: StatisticsPageShellProps) {
   const theme = useStatisticsGraphTheme();
@@ -97,56 +100,63 @@ function StatisticsPageShellInner({
           </div>
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-stretch justify-end gap-2">
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={cyclePalette}
-              className="flex min-w-[8.5rem] flex-col items-start gap-0.5 rounded-lg border px-3 py-2 text-left text-sm font-semibold transition hover:-translate-y-0.5 hover:shadow-md"
-              style={panelStyle}
-              title="Cycle chart color palette"
-            >
-              Change colors
-              <span className="text-xs font-medium" style={{ color: background.muted }}>
-                {palette.label}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={cycleBackground}
-              className="flex min-w-[8.5rem] flex-col items-start gap-0.5 rounded-lg border px-3 py-2 text-left text-sm font-semibold transition hover:-translate-y-0.5 hover:shadow-md"
-              style={panelStyle}
-              title="Cycle page background"
-            >
-              Change background
-              <span className="text-xs font-medium" style={{ color: background.muted }}>
-                {background.label}
-              </span>
-            </button>
+        <div className="flex shrink-0 flex-col items-end gap-2">
+          <div className="flex flex-wrap items-stretch justify-end gap-2">
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={cyclePalette}
+                className="flex min-w-[8.5rem] flex-col items-start gap-0.5 rounded-lg border px-3 py-2 text-left text-sm font-semibold transition hover:-translate-y-0.5 hover:shadow-md"
+                style={panelStyle}
+                title="Cycle chart color palette"
+              >
+                Change colors
+                <span className="text-xs font-medium" style={{ color: background.muted }}>
+                  {palette.label}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={cycleBackground}
+                className="flex min-w-[8.5rem] flex-col items-start gap-0.5 rounded-lg border px-3 py-2 text-left text-sm font-semibold transition hover:-translate-y-0.5 hover:shadow-md"
+                style={panelStyle}
+                title="Cycle page background"
+              >
+                Change background
+                <span className="text-xs font-medium" style={{ color: background.muted }}>
+                  {background.label}
+                </span>
+              </button>
+            </div>
+
+            <div className="min-w-[7.5rem] border px-3 py-2" style={panelStyle}>
+              <div className="text-[10px] uppercase tracking-wide" style={{ color: background.muted }}>
+                Users
+              </div>
+              <div className="mt-0.5 text-xl font-bold" style={{ color: background.accent }}>
+                {loading ? '…' : formatCount(totalUsers)}
+              </div>
+            </div>
+            <div className="min-w-[7.5rem] border px-3 py-2" style={panelStyle}>
+              <div className="text-[10px] uppercase tracking-wide" style={{ color: background.muted }}>
+                Income (€)
+              </div>
+              <div className="mt-0.5 text-xl font-bold" style={{ color: background.accentAlt }}>
+                {loading ? '…' : formatEuro(incomeEuro)}
+              </div>
+            </div>
           </div>
 
-          <div
-            className="min-w-[7.5rem] border px-3 py-2"
-            style={panelStyle}
-          >
-            <div className="text-[10px] uppercase tracking-wide" style={{ color: background.muted }}>
-              Users
-            </div>
-            <div className="mt-0.5 text-xl font-bold" style={{ color: background.accent }}>
-              {loading ? '…' : formatCount(totalUsers)}
-            </div>
-          </div>
-          <div
-            className="min-w-[7.5rem] border px-3 py-2"
-            style={panelStyle}
-          >
-            <div className="text-[10px] uppercase tracking-wide" style={{ color: background.muted }}>
-              Income (€)
-            </div>
-            <div className="mt-0.5 text-xl font-bold" style={{ color: background.accentAlt }}>
-              {loading ? '…' : formatEuro(incomeEuro)}
-            </div>
-          </div>
+          {onBack ? (
+            <button
+              type="button"
+              onClick={onBack}
+              className="min-w-[7.5rem] border-2 border-red-600 bg-white px-4 py-1.5 text-sm font-bold text-red-600 shadow-sm transition hover:bg-red-50"
+              title="Return to the previous view"
+            >
+              Back
+            </button>
+          ) : null}
         </div>
       </div>
 

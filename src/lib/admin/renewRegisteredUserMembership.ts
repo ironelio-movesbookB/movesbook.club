@@ -21,6 +21,7 @@ import {
   pickPrimaryMembershipEntityId,
   type MembershipEntityKind,
 } from '@/lib/admin/membershipEntity';
+import { addRenewalMemberSlotsToUser } from '@/lib/admin/pcuMemberSlots';
 
 export type { MembershipEntityKind };
 
@@ -102,6 +103,11 @@ export async function renewMembershipForTarget(
     entityId: string,
     description: string,
   ) => Promise<void>,
+  options?: {
+    /** When true (default), add PCU renewal allotment to Total available slots. */
+    grantRenewalMemberSlots?: boolean;
+    updatedBy?: string | null;
+  },
 ): Promise<RenewMembershipResult> {
   let previousStart: string;
   let previousEnd: string | null;
@@ -216,10 +222,16 @@ export async function renewMembershipForTarget(
         entity.description,
         nextStart,
         nextEnd,
+        { bumpRenewalCount: true },
       );
       await updateEntityDescription(target.entityKind, entity.id, nextDescription);
       entity.description = nextDescription;
     }
+  }
+
+  // Add renewal allotment to Archive Total available slots (once per caller decision).
+  if (options?.grantRenewalMemberSlots !== false) {
+    await addRenewalMemberSlotsToUser(user.id, options?.updatedBy ?? null);
   }
 
   return {

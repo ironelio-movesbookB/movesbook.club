@@ -150,6 +150,7 @@ export default function ClubWebsiteMemberDisplay({
           onAddMember={() => {}}
           isClubAccount
           athleteMyClubRightSidebar
+          clubId={clubId}
         />
       </div>
     </div>

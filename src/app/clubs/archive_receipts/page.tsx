@@ -13,7 +13,9 @@ import {
   DeleteRowButton,
   EditRowButton,
   usePasswordGate,
+  ViewPdfRowButton,
 } from '@/components/procedures/ArchiveRowActions';
+import { openReceiptPdf } from '@/lib/club/receiptPdfClient';
 import ArchiveScopeRadios, { useArchiveScope } from '@/components/procedures/ArchiveScopeRadios';
 import SendReceiptPdfModal from '@/components/procedures/SendReceiptPdfModal';
 import PublicLinkBanner from '@/components/club/sponsors/PublicLinkBanner';
@@ -23,6 +25,7 @@ import { fetchClubArchive } from '@/lib/club/archives/clubArchiveClient';
 import { createProcedureClient } from '@/lib/club/procedureClient';
 import type { ProcedureTypeCode } from '@/lib/procedures/types';
 import { clubApiFetch, formatDate, formatEuro } from '@/lib/club/servicePurchasesClient';
+import { payModeLabel } from '@/lib/procedures/payModes';
 import type { Column, Member } from '@/types/clubTable';
 
 const PAGE_SIZE = 25;
@@ -42,8 +45,14 @@ const columns: Column[] = [
     header: 'Payment OUT',
     render: (v) => (v == null ? '' : <span className="text-red-700">{formatEuro(v)}</span>),
   },
+  {
+    key: 'payMod',
+    header: 'Pay mode',
+    render: (v) => (v ? payModeLabel(String(v)) : '-'),
+  },
   { key: 'casual', header: 'Annotations' },
   { key: 'operator', header: 'Operator' },
+  { key: 'view', header: 'View', sortable: false },
   { key: 'edit', header: 'Edit', sortable: false },
   { key: 'delete', header: 'Delete', sortable: false },
 ];
@@ -98,6 +107,15 @@ function ArchiveReceiptsPageInner() {
       setData(
         res.items.map((row) => ({
           ...row,
+          view: (
+            <ViewPdfRowButton
+              onClick={() =>
+                void openReceiptPdf(String(row.id)).catch((e: unknown) =>
+                  setError(e instanceof Error ? e.message : 'Could not open the PDF'),
+                )
+              }
+            />
+          ),
           edit: <EditRowButton onClick={() => requestPassword(() => setTaxTarget(row))} />,
           delete: <DeleteRowButton onClick={() => requestPassword(() => performDelete(row))} />,
         }))
@@ -214,6 +232,8 @@ function ArchiveReceiptsPageInner() {
             description="Public read-only page of the selected receipt: open it, copy the link, download the QR code or share it."
             path={share.path}
             qrFileName={`receipt-${String(selectedRow.contract || share.receiptId)}`}
+            mailShareOnly
+            defaultMailTo={selectedRow.email?.trim() || undefined}
           />
         ) : (
           <div className="rounded-xl bg-gradient-to-r from-blue-700 to-indigo-700 px-5 py-3 text-sm text-white shadow">
@@ -302,6 +322,7 @@ function ArchiveReceiptsPageInner() {
           defaultTotal={Number(taxTarget.paid ?? 0)}
           defaultResidual={Number(taxTarget.residualDebt ?? 0)}
           saveLabel="Save document"
+          savedReceipt
           initial={{
             documentType: String(taxTarget.category ?? 'Tax receipt'),
             documentNumber: String(taxTarget.contract ?? ''),

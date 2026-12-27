@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import AdminNavbar from '@/components/AdminNavbar';
 import ModernNavbar from '@/components/ModernNavbar';
@@ -14,7 +14,7 @@ import {
   staffHomePath,
 } from '@/lib/panelSession';
 
-export default function LanguageSettingsPage() {
+function LanguageSettingsPageInner() {
   const router = useRouter();
   const { user, loading } = useAuth();
   const [isAdmin, setIsAdmin] = useState(false);
@@ -60,6 +60,20 @@ export default function LanguageSettingsPage() {
       </div>
       <ModernFooter />
     </div>
+  );
+}
+
+export default function LanguageSettingsPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex min-h-screen items-center justify-center bg-gray-50">
+          <div className="h-10 w-10 animate-spin rounded-full border-4 border-blue-600 border-t-transparent" />
+        </div>
+      }
+    >
+      <LanguageSettingsPageInner />
+    </Suspense>
   );
 }
 

@@ -35,9 +35,9 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'User not found' }, { status: 401 });
     }
 
-    // Get all sections for this user
+    // Get active (non-archived) sections for this user — Personal Tools list
     const sections = await prisma.workoutSection.findMany({
-      where: { userId: decoded.userId },
+      where: { userId: decoded.userId, archived: false },
       orderBy: { displayOrder: 'asc' }
     });
 

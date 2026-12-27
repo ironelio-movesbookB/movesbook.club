@@ -240,10 +240,20 @@ export async function ensureClubEventTables(): Promise<void> {
 }
 
 async function ensureColumn(table: string, ddl: string): Promise<void> {
+  const col = ddl.trim().split(/\s+/)[0]?.replace(/[`'"]/g, '');
+  if (!col) return;
   try {
+    const rows = await prisma.$queryRawUnsafe<Array<{ n: number | bigint }>>(
+      `SELECT COUNT(*) AS n FROM information_schema.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?`,
+      table,
+      col,
+    );
+    const n = Number(rows?.[0]?.n ?? 0);
+    if (n > 0) return;
     await prisma.$executeRawUnsafe(`ALTER TABLE \`${table}\` ADD COLUMN ${ddl}`);
   } catch {
-    /* column already exists */
+    /* race / already exists */
   }
 }
 

@@ -13,6 +13,7 @@ export const LIST_SORT_KEYS = [
   'payMode',
   'username',
   'companyName',
+  'amount',
 ] as const;
 
 export type ListSortKey = (typeof LIST_SORT_KEYS)[number];
@@ -65,16 +66,26 @@ function sortValue(row: SortableListRow, key: ListSortKey): string {
       return row.username ?? '';
     case 'companyName':
       return row.companyName ?? '';
+    case 'amount':
+      return row.amountEur != null && Number.isFinite(row.amountEur) ? String(row.amountEur) : '';
   }
 }
 
 /**
  * Sorts the whole filtered list (before paging). Text is compared alphabetically, ISO dates
- * ("YYYY-MM-DD") chronologically; empty values always go last.
+ * ("YYYY-MM-DD") chronologically; amount numerically; empty values always go last.
  */
 export function sortListRows<T extends SortableListRow>(rows: T[], key: ListSortKey, dir: ListSortDir): T[] {
   const factor = dir === 'desc' ? -1 : 1;
   return [...rows].sort((a, b) => {
+    if (key === 'amount') {
+      const na = a.amountEur;
+      const nb = b.amountEur;
+      const emptyA = na == null || !Number.isFinite(na);
+      const emptyB = nb == null || !Number.isFinite(nb);
+      if (emptyA || emptyB) return emptyA === emptyB ? 0 : emptyA ? 1 : -1;
+      return factor * ((na as number) - (nb as number));
+    }
     const va = sortValue(a, key).trim();
     const vb = sortValue(b, key).trim();
     const emptyA = !va || va === '—';

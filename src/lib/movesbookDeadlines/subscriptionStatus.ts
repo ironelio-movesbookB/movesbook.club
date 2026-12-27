@@ -32,8 +32,10 @@ import {
   ensureMovesbookDeadlinesTable,
   getMovesbookDeadline,
   listMovesbookDeadlines,
+  registrationTypologyForUser,
   type MovesbookDeadlineRow,
 } from '@/lib/movesbookDeadlines/movesbookDeadlines';
+import { addRenewalMemberSlotsToUser } from '@/lib/admin/pcuMemberSlots';
 
 /**
  * What a logged-in user owes Movesbook: overdue deadlines (login is blocked), deadlines expiring
@@ -311,7 +313,12 @@ export async function completeRenewalPayment(payment: RegistrationPayment, payMo
     }
   }
   await ensureMovesbookDeadlinesTable();
-  await createDeadlinesForPayment(prisma, fresh, { dateStart, typology: 'A' });
+  const typology = await registrationTypologyForUser(payment.userId);
+  await createDeadlinesForPayment(prisma, fresh, {
+    dateStart,
+    typology,
+    detail: { versionName },
+  });
   if (payModeOverride) {
     await prisma.$executeRawUnsafe(
       `UPDATE movesbook_deadlines SET pay_mode = ? WHERE registration_payment_id = ? AND deadline_no = 1`,
@@ -319,4 +326,6 @@ export async function completeRenewalPayment(payment: RegistrationPayment, payMo
       fresh.id,
     );
   }
+  // Add PCU renewal allotment to Archive Total available slots.
+  await addRenewalMemberSlotsToUser(payment.userId, null);
 }

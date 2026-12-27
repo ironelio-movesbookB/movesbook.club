@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
-import { Eye, EyeOff, X } from "lucide-react";
+import { Eye, EyeOff, Printer, ScanLine, X } from "lucide-react";
 import ProcedureFormSection, {
   procedureHighlightInputClass,
   procedureInputClass,
@@ -34,6 +34,8 @@ import PaymentLinkChannelModal, {
 } from "@/components/club/PaymentLinkChannelModal";
 import {
   blockedPayModesFor,
+  EXTERNAL_VERIFY_METHODS,
+  PAY_BY_LINK_METHOD,
   PAY_LINK_METHODS,
   PAYMENT_TYPE_OPTIONS,
   SHARE_ONLINE_PAY_MODES,
@@ -41,7 +43,11 @@ import {
 import { useClubDefaultPaymentMethods } from "@/hooks/useClubDefaultPaymentMethods";
 import { useClubEnabledPaymentMethods } from "@/lib/club/useClubEnabledPaymentMethods";
 import { resolvePublicImageUrl } from "@/lib/profileImageUrl";
+import { fetchMemberCreditReceiptPreview } from "@/lib/club/memberCreditReceiptClient";
+import { printAcceptanceReceipt } from "@/components/procedures/printAcceptanceReceipt";
 import { SIGNED_RECEIPT_DOCUMENT_TYPE } from "@/lib/procedures/taxDocumentDefaults";
+import ProductCountPopup from "@/components/club/products/ProductCountPopup";
+import { displaySellingNumber } from "@/lib/shop/sellingNumber";
 
 const SHARE_PAY_EXTRA_OPTIONS = SHARE_ONLINE_PAY_MODES.map((value) => ({
   value,
@@ -66,6 +72,7 @@ export type ServicePaymentSubmitValues = {
   taxDoc: boolean;
   operatorId: string;
   operatorPassword: string;
+  requireOperatorPassword: boolean;
   debtTotal: number;
   debtExpire: string;
   payWith: number;
@@ -101,6 +108,7 @@ type Props = {
   onSelectedRecordIdsChange?: (recordIds: string[]) => void;
   onUploadExpenseInvoice?: (file: File) => Promise<void>;
   onRemoveExpenseInvoice?: () => Promise<void>;
+  onUploadMemberCreditReceipt?: (file: File) => Promise<void>;
   /** Pay Mode preselected when the form opens (e.g. the shop order's payment method). */
   defaultPayMode?: string;
 };
@@ -135,6 +143,16 @@ function toYmd(iso: string | null | undefined): string {
     return `${y}-${m}-${day}`;
   }
   return "";
+}
+
+/** Accepts "12,5" or "12.50": comma becomes a dot, at most 2 decimals. */
+function normalizeDecimalInput(raw: string): string {
+  const cleaned = raw.replace(/,/g, ".").replace(/[^\d.]/g, "");
+  const dot = cleaned.indexOf(".");
+  if (dot < 0) return cleaned;
+  const whole = cleaned.slice(0, dot) || "0";
+  const decimals = cleaned.slice(dot + 1).replace(/\./g, "").slice(0, 2);
+  return `${whole}.${decimals}`;
 }
 
 function formatAmountPaidInput(
@@ -241,12 +259,18 @@ export default function ServicePaymentForm({
   onSelectedRecordIdsChange,
   onUploadExpenseInvoice,
   onRemoveExpenseInvoice,
+  onUploadMemberCreditReceipt,
   defaultPayMode,
 }: Props) {
   const isMemberCreditPayment = procedureType === "member_credit";
   const isExpensePayment = procedureType === "expense";
-  const showTaxDocument = !disableReceipt && !isExpensePayment;
-  const sectionLabel = `${purchase.sectorName}-${purchase.serviceName}`;
+  const isProductSale =
+    procedureType === "product_sale" ||
+    String(purchase.typology || "").toUpperCase() === "PURCHASE PRODUCTS";
+  const showTaxDocument = !disableReceipt && !isExpensePayment && !isMemberCreditPayment;
+  const sectionLabel = isProductSale
+    ? purchase.sectorName || "Shop"
+    : `${purchase.sectorName}-${purchase.serviceName}`;
   const multiDeadlineMode = extraPurchases.length > 0;
   const allPurchases = useMemo(
     () => [purchase, ...extraPurchases.filter((p) => p.id !== purchase.id)],
@@ -287,7 +311,7 @@ export default function ServicePaymentForm({
   const [stripeEnabled, setStripeEnabled] = useState(false);
   const defaultPaymentMethods = useClubDefaultPaymentMethods();
   const enabledMethods = useClubEnabledPaymentMethods();
-  const [taxDoc, setTaxDoc] = useState(!disableReceipt);
+  const [taxDoc, setTaxDoc] = useState(showTaxDocument);
   const [paymentDate, setPaymentDate] = useState(() =>
     new Date().toISOString().slice(0, 10),
   );
@@ -313,12 +337,13 @@ export default function ServicePaymentForm({
 
   useEffect(() => {
     if (!enabledMethods) return;
-    const choices = stripeEnabled
+    const choices: string[] = stripeEnabled
       ? [...enabledMethods, "stripe"]
       : [...enabledMethods];
-    if (choices.includes(payMode as (typeof choices)[number])) return;
+    if (!isExpensePayment) choices.push(PAY_BY_LINK_METHOD);
+    if (choices.includes(payMode)) return;
     setPayMode(choices[0] ?? "");
-  }, [enabledMethods, stripeEnabled, payMode]);
+  }, [enabledMethods, stripeEnabled, payMode, isExpensePayment]);
 
   useEffect(() => {
     if (prevPassStatus.current !== operatorPassStatus) {
@@ -327,6 +352,7 @@ export default function ServicePaymentForm({
     }
   }, [operatorPassStatus, isPasswordEnabled]);
   const [payWith, setPayWith] = useState("0");
+  const [calculatedRestGive, setCalculatedRestGive] = useState<number | null>(null);
   const [taxModalOpen, setTaxModalOpen] = useState(false);
   const [taxDocument, setTaxDocument] = useState<TaxDocumentFormValues | null>(
     null,
@@ -335,6 +361,10 @@ export default function ServicePaymentForm({
   const [invoiceError, setInvoiceError] = useState("");
   const [invoicePreviewOpen, setInvoicePreviewOpen] = useState(false);
   const invoiceInputRef = useRef<HTMLInputElement>(null);
+  const [memberReceiptBusy, setMemberReceiptBusy] = useState(false);
+  const [memberReceiptError, setMemberReceiptError] = useState("");
+  const [memberReceiptPreviewUrl, setMemberReceiptPreviewUrl] = useState("");
+  const memberReceiptInputRef = useRef<HTMLInputElement>(null);
   const [modifyOpen, setModifyOpen] = useState(false);
   const [modifySaving, setModifySaving] = useState(false);
   const [modifyError, setModifyError] = useState("");
@@ -381,7 +411,7 @@ export default function ServicePaymentForm({
 
   const paidAmount = Number(amountPaid) || 0;
   const payWithAmount = Number(payWith) || 0;
-  const restGive = Math.max(0, payWithAmount - paidAmount);
+  const restGive = calculatedRestGive ?? 0;
 
   type DeadlineListRow = {
     id: string;
@@ -393,6 +423,9 @@ export default function ServicePaymentForm({
     disabled: boolean;
     label?: string;
     recordId: string;
+    sellingNumber?: string;
+    productCount?: number;
+    purchaseLines?: ServiceSalePurchase["purchaseLines"];
   };
 
   const installmentRows = useMemo((): DeadlineListRow[] => {
@@ -408,8 +441,17 @@ export default function ServicePaymentForm({
           createdAt: p.createdAt ?? null,
           paid: p.pay,
           disabled: false,
-          label: `${p.sectorName}-${p.serviceName}`,
+          label:
+            String(p.typology || '').toUpperCase() === 'PURCHASE PRODUCTS'
+              ? `${p.sectorName || 'Shop'} · Selling`
+              : `${p.sectorName}-${p.serviceName}`,
           recordId: p.id,
+          sellingNumber:
+            String(p.typology || '').toUpperCase() === 'PURCHASE PRODUCTS'
+              ? displaySellingNumber(p.sellingNumber || p.serviceName) || '-'
+              : undefined,
+          productCount: p.productCount,
+          purchaseLines: p.purchaseLines,
         }));
     } else if (installments.length > 0) {
       rows = installments.map((row) => ({
@@ -560,6 +602,7 @@ export default function ServicePaymentForm({
         : formatAmountPaidInput(0, isMemberCreditPayment),
     );
     setPayWith("0");
+    setCalculatedRestGive(null);
   }, [selectedTotalRest, isMemberCreditPayment]);
 
   const nextRests = useMemo(() => {
@@ -616,11 +659,13 @@ export default function ServicePaymentForm({
   }
 
   function clampAmountPaid(raw: string): string {
-    const n = Number(raw);
+    const cleaned = normalizeDecimalInput(raw);
+    if (cleaned === "") return "";
+    const n = Number(cleaned);
     if (!Number.isFinite(n) || n < 0) return "0";
     const max = selectedTotalRest;
     if (n > max) return String(Number(max.toFixed(2)));
-    return String(n);
+    return cleaned;
   }
 
   function handleAmountPaidBlur(raw: string) {
@@ -630,15 +675,31 @@ export default function ServicePaymentForm({
         isMemberCreditPayment,
       ),
     );
+    setCalculatedRestGive(null);
   }
 
   function handleAmountPaidChange(raw: string) {
     amountPaidTouchedRef.current = true;
     setAmountPaid(clampAmountPaid(raw));
+    setCalculatedRestGive(null);
   }
 
   function handlePayWithChange(raw: string) {
-    setPayWith(raw);
+    setPayWith(normalizeDecimalInput(raw));
+    setCalculatedRestGive(null);
+  }
+
+  function calculateRestToGive() {
+    const tendered = Number(payWith);
+    if (!Number.isFinite(tendered) || tendered < 0) {
+      setInstallmentError("Enter a valid Pay with amount before calculating.");
+      setCalculatedRestGive(null);
+      return;
+    }
+    setInstallmentError("");
+    setCalculatedRestGive(
+      Math.round(Math.max(0, tendered - paidAmount) * 100) / 100,
+    );
   }
 
   async function reloadInstallments() {
@@ -866,16 +927,8 @@ export default function ServicePaymentForm({
     e.preventDefault();
     setInstallmentError("");
 
-    if (isMemberCreditPayment && !taxDocument) {
-      setInstallmentError(
-        "Prepare the signed receipt before confirming this payment.",
-      );
-      return;
-    }
-    if (isExpensePayment && !purchase.expenseInvoice) {
-      setInstallmentError(
-        "Load the invoice picture before confirming this expense payment.",
-      );
+    if (isMemberCreditPayment && !description.trim()) {
+      setInstallmentError("Description is required for a member or employee payment.");
       return;
     }
     if (selectedInstallmentIds.size === 0) {
@@ -894,6 +947,10 @@ export default function ServicePaymentForm({
       );
       return;
     }
+    if (!isExpensePayment && payWithAmount > 0 && payWithAmount + 0.0001 < paidAmount) {
+      setInstallmentError("Pay with cannot be less than Amount paid.");
+      return;
+    }
     if (!payMode) {
       setInstallmentError("Please select pay mode.");
       return;
@@ -904,6 +961,10 @@ export default function ServicePaymentForm({
     }
     if (passwordRequired && !operatorPassword.trim()) {
       setInstallmentError("Please enter the operator password.");
+      return;
+    }
+    if (!isExpensePayment && payWithAmount > 0 && calculatedRestGive === null) {
+      setInstallmentError("Click Calc to calculate the rest to give.");
       return;
     }
 
@@ -925,9 +986,11 @@ export default function ServicePaymentForm({
       return;
     }
 
-    const onlinePay =
-      procedureType !== "expense" && PAY_LINK_METHODS.includes(payMode);
-    if (onlinePay) {
+    const needsSendModule =
+      procedureType !== "expense" &&
+      (PAY_LINK_METHODS.includes(payMode) ||
+        EXTERNAL_VERIFY_METHODS.includes(payMode));
+    if (needsSendModule) {
       if (!purchase.userId) {
         setInstallmentError(
           "This selling has no member. Pick a member before sharing a payment link.",
@@ -958,13 +1021,14 @@ export default function ServicePaymentForm({
       taxDoc,
       operatorId,
       operatorPassword,
+      requireOperatorPassword: passwordRequired,
       debtTotal: Number(debtTotal) || totalRest || purchase.value,
       debtExpire,
       payWith: payWithAmount,
       restGive,
       taxDocument: showTaxDocument ? (taxDocument ?? undefined) : undefined,
       // Receipt is only tagged in the modal; real save happens on Confirm.
-      createReceipt: showTaxDocument && Boolean(taxDoc && taxDocument),
+      createReceipt: showTaxDocument && Boolean(taxDoc),
       receiptNumber: taxDocument?.documentNumber || undefined,
       receiptAnnotations: taxDocument?.causal || undefined,
       receiptDocumentType: taxDocument?.documentType || undefined,
@@ -997,12 +1061,13 @@ export default function ServicePaymentForm({
         lines: linkRequest.lines,
         channel,
         email,
+        // Tax doc ticked → always ask for a receipt when the member pays (modal optional).
         receipt:
-          showTaxDocument && taxDoc && taxDocument
+          showTaxDocument && taxDoc
             ? {
-                documentType: taxDocument.documentType,
-                documentNumber: taxDocument.documentNumber,
-                annotations: taxDocument.causal,
+                documentType: taxDocument?.documentType || undefined,
+                documentNumber: taxDocument?.documentNumber || undefined,
+                annotations: taxDocument?.causal || description.trim() || undefined,
                 serviceName: purchase.serviceName,
               }
             : null,
@@ -1052,19 +1117,65 @@ export default function ServicePaymentForm({
     }
   }
 
+  async function handleMemberReceiptUpload(file: File | undefined) {
+    if (!file) return;
+    if (!onUploadMemberCreditReceipt) {
+      setMemberReceiptError("Receipt upload is unavailable. Please refresh and try again.");
+      return;
+    }
+    setMemberReceiptBusy(true);
+    setMemberReceiptError("");
+    try {
+      await onUploadMemberCreditReceipt(file);
+      setMemberReceiptPreviewUrl("");
+    } catch (err) {
+      setMemberReceiptError(
+        err instanceof Error ? err.message : "Receipt upload failed.",
+      );
+    } finally {
+      setMemberReceiptBusy(false);
+      if (memberReceiptInputRef.current) memberReceiptInputRef.current.value = "";
+    }
+  }
+
+  async function openMemberReceiptPreview() {
+    try {
+      const url = await fetchMemberCreditReceiptPreview(purchase.id);
+      setMemberReceiptPreviewUrl((previous) => {
+        if (previous) URL.revokeObjectURL(previous);
+        return url;
+      });
+    } catch (err) {
+      setMemberReceiptError(
+        err instanceof Error ? err.message : "Could not open the receipt.",
+      );
+    }
+  }
+
   const selectedInstallmentId = firstSelectedId();
   const selectedDivideRow =
     installmentRows.find(
       (row) => row.id === selectedInstallmentId && row.id !== "current",
     ) ?? null;
-  /** Divide only applies to one saved deadline, never the fallback current row. */
+  const selectedRest =
+    installmentRows.find((row) => row.id === selectedInstallmentId)?.balance ?? 0;
+  const selectedFullyPaid = selectedRest <= 0;
+  /** Divide only applies to one saved deadline with Rest > 0. */
   const canDivideDeadline =
     !multiDeadlineMode &&
     selectedInstallmentIds.size === 1 &&
-    Boolean(selectedDivideRow);
+    Boolean(selectedDivideRow) &&
+    !selectedFullyPaid;
   /** Add new is independent of the selection — it creates a deadline from scratch. */
   const canAddNewDeadline = !multiDeadlineMode;
-  const canModifyDelete =
+  const canModifyDeadline =
+    !multiDeadlineMode &&
+    Boolean(selectedInstallmentId) &&
+    selectedInstallmentId !== "current" &&
+    selectedInstallmentIds.size === 1 &&
+    !selectedFullyPaid;
+  /** When Rest = 0, Divide/Modify off; Delete (admin password) and Add new stay on. */
+  const canDeleteDeadline =
     !multiDeadlineMode &&
     Boolean(selectedInstallmentId) &&
     selectedInstallmentId !== "current" &&
@@ -1166,9 +1277,19 @@ export default function ServicePaymentForm({
                       >
                         {multiDeadlineMode || row.label ? (
                           <>
-                            <span className="font-semibold text-red-600">
-                              {row.label || sectionLabel}
-                            </span>
+                            {row.sellingNumber ? (
+                              <span className="font-semibold text-red-600">
+                                {row.label || `${sectionLabel} · Selling`}{" "}
+                                <ProductCountPopup
+                                  count={row.productCount ?? 0}
+                                  lines={row.purchaseLines ?? []}
+                                />
+                              </span>
+                            ) : (
+                              <span className="font-semibold text-red-600">
+                                {row.label || sectionLabel}
+                              </span>
+                            )}
                             <div className="mt-0.5 text-gray-700">
                               Expire date of{" "}
                               <span className="text-blue-500">
@@ -1183,6 +1304,35 @@ export default function ServicePaymentForm({
                                 {formatEuro(row.balance)}
                               </span>
                             </div>
+                          </>
+                        ) : isProductSale ? (
+                          <>
+                            Purchase in section{" "}
+                            <strong className="text-red-600">{sectionLabel}</strong>
+                            {" · "}
+                            <span className="font-semibold text-red-600">
+                              No. of selling{" "}
+                              <ProductCountPopup
+                                count={purchase.productCount ?? 0}
+                                lines={purchase.purchaseLines ?? []}
+                              />
+                            </span>
+                            <ul className="mt-1 ml-2 text-gray-600">
+                              <li>
+                                Expire date of{" "}
+                                <span className="text-blue-500">
+                                  {formatDeadlineWhen(
+                                    row.expireDate,
+                                    row.paymentDate,
+                                    row.createdAt,
+                                  )}
+                                </span>{" "}
+                                of {formatEuro(row.balance + row.paid)} Rest{" "}
+                                <span className="text-red-600">
+                                  {formatEuro(row.balance)}
+                                </span>
+                              </li>
+                            </ul>
                           </>
                         ) : (
                           <>
@@ -1232,7 +1382,7 @@ export default function ServicePaymentForm({
                 <button
                   type="button"
                   onClick={handleModifyInstallment}
-                  disabled={!canModifyDelete}
+                  disabled={!canModifyDeadline}
                   className="min-h-[34px] rounded-sm bg-[#1389c7] px-3 py-1.5 text-sm font-semibold text-white hover:bg-[#0877b1] disabled:cursor-not-allowed disabled:bg-gray-300 disabled:text-gray-500"
                 >
                   Modify
@@ -1240,7 +1390,7 @@ export default function ServicePaymentForm({
                 <button
                   type="button"
                   onClick={handleDeleteInstallment}
-                  disabled={!canModifyDelete}
+                  disabled={!canDeleteDeadline}
                   className="min-h-[34px] rounded-sm bg-[#d32f2f] px-3 py-1.5 text-sm font-semibold text-white hover:bg-[#b71c1c] disabled:cursor-not-allowed disabled:bg-gray-300 disabled:text-gray-500"
                 >
                   Delete
@@ -1327,13 +1477,16 @@ export default function ServicePaymentForm({
         </div>
 
         <label className="block text-sm">
-          <span className="text-gray-600">Description</span>
+          <span className="text-gray-600">
+            Description{isMemberCreditPayment ? " *" : ""}
+          </span>
           <textarea
             className={`mt-1 ${procedureInputClass}`}
             rows={2}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             placeholder="Enter description"
+            required={isMemberCreditPayment}
           />
         </label>
 
@@ -1345,6 +1498,7 @@ export default function ServicePaymentForm({
           */}
           <div>
             <div className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
+
               <label
                 htmlFor="servicePaymentAmountPaid"
                 className="mb-1 block min-w-0 text-gray-600"
@@ -1363,9 +1517,9 @@ export default function ServicePaymentForm({
               >
                 Pay mode
               </label>
-              {isExpensePayment ? (
+              {isExpensePayment || isMemberCreditPayment ? (
                 <span className="mb-1 block min-w-0 text-gray-600">
-                  Invoice
+                  {isExpensePayment ? "Invoice" : "Signed receipt"}
                 </span>
               ) : (
                 <>
@@ -1381,13 +1535,11 @@ export default function ServicePaymentForm({
             <div className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
               <input
                 id="servicePaymentAmountPaid"
-                type="number"
-                min="0"
-                step="0.01"
-                max={selectedTotalRest}
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
                 className={`h-10 min-w-0 ${procedureHighlightInputClass}`}
                 style={{ backgroundColor: "#fff984" }}
-                readOnly={isExpensePayment}
                 value={amountPaid}
                 onChange={(e) => handleAmountPaidChange(e.target.value)}
                 onBlur={(e) => handleAmountPaidBlur(e.target.value)}
@@ -1400,10 +1552,25 @@ export default function ServicePaymentForm({
                 defaultPaymentMethods={defaultPaymentMethods}
                 allowedMethods={enabledMethods}
                 disabledMethods={blockedPayModes}
-                extraOptions={[
-                  ...SHARE_PAY_EXTRA_OPTIONS,
-                  ...(stripeEnabled ? [{ value: "stripe", label: "Stripe" }] : []),
-                ]}
+                deskCatalog={
+                  procedureType === "product_sale" ||
+                  procedureType === "member_debt" ||
+                  procedureType === "service_sale"
+                }
+                stripeEnabled={stripeEnabled}
+                extraOptions={
+                  procedureType === "product_sale" ||
+                  procedureType === "member_debt" ||
+                  procedureType === "service_sale"
+                    ? []
+                    : [
+                        ...SHARE_PAY_EXTRA_OPTIONS,
+                        ...(stripeEnabled
+                          ? [{ value: "stripe", label: "Stripe" }]
+                          : []),
+                      ]
+                }
+                payByLink={!isExpensePayment}
               />
               {isExpensePayment ? (
                 <div className="min-w-0 space-y-2 lg:col-span-2">
@@ -1490,7 +1657,7 @@ export default function ServicePaymentForm({
                     </div>
                   ) : (
                     <p className="text-xs text-amber-700">
-                      An invoice picture is required before saving this payment.
+                      Suggested: attach an invoice for your records. You can save the payment without one.
                     </p>
                   )}
                   {invoiceError && (
@@ -1499,21 +1666,131 @@ export default function ServicePaymentForm({
                     </p>
                   )}
                 </div>
+              ) : isMemberCreditPayment ? (
+                <div className="min-w-0 space-y-2 lg:col-span-2">
+                  <input
+                    ref={memberReceiptInputRef}
+                    type="file"
+                    accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp"
+                    className="hidden"
+                    disabled={memberReceiptBusy || saving}
+                    onChange={(event) =>
+                      void handleMemberReceiptUpload(event.currentTarget.files?.[0])
+                    }
+                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => memberReceiptInputRef.current?.click()}
+                      disabled={memberReceiptBusy || saving}
+                      className="h-9 rounded bg-gray-200 px-3 text-sm hover:bg-gray-300 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {memberReceiptBusy
+                        ? "Uploading receipt..."
+                        : purchase.memberCreditReceiptDocument
+                          ? "Replace receipt"
+                          : "Load signed receipt"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!description.trim()) {
+                          setMemberReceiptError("Description is required for a member or employee payment.");
+                          return;
+                        }
+                        const receiptAmount = paidAmount;
+                        if (receiptAmount <= 0) {
+                          setMemberReceiptError("Enter an amount received greater than zero.");
+                          return;
+                        }
+                        setMemberReceiptError("");
+                        setMemberReceiptError("");
+                        const opened = printAcceptanceReceipt({
+                          clubName: options.clubName,
+                          clubAddress: options.clubAddress,
+                          clubCity: options.clubCity,
+                          clubVatNumber: options.clubVatNumber,
+                          recipientName: purchase.memberName,
+                          amount: receiptAmount,
+                          language: options.receiptLanguage,
+                          paymentDate,
+                          description,
+                          detail: purchase.serviceName,
+                          notes: description,
+                          payMode,
+                          operatorName:
+                            options.operators.find((operator) => operator.id === operatorId)?.name,
+                          typology: purchase.typology,
+                          totalAmount: purchase.value,
+                          residualAmount: Math.max(
+                            0,
+                            totalRest - receiptAmount,
+                          ),
+                        });
+                        if (!opened) {
+                          setMemberReceiptError("Could not open the receipt print dialog. Please try again.");
+                        }
+                      }}
+                      className="h-9 rounded bg-teal-700 px-3 text-sm font-medium text-white hover:bg-teal-800"
+                    >
+                      Generate receipt
+                    </button>
+                    <button
+                      type="button"
+                      disabled
+                      title="Document scanning will be available later"
+                      className="inline-flex h-9 cursor-not-allowed items-center gap-2 rounded border border-gray-300 bg-gray-100 px-3 text-sm text-gray-500"
+                    >
+                      <ScanLine className="h-4 w-4" aria-hidden="true" />
+                      Scan document
+                    </button>
+                    {purchase.memberCreditReceiptDocument && (
+                      <button
+                        type="button"
+                        onClick={() => void openMemberReceiptPreview()}
+                        className="h-9 rounded border border-gray-300 bg-white px-3 text-sm hover:bg-gray-100"
+                      >
+                        View uploaded receipt
+                      </button>
+                    )}
+                  </div>
+                  {memberReceiptError && (
+                    <p role="alert" className="text-sm text-red-600">
+                      {memberReceiptError}
+                    </p>
+                  )}
+                  {memberReceiptPreviewUrl && purchase.memberCreditReceiptDocument && (
+                    <div className="overflow-hidden rounded border border-gray-300 bg-white">
+                      {purchase.memberCreditReceiptDocument.contentType === "application/pdf" ? (
+                        <iframe
+                          src={memberReceiptPreviewUrl}
+                          title="Signed receipt preview"
+                          className="h-40 w-full"
+                        />
+                      ) : (
+                        <Image
+                          src={memberReceiptPreviewUrl}
+                          alt="Signed receipt preview"
+                          width={480}
+                          height={320}
+                          unoptimized
+                          className="h-40 w-full object-contain"
+                        />
+                      )}
+                    </div>
+                  )}
+                </div>
               ) : showTaxDocument ? (
                 <div className="flex h-10 min-w-0 items-center gap-2">
                   <input
                     type="checkbox"
                     checked={taxDoc}
-                    disabled={isMemberCreditPayment}
                     onChange={(e) => {
-                      const checked = e.target.checked;
-                      setTaxDoc(checked);
-                      if (!checked) setTaxDocument(null);
+                      // Keep the drafted tax document when unticked so re-checking restores it.
+                      setTaxDoc(e.target.checked);
                     }}
                   />
-                  <span>
-                    {isMemberCreditPayment ? "Receipt to sign" : "Tax doc"}
-                  </span>
+                  <span>Tax doc</span>
                   {taxDocument && (
                     <span className="text-xs text-teal-700">
                       · receipt ready at Confirm
@@ -1528,7 +1805,7 @@ export default function ServicePaymentForm({
                   -
                 </div>
               )}
-              {!isExpensePayment && (
+              {!isExpensePayment && !isMemberCreditPayment && (
                 <div className="min-w-0">
                   {showTaxDocument ? (
                     <button
@@ -1537,9 +1814,7 @@ export default function ServicePaymentForm({
                       disabled={!taxDoc}
                       className="h-10 rounded bg-gray-200 px-3 text-sm hover:bg-gray-300 disabled:cursor-not-allowed disabled:opacity-40"
                     >
-                      {isMemberCreditPayment
-                        ? "Open signed receipt"
-                        : "Open form"}
+                      Open form
                     </button>
                   ) : (
                     <span className="text-xs text-gray-500" aria-hidden>
@@ -1628,31 +1903,56 @@ export default function ServicePaymentForm({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
+            {!isExpensePayment && (
+              <div className="flex min-w-0 flex-col">
+                <label htmlFor="servicePaymentPayWith" className="mb-1 block min-h-[1.25rem] text-gray-600">
+                  Pay with €
+                </label>
+                <div className="flex min-w-0 gap-2">
+                  <input
+                    id="servicePaymentPayWith"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    className={`h-10 min-w-0 flex-1 ${procedureHighlightInputClass}`}
+                    value={payWith}
+                    onChange={(e) => handlePayWithChange(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    onClick={calculateRestToGive}
+                    disabled={saving}
+                    className="h-10 shrink-0 rounded border border-red-700 px-3 text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
+                  >
+                    Calc -&gt;
+                  </button>
+                </div>
+              </div>
+            )}
             {!isExpensePayment && (
               <label className="flex min-w-0 flex-col">
                 <span className="mb-1 block min-h-[1.25rem] text-gray-600">
-                  Pay with €
+                  Rest to give
                 </span>
-                <input
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  className={`h-10 ${procedureHighlightInputClass}`}
-                  value={payWith}
-                  onChange={(e) => handlePayWithChange(e.target.value)}
-                />
+                <div
+                  className={`flex h-10 items-center rounded-md border border-gray-300 px-3 ${procedureInputClass}`}
+                  style={{ backgroundColor: "#d3f07b" }}
+                  aria-live="polite"
+                >
+                  {calculatedRestGive === null ? "—" : formatEuro(calculatedRestGive)}
+                </div>
               </label>
             )}
             <label className="flex min-w-0 flex-col">
               <span className="mb-1 block min-h-[1.25rem] text-gray-600">
-                Rest after
+                {isExpensePayment ? "Rest after" : "Rest after payment"}
               </span>
               <div
                 className={`flex h-10 items-center rounded-md border border-gray-300 px-3 ${procedureInputClass}`}
                 style={{ backgroundColor: "#d3f07b" }}
               >
-                {formatEuro(restAfterTotal)}
+                {formatEuro(isExpensePayment ? restAfterTotal : restGive)}
               </div>
             </label>
           </div>
@@ -1690,7 +1990,6 @@ export default function ServicePaymentForm({
               saving ||
               Boolean(linkRequest) ||
               invoiceBusy ||
-              (isExpensePayment && !purchase.expenseInvoice) ||
               !hasPayableRest ||
               selectedInstallmentIds.size === 0 ||
               paidAmount <= 0
@@ -1729,21 +2028,17 @@ export default function ServicePaymentForm({
         <TaxDocumentModal
           open={taxModalOpen}
           memberName={purchase.memberName}
-          title={
-            isMemberCreditPayment ? SIGNED_RECEIPT_DOCUMENT_TYPE : undefined
-          }
-          fixedDocumentType={
-            isMemberCreditPayment ? SIGNED_RECEIPT_DOCUMENT_TYPE : undefined
-          }
           defaultCausal={description}
           defaultTotal={paidAmount}
+          defaultPaid={paidAmount}
           defaultResidual={overallNewRest}
           initial={
             taxDocument
               ? {
                   ...taxDocument,
-                  // Always sync receipt Total to current Amount paid when opening.
+                  // Always sync receipt Total / Paid to current Amount paid when opening.
                   total: paidAmount,
+                  paid: paidAmount,
                   residualTotal: overallNewRest,
                 }
               : isMemberCreditPayment

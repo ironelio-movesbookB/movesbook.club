@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import {
   Copy,
@@ -11,16 +12,25 @@ import {
   Mail,
   Pencil,
   Share2,
+  Sparkles,
   Trash2,
   Upload,
   Wand2,
   X,
 } from 'lucide-react';
 import ShareModal from '@/components/ShareModal';
+import DocumentsShareModal from '@/components/club/documents/DocumentsShareModal';
+import DocumentsInstructAiModal from '@/components/club/documents/DocumentsInstructAiModal';
 import PromocodeConfirmModal from '@/components/promocodes/PromocodeConfirmModal';
 import { useClubWorkspace } from '@/contexts/ClubWorkspaceContext';
 import { getAuthHeaders } from '@/lib/club/servicePurchasesClient';
-import type { DocumentSourceKey } from '@/lib/club/clubDocumentsFolder';
+import {
+  DOCUMENT_CATEGORIES,
+  DOCUMENT_TYPE_FILTERS,
+  type DocumentCategory,
+  type DocumentSourceKey,
+  type DocumentTypeFilter,
+} from '@/lib/club/clubDocumentsFolder';
 
 type GenerateSource = {
   key: DocumentSourceKey;
@@ -32,6 +42,7 @@ type FolderItem = {
   id: string;
   title: string;
   type: string;
+  category?: DocumentCategory;
   visible: boolean;
   editable: boolean;
   deletable: boolean;
@@ -40,6 +51,7 @@ type FolderItem = {
   filePath?: string;
   fileName?: string;
   updatedAt?: string;
+  sourceKeys?: DocumentSourceKey[];
 };
 
 type AddMode = 'menu' | 'html' | 'pdf' | 'generate' | null;
@@ -50,8 +62,17 @@ export default function ClubDocumentsFolderPage() {
   const [clubName, setClubName] = useState('');
   const [workspaceKind, setWorkspaceKind] = useState<'club' | 'team'>('club');
   const [canEdit, setCanEdit] = useState(false);
+  const [category, setCategory] = useState<DocumentCategory>('management');
+  const [typeFilter, setTypeFilter] = useState<DocumentTypeFilter>('all');
   const [pageShared, setPageShared] = useState(false);
+  const [pageSharedByCategory, setPageSharedByCategory] = useState<
+    Partial<Record<DocumentCategory, boolean>>
+  >({});
   const [sharedPageUrl, setSharedPageUrl] = useState('');
+  const [openPageMenu, setOpenPageMenu] = useState(false);
+  const [page, setPage] = useState(1);
+  const [pageInput, setPageInput] = useState('1');
+  const [pageSize, setPageSize] = useState<10 | 20 | 50>(10);
   const [items, setItems] = useState<FolderItem[]>([]);
   const [generateSources, setGenerateSources] = useState<GenerateSource[]>([]);
   const [searchInput, setSearchInput] = useState('');
@@ -64,7 +85,13 @@ export default function ClubDocumentsFolderPage() {
   const [newTitle, setNewTitle] = useState('');
   const [pdfFile, setPdfFile] = useState<File | null>(null);
   const [selectedSources, setSelectedSources] = useState<DocumentSourceKey[]>([]);
+  const [selectedDocIds, setSelectedDocIds] = useState<string[]>([]);
+  const [instructAiOpen, setInstructAiOpen] = useState(false);
+  const [aiInstruction, setAiInstruction] = useState('');
+  const [aiError, setAiError] = useState('');
+  const [aiSaving, setAiSaving] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [mailOpen, setMailOpen] = useState(false);
   const [shareUrl, setShareUrl] = useState('');
   const [shareTitle, setShareTitle] = useState('Share document');
   const [mailDoc, setMailDoc] = useState<FolderItem | null>(null);
@@ -85,7 +112,11 @@ export default function ClubDocumentsFolderPage() {
     try {
       setLoading(true);
       setError('');
-      const qs = search ? `?search=${encodeURIComponent(search)}` : '';
+      const params = new URLSearchParams();
+      if (search) params.set('search', search);
+      params.set('folder', category);
+      params.set('type', typeFilter);
+      const qs = `?${params.toString()}`;
       const res = await fetch(
         `/api/clubs/${encodeURIComponent(clubId)}/documents-folder${qs}`,
         { headers: getAuthHeaders() },
@@ -96,6 +127,7 @@ export default function ClubDocumentsFolderPage() {
         workspaceKind?: 'club' | 'team';
         canEdit?: boolean;
         pageShared?: boolean;
+        pageSharedByCategory?: Partial<Record<DocumentCategory, boolean>>;
         sharedPageUrl?: string;
         items?: FolderItem[];
         generateSources?: GenerateSource[];
@@ -105,19 +137,70 @@ export default function ClubDocumentsFolderPage() {
       setWorkspaceKind(data.workspaceKind === 'team' ? 'team' : 'club');
       setCanEdit(Boolean(data.canEdit));
       setPageShared(Boolean(data.pageShared));
+      setPageSharedByCategory(data.pageSharedByCategory || {});
       setSharedPageUrl(data.sharedPageUrl || '');
       setItems(data.items || []);
       setGenerateSources(data.generateSources || []);
+      setSelectedDocIds([]);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to load');
     } finally {
       setLoading(false);
     }
-  }, [clubId, search]);
+  }, [clubId, search, category, typeFilter]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  const selectedDocs = useMemo(
+    () => items.filter((item) => selectedDocIds.includes(item.id)),
+    [items, selectedDocIds],
+  );
+
+  const toggleSelectDoc = (id: string) => {
+    setSelectedDocIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+    );
+  };
+
+  const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
+  const currentPage = Math.min(page, totalPages);
+  const pageItems = items.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+
+  useEffect(() => {
+    setPage(1);
+    setPageInput('1');
+    setOpenPageMenu(false);
+  }, [category, search, typeFilter, pageSize, clubId]);
+
+  useEffect(() => {
+    setPageInput(String(currentPage));
+  }, [currentPage]);
+
+  const goToPage = (next: number) => {
+    const safe = Math.min(totalPages, Math.max(1, next));
+    setPage(safe);
+    setPageInput(String(safe));
+  };
+
+  const openDocumentsPage = (folder: DocumentCategory | 'all') => {
+    if (!clubId) return;
+    const path = `/club/documents/shared?clubId=${encodeURIComponent(clubId)}&folder=${encodeURIComponent(folder)}`;
+    setOpenPageMenu(false);
+    window.open(absoluteUrl(path), '_blank', 'noopener,noreferrer');
+  };
+
+  const toggleSelectAllVisible = () => {
+    if (pageItems.length === 0) return;
+    const pageIds = pageItems.map((item) => item.id);
+    const allSelected = pageIds.every((id) => selectedDocIds.includes(id));
+    if (allSelected) {
+      setSelectedDocIds((prev) => prev.filter((id) => !pageIds.includes(id)));
+      return;
+    }
+    setSelectedDocIds((prev) => [...new Set([...prev, ...pageIds])]);
+  };
 
   const entityWord = workspaceKind === 'team' ? 'Team' : 'Club';
 
@@ -139,11 +222,12 @@ export default function ClubDocumentsFolderPage() {
       const res = await fetch(`/api/clubs/${encodeURIComponent(clubId)}/documents-folder`, {
         method: 'PATCH',
         headers: getAuthHeaders(),
-        body: JSON.stringify({ pageShared: next }),
+        body: JSON.stringify({ pageShared: next, category }),
       });
       const data = (await res.json()) as { error?: string; sharedPageUrl?: string };
       if (!res.ok) throw new Error(data.error || 'Failed to update share');
       setPageShared(next);
+      setPageSharedByCategory((prev) => ({ ...prev, [category]: next }));
       if (data.sharedPageUrl) setSharedPageUrl(data.sharedPageUrl);
       setMessage(
         next
@@ -154,6 +238,37 @@ export default function ClubDocumentsFolderPage() {
       setError(e instanceof Error ? e.message : 'Failed to update share');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const saveAiInstruction = async () => {
+    if (!canEdit || !clubId || selectedDocs.length === 0) return;
+    try {
+      setAiSaving(true);
+      setAiError('');
+      const res = await fetch(`/api/clubs/${encodeURIComponent(clubId)}/documents-folder`, {
+        method: 'PATCH',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          category,
+          aiInstruction: {
+            documentIds: selectedDocs.map((d) => d.id),
+            documentTitles: selectedDocs.map((d) => d.title),
+            instruction: aiInstruction.trim(),
+          },
+        }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(data.error || 'Failed to save AI instruction');
+      setInstructAiOpen(false);
+      setAiInstruction('');
+      setMessage(
+        `AI instruction saved for ${selectedDocs.length} selected document${selectedDocs.length === 1 ? '' : 's'}.`,
+      );
+    } catch (e) {
+      setAiError(e instanceof Error ? e.message : 'Failed to save AI instruction');
+    } finally {
+      setAiSaving(false);
     }
   };
 
@@ -247,9 +362,17 @@ export default function ClubDocumentsFolderPage() {
   };
 
   const openShare = (item: FolderItem) => {
+    setMailDoc(item);
     setShareTitle(item.title);
     setShareUrl(absoluteUrl(item.publicUrl));
     setShareOpen(true);
+  };
+
+  const openMail = (item: FolderItem) => {
+    setMailDoc(item);
+    setShareTitle(item.title);
+    setShareUrl(absoluteUrl(item.publicUrl));
+    setMailOpen(true);
   };
 
   const createHtml = async () => {
@@ -265,7 +388,7 @@ export default function ClubDocumentsFolderPage() {
       const res = await fetch(`/api/clubs/${encodeURIComponent(clubId)}/documents-folder`, {
         method: 'POST',
         headers: getAuthHeaders(),
-        body: JSON.stringify({ mode: 'html', title }),
+        body: JSON.stringify({ mode: 'html', title, category }),
       });
       const data = (await res.json()) as { error?: string; document?: { id: string } };
       if (!res.ok) throw new Error(data.error || 'Create failed');
@@ -295,6 +418,7 @@ export default function ClubDocumentsFolderPage() {
       const form = new FormData();
       form.set('mode', 'pdf');
       form.set('file', pdfFile);
+      form.set('category', category);
       if (newTitle.trim()) form.set('title', newTitle.trim());
       const token =
         typeof window !== 'undefined' ? localStorage.getItem('token') : null;
@@ -333,14 +457,23 @@ export default function ClubDocumentsFolderPage() {
           mode: 'generate',
           sourceKeys: selectedSources,
           title: newTitle.trim() || undefined,
+          category,
         }),
       });
-      const data = (await res.json()) as { error?: string; document?: { id: string } };
+      const data = (await res.json()) as {
+        error?: string;
+        updated?: boolean;
+        document?: { id: string };
+      };
       if (!res.ok) throw new Error(data.error || 'Generate failed');
       setAddMode(null);
       setNewTitle('');
       setSelectedSources([]);
-      setMessage('PDF generated and saved in the Documents folder.');
+      setMessage(
+        data.updated
+          ? 'PDF updated — the existing document for these sections was refreshed (no duplicate).'
+          : 'PDF generated and saved in the Documents folder.',
+      );
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Generate failed');
@@ -375,21 +508,112 @@ export default function ClubDocumentsFolderPage() {
     [],
   );
 
+  const sourceLabelByKey = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const src of generateSources) map.set(src.key, src.label);
+    return map;
+  }, [generateSources]);
+
+  const pageRef = useRef<HTMLDivElement>(null);
+  const tipAnchorRef = useRef<HTMLElement | null>(null);
+  const includedTipOpenRef = useRef(false);
+  const [includedTip, setIncludedTip] = useState<{
+    labels: string[];
+    left: number;
+    top: number;
+  } | null>(null);
+
+  const closeIncludedTip = () => {
+    includedTipOpenRef.current = false;
+    tipAnchorRef.current = null;
+    setIncludedTip(null);
+  };
+
+  const placeIncludedTip = (labels: string[], anchor: HTMLElement) => {
+    if (!includedTipOpenRef.current) return;
+    if (!anchor.isConnected) {
+      closeIncludedTip();
+      return;
+    }
+    const rect = anchor.getBoundingClientRect();
+    const width = 224;
+    const height = 36 + labels.length * 18;
+    const left = Math.min(Math.max(8, rect.left), window.innerWidth - width - 8);
+    const below = rect.bottom + 6;
+    const top = below + height > window.innerHeight - 8 ? Math.max(8, rect.top - height - 6) : below;
+    setIncludedTip({ labels, left, top });
+  };
+
+  const openIncludedTip = (labels: string[], anchor: HTMLElement) => {
+    includedTipOpenRef.current = true;
+    tipAnchorRef.current = anchor;
+    placeIncludedTip(labels, anchor);
+  };
+
+  const includedTipOpen = includedTip !== null;
+  useEffect(() => {
+    if (!includedTipOpen) return;
+    const place = () => {
+      if (!includedTipOpenRef.current) return;
+      const anchor = tipAnchorRef.current;
+      if (!anchor || !includedTip) return;
+      placeIncludedTip(includedTip.labels, anchor);
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      const anchor = tipAnchorRef.current;
+      if (anchor && event.target instanceof Node && anchor.contains(event.target)) return;
+      closeIncludedTip();
+    };
+    window.addEventListener('scroll', place, true);
+    window.addEventListener('resize', place);
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      window.removeEventListener('scroll', place, true);
+      window.removeEventListener('resize', place);
+      document.removeEventListener('pointerdown', onPointerDown);
+    };
+  }, [includedTipOpen, includedTip]);
+
+  const renderFolderTitle = (item: FolderItem) => {
+    const keys = item.sourceKeys || [];
+    if (item.type !== 'generated' || keys.length === 0) {
+      return item.title;
+    }
+    const labels = keys.map((key) => sourceLabelByKey.get(key) || key);
+    const countMatch = item.title.match(/^(.*)\((\d+)\)\s*$/);
+    const countText = countMatch?.[2] ?? String(keys.length);
+    const prefix = countMatch ? countMatch[1] : `${item.title} `;
+    return (
+      <span className="inline">
+        {prefix}
+        <button
+          type="button"
+          className="cursor-help rounded px-0.5 font-semibold text-teal-800 underline decoration-dotted underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+          aria-label={`Includes ${labels.length} document${labels.length === 1 ? '' : 's'}`}
+          onMouseEnter={(event) => openIncludedTip(labels, event.currentTarget)}
+          onMouseLeave={() => closeIncludedTip()}
+          onFocus={(event) => openIncludedTip(labels, event.currentTarget)}
+          onBlur={() => closeIncludedTip()}
+        >
+          ({countText})
+        </button>
+      </span>
+    );
+  };
+
   return (
-    <div className="mx-auto w-full max-w-6xl px-3 py-4 sm:px-4 sm:py-6 lg:px-6">
-      <section className="overflow-hidden rounded-md border border-gray-200 bg-white shadow-sm">
+    <div ref={pageRef} className="mx-auto w-full max-w-6xl px-3 py-4 sm:px-4 sm:py-6 lg:px-6">
+      <section className="overflow-visible rounded-md border border-gray-200 bg-white shadow-sm">
         <div className="border-b border-gray-200 bg-gray-50 px-4 py-4">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div className="min-w-0">
               <p className="text-sm text-gray-500">
                 Club&apos;s management / General settings
               </p>
-              <h1 className="mt-0.5 text-xl font-semibold text-gray-950">
-                Documents useful
-              </h1>
+              <h1 className="mt-0.5 text-xl font-semibold text-gray-950">Documents</h1>
               <p className="mt-1 text-sm text-gray-600">
-                Folder of documents useful for the {entityWord.toLowerCase()} and for users —
-                Rules, Privacy Policy, PDFs, and generated reports
+                Rules, Privacy Policy, PDFs, and generated reports for this{' '}
+                {entityWord.toLowerCase()}
                 {clubName ? (
                   <>
                     {' '}
@@ -398,6 +622,8 @@ export default function ClubDocumentsFolderPage() {
                 ) : null}
               </p>
             </div>
+          </div>
+          <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             {canEdit ? (
               <button
                 type="button"
@@ -413,7 +639,33 @@ export default function ClubDocumentsFolderPage() {
                 <FilePlus2 className="h-4 w-4" />
                 + Add document
               </button>
-            ) : null}
+            ) : (
+              <span />
+            )}
+            <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+              {DOCUMENT_CATEGORIES.map((cat) => {
+                const active = category === cat.key;
+                return (
+                  <button
+                    key={cat.key}
+                    type="button"
+                    onClick={() => {
+                      setCategory(cat.key);
+                      setTypeFilter('all');
+                      setMessage('');
+                      setError('');
+                    }}
+                    className={`inline-flex h-9 items-center rounded-md border px-3 text-sm font-semibold ${
+                      active
+                        ? 'border-red-700 bg-white text-red-700'
+                        : 'border-red-300 bg-white text-red-600 hover:border-red-500'
+                    }`}
+                  >
+                    {cat.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
 
@@ -451,19 +703,59 @@ export default function ClubDocumentsFolderPage() {
           <div className="flex flex-wrap items-center gap-2 border-t border-gray-100 px-4 py-3 md:border-t-0 md:justify-end">
             {sharedPageUrl ? (
               <>
-                <a
-                  href={absoluteUrl(sharedPageUrl)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex h-9 items-center rounded-md border border-gray-300 bg-white px-3 text-sm font-semibold text-gray-800 hover:bg-gray-50"
-                >
-                  Open page
-                </a>
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setOpenPageMenu((open) => !open)}
+                    className="inline-flex h-9 items-center rounded-md border border-gray-300 bg-white px-3 text-sm font-semibold text-gray-800 hover:bg-gray-50"
+                    aria-expanded={openPageMenu}
+                    aria-haspopup="menu"
+                  >
+                    Open page
+                  </button>
+                  {openPageMenu ? (
+                    <div
+                      role="menu"
+                      className="absolute right-0 z-20 mt-1 w-56 rounded-md border border-gray-200 bg-white py-1 shadow-lg"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => openDocumentsPage(category)}
+                        className="block w-full px-3 py-2 text-left text-sm text-gray-800 hover:bg-gray-50"
+                      >
+                        Current section
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => openDocumentsPage('all')}
+                        className="block w-full px-3 py-2 text-left text-sm text-gray-800 hover:bg-gray-50"
+                      >
+                        All the sections
+                      </button>
+                      <div className="my-1 border-t border-gray-100" />
+                      {DOCUMENT_CATEGORIES.map((cat) => (
+                        <button
+                          key={cat.key}
+                          type="button"
+                          role="menuitem"
+                          onClick={() => openDocumentsPage(cat.key)}
+                          className="block w-full px-3 py-2 text-left text-sm text-gray-800 hover:bg-gray-50"
+                        >
+                          {cat.label}
+                          {pageSharedByCategory[cat.key] ? '' : ' · not shared'}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
                 <button
                   type="button"
                   disabled={!pageShared}
                   onClick={() => {
-                    setShareTitle('Documents useful');
+                    setMailDoc(null);
+                    setShareTitle('Documents');
                     setShareUrl(absoluteUrl(sharedPageUrl));
                     setShareOpen(true);
                   }}
@@ -478,6 +770,26 @@ export default function ClubDocumentsFolderPage() {
                   Share
                 </button>
               </>
+            ) : null}
+            {canEdit ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setAiError('');
+                  setAiInstruction('');
+                  setInstructAiOpen(true);
+                }}
+                disabled={selectedDocs.length === 0}
+                className="inline-flex h-9 items-center gap-1.5 rounded-md border border-red-300 bg-white px-3 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40"
+                title={
+                  selectedDocs.length
+                    ? 'Instruct AI using the selected documents'
+                    : 'Select one or more documents first'
+                }
+              >
+                <Sparkles className="h-4 w-4" />
+                Instruct AI
+              </button>
             ) : null}
           </div>
         </div>
@@ -500,6 +812,21 @@ export default function ClubDocumentsFolderPage() {
           >
             Search
           </button>
+          {DOCUMENT_TYPE_FILTERS.map((filter) => {
+            const active = typeFilter === filter.key;
+            return (
+              <button
+                key={filter.key}
+                type="button"
+                onClick={() => setTypeFilter(filter.key)}
+                className={`inline-flex h-9 items-center rounded-md px-3 text-sm font-semibold ${filter.className} ${
+                  active ? 'ring-2 ring-offset-1 ring-gray-900' : 'opacity-90'
+                }`}
+              >
+                {filter.label}
+              </button>
+            );
+          })}
           {search ? (
             <button
               type="button"
@@ -518,33 +845,109 @@ export default function ClubDocumentsFolderPage() {
           {message ? <p className="mb-3 text-sm text-teal-700">{message}</p> : null}
           {error ? <p className="mb-3 text-sm text-red-600">{error}</p> : null}
 
+          <div className="mb-3 flex flex-wrap items-center gap-3 text-sm">
+            <label className="flex items-center gap-2 text-gray-700">
+              Records
+              <select
+                value={pageSize}
+                onChange={(event) => setPageSize(Number(event.target.value) as 10 | 20 | 50)}
+                className="rounded border border-gray-300 px-2 py-1"
+                aria-label="Records to show for each page"
+              >
+                <option value={10}>10</option>
+                <option value={20}>20</option>
+                <option value={50}>50</option>
+              </select>
+            </label>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                disabled={currentPage <= 1}
+                onClick={() => goToPage(currentPage - 1)}
+                className="rounded border border-gray-300 px-2 py-1 disabled:opacity-40"
+              >
+                Prev
+              </button>
+              <label className="flex items-center gap-1 text-gray-700">
+                Page
+                <input
+                  type="number"
+                  min={1}
+                  max={totalPages}
+                  value={pageInput}
+                  onChange={(event) => setPageInput(event.target.value)}
+                  onBlur={() => goToPage(Number(pageInput) || 1)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') goToPage(Number(pageInput) || 1);
+                  }}
+                  className="w-14 rounded border border-gray-300 px-2 py-1"
+                  aria-label="Page number to open"
+                />
+                <span className="text-gray-500">/ {totalPages}</span>
+              </label>
+              <button
+                type="button"
+                disabled={currentPage >= totalPages}
+                onClick={() => goToPage(currentPage + 1)}
+                className="rounded border border-gray-300 px-2 py-1 disabled:opacity-40"
+              >
+                Next
+              </button>
+            </div>
+            <span className="text-gray-500">
+              {items.length} document{items.length === 1 ? '' : 's'}
+            </span>
+          </div>
+
           {loading ? (
             <p className="py-8 text-center text-sm text-gray-500">Loading…</p>
           ) : (
             <div className="overflow-x-auto rounded-md border border-gray-300">
-              <table className="min-w-full border-separate border-spacing-0 text-sm">
+              <table className="w-full min-w-[36rem] table-fixed border-separate border-spacing-0 text-sm">
             <thead className="bg-teal-800 text-white">
               <tr>
+                <th className="w-10 border border-gray-300 px-3 py-2 text-center">
+                  <input
+                    type="checkbox"
+                    checked={
+                      pageItems.length > 0 &&
+                      pageItems.every((item) => selectedDocIds.includes(item.id))
+                    }
+                    disabled={pageItems.length === 0}
+                    onChange={toggleSelectAllVisible}
+                    title="Select all for Instruct AI"
+                    aria-label="Select all documents for Instruct AI"
+                  />
+                </th>
                 <th className="border border-gray-300 px-3 py-2 text-left">Title</th>
-                <th className="border border-gray-300 px-3 py-2 text-left">Type</th>
-                <th className="border border-gray-300 px-3 py-2 text-center">Visible</th>
-                <th className="border border-gray-300 px-3 py-2 text-left">Options</th>
+                <th className="w-28 border border-gray-300 px-3 py-2 text-left">Type</th>
+                <th className="w-20 border border-gray-300 px-3 py-2 text-center">Visible</th>
+                <th className="w-72 border border-gray-300 px-3 py-2 text-left">Options</th>
               </tr>
             </thead>
             <tbody>
               {items.length === 0 ? (
                 <tr>
-                  <td colSpan={4} className="border border-gray-300 px-3 py-8 text-center text-gray-500">
+                  <td colSpan={5} className="border border-gray-300 px-3 py-8 text-center text-gray-500">
                     No documents found.
                   </td>
                 </tr>
               ) : (
-                items.map((item) => (
+                pageItems.map((item) => (
                   <tr key={item.id} className="bg-white hover:bg-teal-50">
-                    <td className="border border-gray-300 px-3 py-2 font-medium text-gray-900">
-                      {item.title}
+                    <td className="border border-gray-300 px-3 py-2 text-center">
+                      <input
+                        type="checkbox"
+                        checked={selectedDocIds.includes(item.id)}
+                        onChange={() => toggleSelectDoc(item.id)}
+                        title="Select for Instruct AI"
+                        aria-label={`Select for Instruct AI: ${item.title}`}
+                      />
                     </td>
-                    <td className="border border-gray-300 px-3 py-2 text-gray-700">
+                    <td className="overflow-hidden border border-gray-300 px-3 py-2 font-medium text-gray-900">
+                      <div className="break-words">{renderFolderTitle(item)}</div>
+                    </td>
+                    <td className="whitespace-nowrap border border-gray-300 px-3 py-2 text-gray-700">
                       {typeLabel[item.type] || item.type}
                     </td>
                     <td className="border border-gray-300 px-3 py-2 text-center">
@@ -558,7 +961,7 @@ export default function ClubDocumentsFolderPage() {
                       />
                     </td>
                     <td className="border border-gray-300 px-3 py-2">
-                      <div className="flex flex-wrap items-center gap-1 text-gray-600">
+                      <div className="flex flex-nowrap items-center gap-1 text-gray-600">
                         <Link
                           href={item.publicUrl}
                           target="_blank"
@@ -619,12 +1022,7 @@ export default function ClubDocumentsFolderPage() {
                         <button
                           type="button"
                           title="Send by mail"
-                          onClick={() => {
-                            setMailDoc(item);
-                            setShareTitle(item.title);
-                            setShareUrl(absoluteUrl(item.publicUrl));
-                            setShareOpen(true);
-                          }}
+                          onClick={() => openMail(item)}
                           className="rounded p-1.5 hover:bg-gray-100"
                         >
                           <Mail className="h-4 w-4" />
@@ -868,7 +1266,7 @@ export default function ClubDocumentsFolderPage() {
         </div>
       ) : null}
 
-      <ShareModal
+      <DocumentsShareModal
         open={shareOpen}
         onClose={() => {
           setShareOpen(false);
@@ -876,13 +1274,48 @@ export default function ClubDocumentsFolderPage() {
         }}
         title={shareTitle}
         url={shareUrl}
+        defaultMessage={
+          mailDoc
+            ? `Document: ${mailDoc.title}\n\n${shareUrl}`
+            : `Documents for the club and for users.\n\n${shareUrl}`
+        }
+        onSent={(notice) => {
+          setError('');
+          setMessage(notice);
+        }}
+      />
+
+      <ShareModal
+        open={mailOpen}
+        onClose={() => {
+          setMailOpen(false);
+          setMailDoc(null);
+        }}
+        title={shareTitle}
+        url={shareUrl}
         description={
           mailDoc
             ? `Document: ${mailDoc.title}`
-            : 'Documents useful for the club and for users.'
+            : 'Documents for the club and for users.'
         }
         hidePost
-        showEmail
+        emailOnly
+        openMailOnShow
+      />
+
+      <DocumentsInstructAiModal
+        open={instructAiOpen}
+        docs={selectedDocs.map((d) => ({ id: d.id, title: d.title }))}
+        instruction={aiInstruction}
+        saving={aiSaving}
+        error={aiError}
+        onInstructionChange={setAiInstruction}
+        onClose={() => {
+          if (aiSaving) return;
+          setInstructAiOpen(false);
+          setAiError('');
+        }}
+        onSave={() => void saveAiInstruction()}
       />
 
       <PromocodeConfirmModal
@@ -966,6 +1399,23 @@ export default function ClubDocumentsFolderPage() {
           </div>
         </div>
       ) : null}
+      {includedTip && pageRef.current
+        ? createPortal(
+            <div
+              role="tooltip"
+              className="pointer-events-none fixed z-[80] w-56 rounded-md border border-gray-300 bg-white px-3 py-2 text-left text-xs font-normal text-gray-800 shadow-lg"
+              style={{ left: includedTip.left, top: includedTip.top }}
+            >
+              <span className="mb-1 block font-semibold text-gray-900">Included documents</span>
+              <ul className="list-disc space-y-0.5 pl-4">
+                {includedTip.labels.map((label) => (
+                  <li key={label}>{label}</li>
+                ))}
+              </ul>
+            </div>,
+            pageRef.current,
+          )
+        : null}
     </div>
   );
 }

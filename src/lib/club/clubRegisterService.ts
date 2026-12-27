@@ -91,19 +91,21 @@ function memberPerson(link: MemberLink, owner: Record<string, any>): RegisterPer
   };
 }
 
+function memberDisplayName(user: MemberLink['user']): string {
+  const full = [text(user.firstName), text(user.surname)].filter(Boolean).join(' ').trim();
+  return full || text(user.name) || '—';
+}
+
 function parentPeople(links: MemberLink[]): RegisterPerson[] {
-  const seen = new Set<string>();
   const people: RegisterPerson[] = [];
   for (const link of links) {
     if (link.status === 'archived') continue;
     const parents = parseJson(link.profileJson).parents ?? {};
+    const childName = memberDisplayName(link.user);
     for (const slot of ['parent1', 'parent2']) {
       const p = parents[slot];
       if (!p || (!text(p.name) && !text(p.surname))) continue;
       const taxCode = text(p.fiscalCode).toUpperCase();
-      const key = taxCode || `${text(p.surname)}|${text(p.name)}|${ymd(p.birthDate)}`.toLowerCase();
-      if (seen.has(key)) continue;
-      seen.add(key);
       people.push({
         surname: text(p.surname),
         name: text(p.name),
@@ -113,6 +115,7 @@ function parentPeople(links: MemberLink[]): RegisterPerson[] {
         role: text(p.kinship) || 'Parent',
         memberNumber: '',
         since: '',
+        parentOf: childName,
       });
     }
   }

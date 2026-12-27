@@ -60,7 +60,17 @@ export function sortArchiveRows<T extends Member>(
   if (!sort) return rows;
   const { key, dir } = sort;
   const factor = dir === 'asc' ? 1 : -1;
-  return [...rows].sort((ra, rb) => factor * compareArchiveValues(ra[key], rb[key]));
+  return [...rows].sort((ra, rb) => {
+    // Date column: prefer record creation timestamp when present (Fed default).
+    if (key === 'insertDate') {
+      const aCreated = ra.createdAt || ra.expireAt;
+      const bCreated = rb.createdAt || rb.expireAt;
+      if (aCreated || bCreated) {
+        return factor * compareArchiveValues(aCreated, bCreated);
+      }
+    }
+    return factor * compareArchiveValues(ra[key], rb[key]);
+  });
 }
 
 export function nextArchiveSort(

@@ -9,7 +9,10 @@ import type { Column, Member } from '@/types/clubTable';
 import { getAdminBearerToken } from '@/lib/admin/clientAdminAuth';
 import {
   DEADLINE_PAY_MODES,
+  MOVESBOOK_IN_TYPOLOGIES,
+  MOVESBOOK_OUT_TYPOLOGIES,
   MOVESBOOK_TYPOLOGIES,
+  type MovesbookDeadlineDirection,
   type MovesbookDeadlineRow,
   type MovesbookTypology,
 } from '@/lib/movesbookDeadlines/movesbookDeadlines.shared';
@@ -56,7 +59,10 @@ async function authFetch<T>(url: string, init: RequestInit = {}): Promise<T> {
  * Archive of Deadlines, with the Movesbook product sectors (A–G) as typologies.
  */
 export default function MovesbookDeadlinesArchive() {
+  const [direction, setDirection] = useState<MovesbookDeadlineDirection | ''>('');
   const [typology, setTypology] = useState<MovesbookTypology | ''>('');
+  /** Separate from A–K letters — ADV purchases live in adv_space_* (risk: do not remap G/H). */
+  const [advertisingOnly, setAdvertisingOnly] = useState(false);
   const [includePaid, setIncludePaid] = useState(false);
   const [draft, setDraft] = useState<Filters>(EMPTY_FILTERS);
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
@@ -67,12 +73,86 @@ export default function MovesbookDeadlinesArchive() {
   const [error, setError] = useState('');
   const [paying, setPaying] = useState<MovesbookDeadlineRow | null>(null);
 
+  const selectTypology = (code: MovesbookTypology | '', dir: MovesbookDeadlineDirection | '') => {
+    setAdvertisingOnly(false);
+    setTypology(code);
+    setDirection(code ? '' : dir);
+    setPage(1);
+  };
+
+  const selectAdvertising = () => {
+    setAdvertisingOnly(true);
+    setTypology('');
+    setDirection('OUT');
+    setPage(1);
+  };
+
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
+      if (advertisingOnly) {
+        const qs = new URLSearchParams();
+        if (includePaid) qs.set('includePaid', '1');
+        const adv = await authFetch<{
+          total: number;
+          page: number;
+          pageSize: number;
+          totals: ListResponse['totals'];
+          items: Array<{
+            id: string;
+            fullName: string;
+            username: string;
+            typologyLabel: string;
+            detail: string;
+            amountEur: number;
+            paidEur: number;
+            restEur: number;
+            dueDate: string;
+            createdAt: string;
+            paidAt: string | null;
+            payMode: string | null;
+            operator: string | null;
+            notes: string;
+            overdue: boolean;
+          }>;
+        }>(`/api/admin/adv-space-deadlines?${qs}`);
+        setData({
+          total: adv.total,
+          page: adv.page,
+          pageSize: adv.pageSize,
+          totals: adv.totals,
+          items: adv.items.map((row) => ({
+            id: row.id,
+            userId: '',
+            fullName: row.fullName,
+            username: row.username,
+            userType: '',
+            typology: 'J' as MovesbookTypology,
+            typologyLabel: row.typologyLabel,
+            direction: 'OUT' as const,
+            detail: row.detail,
+            versionName: '',
+            paymentModality: null,
+            deadlineNo: 1,
+            deadlinesTotal: 1,
+            amountEur: row.amountEur,
+            paidEur: row.paidEur,
+            restEur: row.restEur,
+            dueDate: row.dueDate,
+            createdAt: row.createdAt,
+            paidAt: row.paidAt,
+            payMode: row.payMode,
+            operator: row.operator,
+            notes: row.notes,
+            overdue: row.overdue,
+          })),
+        });
+        return;
+      }
       const qs = new URLSearchParams({ page: String(page), pageSize: String(pageSize), order: filters.order });
       if (typology) qs.set('typology', typology);
+      else if (direction) qs.set('direction', direction);
       if (includePaid) qs.set('includePaid', '1');
       if (filters.search) qs.set('search', filters.search);
       if (filters.fromDate) qs.set('fromDate', filters.fromDate);
@@ -83,7 +163,7 @@ export default function MovesbookDeadlinesArchive() {
     } finally {
       setLoading(false);
     }
-  }, [page, pageSize, typology, includePaid, filters]);
+  }, [page, pageSize, typology, direction, includePaid, filters, advertisingOnly]);
 
   useEffect(() => {
     void load();
@@ -107,7 +187,11 @@ export default function MovesbookDeadlinesArchive() {
     casual: [d.payMode, d.notes].filter(Boolean).join(' — '),
     operator: d.operator ?? '',
     edit:
-      d.restEur > 0 ? (
+      advertisingOnly ? (
+        <span className="text-[11px] text-gray-500" title="Clubs pay ADV installments in Expense Planned">
+          Club pays
+        </span>
+      ) : d.restEur > 0 ? (
         <button
           type="button"
           onClick={(e) => {
@@ -160,18 +244,45 @@ export default function MovesbookDeadlinesArchive() {
       </div>
 
       <div className="rounded-b-lg border border-gray-200 bg-white p-4">
-        <div className="mb-4 flex flex-wrap items-center gap-1">
+        <div className="mb-2 flex flex-wrap items-center gap-1">
           <span className="mr-2 text-xs font-bold text-red-600">Deadlines incoming - Payment will be IN</span>
-          <TypologyPill label="All" active={typology === ''} onClick={() => { setTypology(''); setPage(1); }} />
-          {(Object.keys(MOVESBOOK_TYPOLOGIES) as MovesbookTypology[]).map((code) => (
+          <TypologyPill
+            label="All"
+            active={!advertisingOnly && typology === '' && direction === ''}
+            onClick={() => selectTypology('', '')}
+          />
+          <TypologyPill
+            label="All IN"
+            active={!advertisingOnly && typology === '' && direction === 'IN'}
+            onClick={() => selectTypology('', 'IN')}
+          />
+          {MOVESBOOK_IN_TYPOLOGIES.map((code) => (
             <TypologyPill
               key={code}
-              label={`${code} - ${MOVESBOOK_TYPOLOGIES[code]}`}
-              active={typology === code}
-              onClick={() => {
-                setTypology(code);
-                setPage(1);
-              }}
+              label={MOVESBOOK_TYPOLOGIES[code]}
+              active={!advertisingOnly && typology === code}
+              onClick={() => selectTypology(code, 'IN')}
+            />
+          ))}
+        </div>
+        <div className="mb-4 flex flex-wrap items-center gap-1">
+          <span className="mr-2 text-xs font-bold text-blue-700">Deadlines outcoming - Payment will be OUT</span>
+          <TypologyPill
+            label="All OUT"
+            active={!advertisingOnly && typology === '' && direction === 'OUT'}
+            onClick={() => selectTypology('', 'OUT')}
+          />
+          <TypologyPill
+            label="Advertising"
+            active={advertisingOnly}
+            onClick={selectAdvertising}
+          />
+          {MOVESBOOK_OUT_TYPOLOGIES.map((code) => (
+            <TypologyPill
+              key={code}
+              label={MOVESBOOK_TYPOLOGIES[code]}
+              active={!advertisingOnly && typology === code}
+              onClick={() => selectTypology(code, 'OUT')}
             />
           ))}
         </div>

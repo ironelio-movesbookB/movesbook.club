@@ -7,6 +7,10 @@ import {
   isAdminAddableMemberUserType,
   NOT_ADDABLE_MEMBER_USER_TYPE_ERROR,
 } from '@/lib/club/memberArchiveStatus';
+import {
+  assertMemberSlotAvailable,
+  incrementCoachMembersAddedLifetime,
+} from '@/lib/club/assertMemberSlotAvailable';
 
 const prisma = new PrismaClient();
 
@@ -112,6 +116,15 @@ export async function POST(
       );
     }
 
+    const slotGate = await assertMemberSlotAvailable({
+      adminUserId: userId,
+      kind: 'coach',
+      entityId: userId,
+    });
+    if (!slotGate.ok) {
+      return NextResponse.json({ error: slotGate.error }, { status: slotGate.status });
+    }
+
     // Add user to coaching group
     const groupMember = await prisma.coachingGroupMember.create({
       data: {
@@ -131,6 +144,8 @@ export async function POST(
         }
       }
     });
+
+    await incrementCoachMembersAddedLifetime(userId);
 
     return NextResponse.json({
       success: true,

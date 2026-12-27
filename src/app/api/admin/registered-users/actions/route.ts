@@ -533,6 +533,9 @@ export async function PUT(request: NextRequest) {
     }
   };
 
+  /** One PCU renewal-slot grant per user even if several entities renew in the same batch. */
+  const renewalSlotsGrantedForUser = new Set<string>();
+
   for (const target of memberships) {
     const user = users.find((u) => u.id === target.userId);
     if (!user) {
@@ -541,12 +544,18 @@ export async function PUT(request: NextRequest) {
     }
 
     try {
+      const grantRenewalMemberSlots = !renewalSlotsGrantedForUser.has(user.id);
       const result = await renewMembershipForTarget(
         user,
         target,
         adminSettingsByUser.get(user.id) ?? '{}',
         updateEntityDescription,
+        {
+          grantRenewalMemberSlots,
+          updatedBy: auth.adminUserId,
+        },
       );
+      if (grantRenewalMemberSlots) renewalSlotsGrantedForUser.add(user.id);
       adminSettingsByUser.set(user.id, result.adminSettings);
       renewed.push({
         userId: result.userId,

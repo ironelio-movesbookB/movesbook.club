@@ -39,7 +39,6 @@ import {
   initialSponsorPageLanguage,
   mailtoHref,
   makeSponsorT,
-  openMailOnClick,
   sectionLabel,
 } from '@/components/club/sponsors/public/sponsorPublicShared';
 
@@ -62,6 +61,9 @@ export default function SponsorKitPage({ orgId }: { orgId: string }) {
   const [lang, setLang] = useState<string | null>(null);
   const [data, setData] = useState<SponsorKitData | null>(null);
   const [status, setStatus] = useState<'loading' | 'ok' | 'missing'>('loading');
+  const [contactOpen, setContactOpen] = useState(false);
+  const [mailSubject, setMailSubject] = useState('');
+  const [mailBody, setMailBody] = useState('');
 
   useEffect(() => {
     setLang(initialSponsorPageLanguage());
@@ -110,8 +112,16 @@ export default function SponsorKitPage({ orgId }: { orgId: string }) {
     { Icon: TrendingUp, n: 2 },
     { Icon: SlidersHorizontal, n: 3 },
   ];
-  const contactHref = org.email ? mailtoHref(org.email, t('spk_title')) : `tel:${org.phone}`;
   const comparison = ['spk_cmp_1', 'spk_cmp_2', 'spk_cmp_3', 'spk_cmp_4', 'spk_cmp_5'];
+  const openContact = () => {
+    setMailSubject(t('spk_title'));
+    setMailBody('');
+    setContactOpen(true);
+  };
+  const sendMail = () => {
+    if (!org.email) return;
+    window.location.href = mailtoHref(org.email, mailSubject || t('spk_title'), mailBody);
+  };
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
@@ -138,16 +148,25 @@ export default function SponsorKitPage({ orgId }: { orgId: string }) {
             {t('spk_hero_title', { club })}
           </h1>
           <p className="mt-4 max-w-2xl text-base text-blue-100 md:text-lg">{t('spk_hero_text')}</p>
-          {org.email || org.phone ? (
+          <div className="relative z-10 mt-8 flex flex-wrap gap-3">
+            {org.email || org.phone ? (
+              <button
+                type="button"
+                onClick={openContact}
+                className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-amber-400 px-6 py-3 font-bold text-slate-900 shadow-lg hover:bg-amber-300"
+              >
+                <HeartHandshake className="h-5 w-5" />
+                {t('spk_contact_us')}
+              </button>
+            ) : null}
             <a
-              href={contactHref}
-              onClick={openMailOnClick(contactHref)}
-              className="relative z-10 mt-8 inline-flex cursor-pointer items-center gap-2 rounded-lg bg-amber-400 px-6 py-3 font-bold text-slate-900 shadow-lg hover:bg-amber-300"
+              href={`/sponsor-kit/${encodeURIComponent(orgId)}/purchase`}
+              className="inline-flex items-center gap-2 rounded-lg bg-white px-6 py-3 font-bold text-indigo-900 shadow-lg hover:bg-blue-50"
             >
-              <HeartHandshake className="h-5 w-5" />
-              {t('spk_contact_us')}
+              <Megaphone className="h-5 w-5" />
+              Purchase a sponsorship
             </a>
-          ) : null}
+          </div>
         </div>
       </header>
 
@@ -378,22 +397,23 @@ export default function SponsorKitPage({ orgId }: { orgId: string }) {
           <h2 className="text-3xl font-extrabold">{t('spk_cta_title')}</h2>
           <p className="mx-auto mt-3 max-w-xl text-blue-100">{t('spk_cta_text')}</p>
           <div className="mt-6 flex flex-wrap justify-center gap-3">
-            {org.email ? (
-              <a
-                href={mailtoHref(org.email, t('spk_title'))}
-                onClick={openMailOnClick(mailtoHref(org.email, t('spk_title')))}
-                className="relative z-10 inline-flex cursor-pointer items-center gap-2 rounded-lg bg-white px-5 py-3 font-bold text-indigo-800 hover:bg-blue-50"
+            {org.email || org.phone ? (
+              <button
+                type="button"
+                onClick={openContact}
+                className="inline-flex items-center gap-2 rounded-lg bg-white px-5 py-3 font-bold text-indigo-800 hover:bg-blue-50"
               >
                 <Mail className="h-5 w-5" />
                 {t('spk_contact_us')}
-              </a>
+              </button>
             ) : null}
-            {org.phone ? (
-              <a href={`tel:${org.phone}`} className="inline-flex items-center gap-2 rounded-lg border border-white/60 px-5 py-3 font-bold hover:bg-white/10">
-                <Phone className="h-5 w-5" />
-                {t('spk_call')} {org.phone}
-              </a>
-            ) : null}
+            <a
+              href={`/sponsor-kit/${encodeURIComponent(orgId)}/purchase`}
+              className="inline-flex items-center gap-2 rounded-lg border border-white/60 bg-amber-400 px-5 py-3 font-bold text-slate-900 hover:bg-amber-300"
+            >
+              <Megaphone className="h-5 w-5" />
+              Purchase a sponsorship
+            </a>
             {org.website ? (
               <a href={org.website} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 rounded-lg border border-white/60 px-5 py-3 font-bold hover:bg-white/10">
                 <Globe className="h-5 w-5" />
@@ -404,6 +424,56 @@ export default function SponsorKitPage({ orgId }: { orgId: string }) {
         </div>
       </section>
       <footer className="py-6 text-center text-xs text-slate-500">{t('spk_powered')}</footer>
+
+      {contactOpen ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 text-slate-900 shadow-xl">
+            <div className="flex items-start justify-between gap-3">
+              <h3 className="text-lg font-extrabold">{t('spk_contact_us')}</h3>
+              <button type="button" onClick={() => setContactOpen(false)} aria-label="Close">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            {org.phone ? (
+              <div className="mt-5 rounded-xl bg-slate-50 p-4 text-center">
+                <Phone className="mx-auto h-10 w-10 text-indigo-700" />
+                <p className="mt-2 text-xs font-semibold uppercase tracking-wide text-slate-500">{club}</p>
+                <a href={`tel:${org.phone}`} className="mt-1 block text-3xl font-extrabold text-slate-900">
+                  {org.phone}
+                </a>
+              </div>
+            ) : null}
+            {org.email ? (
+              <div className="mt-4 space-y-3">
+                <label className="block text-sm">
+                  <span className="font-semibold">Subject</span>
+                  <input
+                    className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"
+                    value={mailSubject}
+                    onChange={(e) => setMailSubject(e.target.value)}
+                  />
+                </label>
+                <label className="block text-sm">
+                  <span className="font-semibold">Message to {club}</span>
+                  <textarea
+                    className="mt-1 min-h-[100px] w-full rounded-md border border-slate-300 px-3 py-2"
+                    value={mailBody}
+                    onChange={(e) => setMailBody(e.target.value)}
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={sendMail}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-indigo-700 px-4 py-2.5 font-bold text-white hover:bg-indigo-800"
+                >
+                  <Mail className="h-4 w-4" />
+                  Send email
+                </button>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

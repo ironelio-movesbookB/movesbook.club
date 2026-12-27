@@ -1,5 +1,7 @@
 'use client';
 
+import { withSelectedClubId } from '@/lib/club/servicePurchasesClient';
+
 import Image from 'next/image';
 import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -13,6 +15,7 @@ import {
 import { todayIsoDate } from '@/lib/typologySubscriptionAudio.shared';
 import { formatTypologyUploadAlert } from '@/lib/typologyUploadResponse.shared';
 import RichTextEditor from '@/components/shared/RichTextEditor';
+import TypologyStaffPicker, { type TypologyStaffOption } from '@/components/club/settings/TypologyStaffPicker';
 import {
   ArrowLeft,
   CalendarDays,
@@ -171,8 +174,8 @@ function initialForm(): FormState {
     color: '#ffffff',
     image: 'Cat_1.png',
     multifactory: '1',
-    coaches: '1',
-    vendors: '1',
+    coaches: '',
+    vendors: '',
     annotations: '',
     room: '',
     costForLesson: '',
@@ -363,6 +366,33 @@ export default function AddTypologySubscriptionForm(props: AddTypologySubscripti
   const recordingStreamRef = useRef<MediaStream | null>(null);
   const recordingChunksRef = useRef<Blob[]>([]);
   const fieldRefs = useRef<Record<string, HTMLElement | null>>({});
+  const [staffOptions, setStaffOptions] = useState<{ technicalTeam: TypologyStaffOption[]; vendors: TypologyStaffOption[] }>({
+    technicalTeam: [],
+    vendors: []
+  });
+  const [loadingStaff, setLoadingStaff] = useState(true);
+
+  /** "All technical team" (coaches, personal trainers, instructors) and "Vendors" (sales, customers care) of the club. */
+  useEffect(() => {
+    let cancelled = false;
+    const token = localStorage.getItem('token');
+    fetch(withSelectedClubId('/api/club/settings/typology-subscription/staff-options'), {
+      headers: token ? { Authorization: `Bearer ${token}` } : {}
+    })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data) => {
+        if (cancelled || !data) return;
+        setStaffOptions({
+          technicalTeam: Array.isArray(data.technicalTeam) ? data.technicalTeam : [],
+          vendors: Array.isArray(data.vendors) ? data.vendors : []
+        });
+      })
+      .catch(() => undefined)
+      .finally(() => !cancelled && setLoadingStaff(false));
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -370,7 +400,7 @@ export default function AddTypologySubscriptionForm(props: AddTypologySubscripti
     async function loadAreas() {
       try {
         const token = localStorage.getItem('token');
-        const response = await fetch('/api/club/settings/typology-subscription', {
+        const response = await fetch(withSelectedClubId('/api/club/settings/typology-subscription'), {
           headers: token ? { Authorization: `Bearer ${token}` } : {}
         });
         if (!response.ok) return;
@@ -409,7 +439,7 @@ export default function AddTypologySubscriptionForm(props: AddTypologySubscripti
         setLoadError(null);
         const token = localStorage.getItem('token');
         const response = await fetch(
-          `/api/club/settings/typology-subscription?id=${encodeURIComponent(props.typologyId!)}`,
+          withSelectedClubId(`/api/club/settings/typology-subscription?id=${encodeURIComponent(props.typologyId!)}`),
           { headers: token ? { Authorization: `Bearer ${token}` } : {} }
         );
 
@@ -553,7 +583,7 @@ export default function AddTypologySubscriptionForm(props: AddTypologySubscripti
     formData.append('file', file);
     formData.append('source', source);
 
-    const response = await fetch('/api/club/settings/typology-subscription/audio', {
+    const response = await fetch(withSelectedClubId('/api/club/settings/typology-subscription/audio'), {
       method: 'POST',
       headers: token ? { Authorization: `Bearer ${token}` } : {},
       body: formData
@@ -763,7 +793,7 @@ export default function AddTypologySubscriptionForm(props: AddTypologySubscripti
     setSavingDailyAvailability(true);
     try {
       const token = localStorage.getItem('token');
-      const response = await fetch('/api/club/settings/typology-subscription', {
+      const response = await fetch(withSelectedClubId('/api/club/settings/typology-subscription'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -822,7 +852,7 @@ export default function AddTypologySubscriptionForm(props: AddTypologySubscripti
       const formData = new FormData();
       formData.append('file', file);
 
-      const response = await fetch('/api/club/settings/typology-subscription/icon', {
+      const response = await fetch(withSelectedClubId('/api/club/settings/typology-subscription/icon'), {
         method: 'POST',
         headers: token ? { Authorization: `Bearer ${token}` } : {},
         body: formData
@@ -871,7 +901,7 @@ export default function AddTypologySubscriptionForm(props: AddTypologySubscripti
     setSaving(true);
     try {
       const token = localStorage.getItem('token');
-      const response = await fetch('/api/club/settings/typology-subscription', {
+      const response = await fetch(withSelectedClubId('/api/club/settings/typology-subscription'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -1106,33 +1136,29 @@ export default function AddTypologySubscriptionForm(props: AddTypologySubscripti
                 </select>
                 <span className="text-sm text-gray-600">Managable by s-admin and by club&apos;s admin</span>
 
-                <FieldLabel>Coaches</FieldLabel>
-                <div className="flex gap-2">
-                  <select
-                    value={form.coaches}
-                    onChange={(event) => setForm({ ...form, coaches: event.target.value })}
-                    className="h-10 flex-1 rounded-md border border-gray-300 bg-white px-3 text-sm"
-                  >
-                    <option value="1">coach1</option>
-                    <option value="2">coach2</option>
-                  </select>
-                  <MiniButton label="..." />
-                </div>
-                <div className="hidden xl:block"></div>
+                <FieldLabel>All technical team</FieldLabel>
+                <TypologyStaffPicker
+                  label="All technical team"
+                  value={form.coaches}
+                  options={staffOptions.technicalTeam}
+                  loading={loadingStaff}
+                  emptyText="No coaches, personal trainers or instructors in this club yet."
+                  manageHref="/club/staff?tab=personal-trainers"
+                  onChange={(id) => setForm((current) => ({ ...current, coaches: id }))}
+                  className="xl:col-span-2 xl:max-w-xl"
+                />
 
                 <FieldLabel>Vendors</FieldLabel>
-                <div className="flex gap-2">
-                  <select
-                    value={form.vendors}
-                    onChange={(event) => setForm({ ...form, vendors: event.target.value })}
-                    className="h-10 flex-1 rounded-md border border-gray-300 bg-white px-3 text-sm"
-                  >
-                    <option value="1">A</option>
-                    <option value="2">B</option>
-                  </select>
-                  <MiniButton label="..." />
-                </div>
-                <div className="hidden xl:block"></div>
+                <TypologyStaffPicker
+                  label="Vendors"
+                  value={form.vendors}
+                  options={staffOptions.vendors}
+                  loading={loadingStaff}
+                  emptyText="No staff with the Sales or Customers Care employment area in this club yet."
+                  manageHref="/club/staff?tab=customer-care"
+                  onChange={(id) => setForm((current) => ({ ...current, vendors: id }))}
+                  className="xl:col-span-2 xl:max-w-xl"
+                />
 
                 <FieldLabel>Annotations</FieldLabel>
                 <input
@@ -1828,16 +1854,5 @@ function CheckboxLine({
       />
       {label}
     </label>
-  );
-}
-
-function MiniButton({ label }: { label: string }) {
-  return (
-    <button
-      type="button"
-      className="h-10 min-w-10 rounded-md border border-gray-300 bg-gray-100 px-3 text-sm font-semibold text-gray-800 hover:bg-gray-200"
-    >
-      {label}
-    </button>
   );
 }

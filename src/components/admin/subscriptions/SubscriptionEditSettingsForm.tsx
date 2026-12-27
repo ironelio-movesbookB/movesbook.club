@@ -19,12 +19,26 @@ import {
   usesCoachTeamClubSharingLayout,
 } from '@/lib/admin/subscriptionEditSettingsLayout';
 
+export type PcuLimitUsageCounts = {
+  creatableCompanies: number;
+  coaches: number;
+  teams: number;
+  clubs: number;
+  groups: number;
+};
+
 type SubscriptionEditSettingsFormProps = {
   settings: SubscriptionEditSettings;
   userType: SubscriptionUserType;
   onChange: (settings: SubscriptionEditSettings) => void;
   variant: 'athlete' | 'coach';
   daysValue: number;
+  /** PCU view: lock 1th/renewal, show usage floors, Add manually. */
+  pcuMode?: boolean;
+  limitUsage?: PcuLimitUsageCounts | null;
+  memberSlotsGranted?: number | null;
+  onAddManualSlots?: (slots: number) => void | Promise<void>;
+  addManualSlotsBusy?: boolean;
 };
 
 const INTEGER_RE = /^-?\d+$/;
@@ -34,10 +48,14 @@ function IntegerInput({
   value,
   onValueChange,
   className,
+  readOnly,
+  min,
 }: {
   value: number | undefined;
   onValueChange: (value: number) => void;
   className: string;
+  readOnly?: boolean;
+  min?: number;
 }) {
   const current = Number.isFinite(value) ? (value as number) : 0;
   const [text, setText] = useState(String(current));
@@ -53,16 +71,46 @@ function IntegerInput({
       type="text"
       inputMode="numeric"
       value={text}
+      readOnly={readOnly}
       onChange={(e) => {
+        if (readOnly) return;
         const raw = e.target.value;
         setText(raw);
-        if (INTEGER_RE.test(raw.trim())) onValueChange(Number(raw));
+        if (INTEGER_RE.test(raw.trim())) {
+          let next = Number(raw);
+          if (typeof min === 'number' && next !== -1 && next < min) next = min;
+          onValueChange(next);
+        }
       }}
       onBlur={() => {
-        if (!INTEGER_RE.test(text.trim())) setText(String(current));
+        if (!INTEGER_RE.test(text.trim())) {
+          setText(String(current));
+          return;
+        }
+        let next = Number(text);
+        if (typeof min === 'number' && next !== -1 && next < min) {
+          next = min;
+          setText(String(next));
+          onValueChange(next);
+        }
       }}
-      className={className}
+      className={
+        readOnly
+          ? 'border border-gray-300 bg-gray-100 px-2 py-1 text-sm w-24 text-gray-700 cursor-default'
+          : className
+      }
     />
+  );
+}
+
+function UsageBadge({ count }: { count: number }) {
+  return (
+    <span
+      className="inline-flex min-w-[1.25rem] items-center justify-center text-sm font-bold text-red-600"
+      title="Already created / in use — editable limit cannot go below this"
+    >
+      {count}
+    </span>
   );
 }
 
@@ -71,20 +119,25 @@ function MembershipRow({
   setting,
   sharingLabel,
   onChange,
+  usedCount,
 }: {
   label: string;
   setting: SubscriptionMembershipSetting;
   sharingLabel: string;
   onChange: (patch: Partial<SubscriptionMembershipSetting>) => void;
+  usedCount?: number;
 }) {
+  const floor = typeof usedCount === 'number' ? usedCount : undefined;
   return (
-    <div className="grid grid-cols-[80px_60px_32px_32px_1fr] items-center gap-2 py-1">
+    <div className="grid grid-cols-[80px_60px_28px_32px_32px_1fr] items-center gap-2 py-1">
       <span className="text-sm text-gray-700 font-medium">{label}</span>
       <IntegerInput
         value={setting.limit}
         onValueChange={(v) => onChange({ limit: v })}
+        min={floor}
         className="border border-gray-300 bg-[#fffacd] px-2 py-1 text-sm w-full"
       />
+      {typeof usedCount === 'number' ? <UsageBadge count={usedCount} /> : <span />}
       <div className="flex justify-center">
         <Share2 className="w-5 h-5 text-[#5cb85c]" />
       </div>
@@ -105,7 +158,14 @@ export default function SubscriptionEditSettingsForm({
   onChange,
   variant,
   daysValue,
+  pcuMode = false,
+  limitUsage = null,
+  memberSlotsGranted = null,
+  onAddManualSlots,
+  addManualSlotsBusy = false,
 }: SubscriptionEditSettingsFormProps) {
+  const [manualSlotsText, setManualSlotsText] = useState('');
+
   const update = (patch: Partial<SubscriptionEditSettings>) => {
     onChange({ ...settings, ...patch });
   };
@@ -115,6 +175,13 @@ export default function SubscriptionEditSettingsForm({
     patch: Partial<SubscriptionMembershipSetting>,
   ) => {
     onChange({ ...settings, [key]: { ...settings[key], ...patch } });
+  };
+
+  const applyManualSlots = () => {
+    if (!onAddManualSlots) return;
+    const n = Number(manualSlotsText.trim());
+    if (!Number.isFinite(n) || n < 1) return;
+    void Promise.resolve(onAddManualSlots(Math.round(n))).then(() => setManualSlotsText(''));
   };
 
   const roleLabel =
@@ -238,8 +305,9 @@ export default function SubscriptionEditSettingsForm({
           <div>
             <p className="text-sm font-medium text-gray-800 mb-1">Max number of manageable users</p>
             <p className="text-xs text-gray-500 mb-3">
-              Limits for companies and users managed by the admin — shown in the subscription
-              settings browse table.
+              {pcuMode
+                ? '1th / renewal are locked and feed Archive Total available slots. Red numbers = already created — editable limits cannot go below them. Use Add manually to increase Total available slots.'
+                : 'Limits for companies and users managed by the admin — shown in the subscription settings browse table.'}
             </p>
             <div className="space-y-3">
               <div className="flex flex-wrap items-center gap-2">
@@ -249,29 +317,88 @@ export default function SubscriptionEditSettingsForm({
                 <IntegerInput
                   value={settings.creatableCompanies}
                   onValueChange={(v) => update({ creatableCompanies: v })}
+                  min={pcuMode ? (limitUsage?.creatableCompanies ?? 0) : undefined}
                   className="border border-gray-300 bg-[#fffacd] px-2 py-1 text-sm w-24"
                 />
+                {pcuMode ? <UsageBadge count={limitUsage?.creatableCompanies ?? 0} /> : null}
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <label className="text-sm text-gray-700 min-w-[280px]">
-                  Number of users available for the 1th subscription
-                </label>
-                <IntegerInput
-                  value={settings.usersAvailableFirstSubscription}
-                  onValueChange={(v) => update({ usersAvailableFirstSubscription: v })}
-                  className="border border-gray-300 bg-[#fffacd] px-2 py-1 text-sm w-24"
-                />
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <label className="text-sm text-gray-700 min-w-[280px]">
-                  Number of users available for the renewal
-                </label>
-                <IntegerInput
-                  value={settings.usersAvailableRenewal}
-                  onValueChange={(v) => update({ usersAvailableRenewal: v })}
-                  className="border border-gray-300 bg-[#fffacd] px-2 py-1 text-sm w-24"
-                />
-              </div>
+
+              {pcuMode ? (
+                <div className="flex flex-wrap items-start gap-x-8 gap-y-3">
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="text-sm text-gray-700 min-w-[280px]">
+                        Number of users available for the 1th subscription
+                      </label>
+                      <IntegerInput
+                        value={settings.usersAvailableFirstSubscription}
+                        onValueChange={() => undefined}
+                        readOnly
+                        className="border border-gray-300 bg-[#fffacd] px-2 py-1 text-sm w-24"
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="text-sm text-gray-700 min-w-[280px]">
+                        Number of users available for the renewal
+                      </label>
+                      <IntegerInput
+                        value={settings.usersAvailableRenewal}
+                        onValueChange={() => undefined}
+                        readOnly
+                        className="border border-gray-300 bg-[#fffacd] px-2 py-1 text-sm w-24"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 rounded border border-dashed border-gray-400 bg-white px-3 py-2">
+                    <span className="text-sm font-medium text-gray-800">Add manually</span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={manualSlotsText}
+                      onChange={(e) => setManualSlotsText(e.target.value)}
+                      className="border border-gray-300 bg-[#fffacd] px-2 py-1 text-sm w-16"
+                      aria-label="Slots to add manually"
+                    />
+                    <button
+                      type="button"
+                      disabled={addManualSlotsBusy || !manualSlotsText.trim()}
+                      onClick={applyManualSlots}
+                      className="rounded bg-gray-700 px-3 py-1 text-xs font-semibold text-white hover:bg-gray-800 disabled:opacity-50"
+                    >
+                      Apply
+                    </button>
+                    <span className="text-xs text-gray-600">
+                      Total available slots:{' '}
+                      <strong>
+                        {typeof memberSlotsGranted === 'number' ? memberSlotsGranted : '—'}
+                      </strong>
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="text-sm text-gray-700 min-w-[280px]">
+                      Number of users available for the 1th subscription
+                    </label>
+                    <IntegerInput
+                      value={settings.usersAvailableFirstSubscription}
+                      onValueChange={(v) => update({ usersAvailableFirstSubscription: v })}
+                      className="border border-gray-300 bg-[#fffacd] px-2 py-1 text-sm w-24"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="text-sm text-gray-700 min-w-[280px]">
+                      Number of users available for the renewal
+                    </label>
+                    <IntegerInput
+                      value={settings.usersAvailableRenewal}
+                      onValueChange={(v) => update({ usersAvailableRenewal: v })}
+                      className="border border-gray-300 bg-[#fffacd] px-2 py-1 text-sm w-24"
+                    />
+                  </div>
+                </>
+              )}
             </div>
           </div>
         ) : null}
@@ -290,6 +417,7 @@ export default function SubscriptionEditSettingsForm({
               setting={coachSharing}
               sharingLabel="Sharing with coaches"
               onChange={(patch) => updateMembership('coachSharing', patch)}
+              usedCount={pcuMode ? (limitUsage?.coaches ?? 0) : undefined}
             />
           ) : null}
           <MembershipRow
@@ -297,18 +425,21 @@ export default function SubscriptionEditSettingsForm({
             setting={settings.teams}
             sharingLabel="Sharing with teams"
             onChange={(patch) => updateMembership('teams', patch)}
-          />
-          <MembershipRow
-            label="Groups"
-            setting={settings.groups}
-            sharingLabel="Sharing with groups"
-            onChange={(patch) => updateMembership('groups', patch)}
+            usedCount={pcuMode ? (limitUsage?.teams ?? 0) : undefined}
           />
           <MembershipRow
             label="Clubs"
             setting={settings.clubs}
             sharingLabel="Sharing with clubs"
             onChange={(patch) => updateMembership('clubs', patch)}
+            usedCount={pcuMode ? (limitUsage?.clubs ?? 0) : undefined}
+          />
+          <MembershipRow
+            label="Groups"
+            setting={settings.groups}
+            sharingLabel="Sharing with groups"
+            onChange={(patch) => updateMembership('groups', patch)}
+            usedCount={pcuMode ? (limitUsage?.groups ?? 0) : undefined}
           />
           <p className="text-xs text-gray-500 mt-2">-1=Unlimited</p>
 

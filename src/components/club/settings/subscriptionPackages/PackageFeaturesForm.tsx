@@ -8,11 +8,16 @@ import ClubSettingsTypologyTabs from '@/components/club/settings/ClubSettingsTyp
 import ListpriceEditSubTabs, { PRICELIST_PATH } from './ListpriceEditSubTabs';
 import { authFetch, type PackageDetailResponse } from './types';
 import StatusToast, { type Toast } from './StatusToast';
+import TypologyBadge from './TypologyBadge';
+import PackageSlotTabs, { packageSlotLabel, withPackageSlot } from './PackageSlotTabs';
 
 const MovesbookEditor = dynamic(() => import('@/components/club/Editor'), { ssr: false });
 
-/** "Package features" tab. Legacy: clubsetting_subscription_package_features.ctp */
-export default function PackageFeaturesForm({ listpriceId }: { listpriceId: string }) {
+/**
+ * "Package features" tab. Legacy: clubsetting_subscription_package_features.ctp
+ * `slot`: which of the 3 Special Packages of the list price (1, 2, 3).
+ */
+export default function PackageFeaturesForm({ listpriceId, slot = 1 }: { listpriceId: string; slot?: number }) {
   const router = useRouter();
   const [data, setData] = useState<PackageDetailResponse | null>(null);
   const [feature, setFeature] = useState('');
@@ -27,7 +32,7 @@ export default function PackageFeaturesForm({ listpriceId }: { listpriceId: stri
     setLoading(true);
     setLoadError(null);
     authFetch<PackageDetailResponse>(
-      `/api/club/settings/subscription-package?listpriceId=${encodeURIComponent(listpriceId)}`
+      `/api/club/settings/subscription-package?listpriceId=${encodeURIComponent(listpriceId)}&slot=${slot}`
     )
       .then((response) => {
         if (cancelled) return;
@@ -39,21 +44,38 @@ export default function PackageFeaturesForm({ listpriceId }: { listpriceId: stri
     return () => {
       cancelled = true;
     };
-  }, [listpriceId]);
+  }, [listpriceId, slot]);
 
   const save = async () => {
     setSaving(true);
     try {
       const response = await authFetch<{ message?: string }>('/api/club/settings/subscription-package', {
         method: 'PATCH',
-        body: JSON.stringify({ listpriceId, packageFeature: feature })
+        body: JSON.stringify({ listpriceId, slot, packageFeature: feature })
       });
       setToast({ type: 'success', message: response.message || 'Package features saved successfully.' });
+      setData((current) =>
+        current
+          ? {
+              ...current,
+              package: { ...current.package, packageFeature: feature },
+              slots: current.slots.map((item) => (item.slot === slot ? { ...item, exists: true } : item))
+            }
+          : current
+      );
     } catch (e) {
       setToast({ type: 'error', message: e instanceof Error ? e.message : 'Failed to save package features!' });
     } finally {
       setSaving(false);
     }
+  };
+
+  /** Another of the 3 Special Packages: asks first if the features were changed and not saved. */
+  const selectSlot = (next: number) => {
+    if (feature !== (data?.package.packageFeature ?? '') && !window.confirm(`The features of ${packageSlotLabel(slot)} are not saved. Leave without saving?`)) {
+      return;
+    }
+    router.push(withPackageSlot(`${PRICELIST_PATH}/features/${encodeURIComponent(listpriceId)}`, next));
   };
 
   const cancel = () => {
@@ -87,7 +109,10 @@ export default function PackageFeaturesForm({ listpriceId }: { listpriceId: stri
       <section className="rounded-md border border-gray-200 bg-white shadow-sm">
         <ClubSettingsTypologyTabs listPriceTypologyId={data.listprice.typologyId || null} />
         <div className="flex items-center justify-between border-b border-gray-200 bg-gray-50 px-4 py-4">
-          <h1 className="text-xl font-semibold">Package Features</h1>
+          <div className="flex min-w-0 flex-wrap items-center gap-3">
+            <h1 className="text-xl font-semibold">Package Features</h1>
+            <TypologyBadge name={data.listprice.typologyName} />
+          </div>
           <button
             type="button"
             onClick={() => router.push(backHref)}
@@ -104,12 +129,14 @@ export default function PackageFeaturesForm({ listpriceId }: { listpriceId: stri
             <div className="mt-3 space-y-3">
               <ReadOnlyRow label="Typology" value={data.listprice.typologyName} />
               <ReadOnlyRow label="Subscription Name" value={data.listprice.subscriptionName} />
-              <ReadOnlyRow label="Package Name" value={data.package.packageName} />
+              <ReadOnlyRow label="Package Name" value={data.package.packageName || `${packageSlotLabel(slot)} (no name yet)`} />
             </div>
           </div>
         </div>
 
-        <ListpriceEditSubTabs listpriceId={listpriceId} />
+        <ListpriceEditSubTabs listpriceId={listpriceId} slot={slot} />
+
+        <PackageSlotTabs slots={data.slots} active={slot} onSelect={selectSlot} />
 
         <div className="p-4">
           <p className="mb-2 text-sm font-bold text-gray-800">Detailed Package Description:</p>

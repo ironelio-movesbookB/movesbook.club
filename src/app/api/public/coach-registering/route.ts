@@ -26,7 +26,7 @@ export async function POST(request: NextRequest) {
       select: { id: true, userType: true },
     });
     if (!user) return NextResponse.json({ error: 'Account not found' }, { status: 401 });
-    if (user.userType !== 'COACH') {
+    if (String(user.userType).toUpperCase() !== 'COACH') {
       return NextResponse.json(
         { error: 'Only coach accounts can register with this link. Log out and register as a coach.' },
         { status: 403 },

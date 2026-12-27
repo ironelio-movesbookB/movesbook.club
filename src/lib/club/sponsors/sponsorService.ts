@@ -6,7 +6,14 @@ import { prisma } from '@/lib/prisma';
 import { getServerPublicDir } from '@/lib/serverPublicDir';
 import { toMediaApiPath } from '@/lib/uploadMediaUrl';
 import { sendIonosEmail } from '@/lib/ionosEmail';
+import { findPublicOrg } from '@/lib/club/publicOrg';
+import { clubAdminLanguage } from '@/lib/club/clubAdminLanguage';
+import { fetchTaxDocumentClubSettings, updateTaxDocumentCounter } from '@/lib/club/otherSettingsReader';
+import { buildTaxDocumentDefaults } from '@/lib/procedures/taxDocumentDefaults';
+import { buildReceiptPdf, receiptPdfFilename, type ReceiptPdfData } from '@/lib/procedures/receiptPdfMail';
+import { payModeLabel } from '@/lib/procedures/payModes';
 import {
+  DEFAULT_SPONSOR_HOMEPAGE,
   SPONSOR_IMAGE_EXTENSIONS,
   SPONSOR_MAX_IMAGE_BYTES,
   SPONSOR_MAX_PDF_BYTES,
@@ -14,11 +21,13 @@ import {
   addDaysYmd,
   contractStatusOf,
   isSponsorSectionKey,
+  parseSponsorHomepage,
   paymentsStatusOf,
   pickCurrentContract,
   todayYmd,
   type Sponsor,
   type SponsorContract,
+  type SponsorHomepageSettings,
   type SponsorListItem,
   type SponsorListSummary,
   type SponsorMediaKind,
@@ -41,10 +50,26 @@ const UPLOAD_SUBDIR = 'club_sponsors';
 let tablesReady = false;
 
 async function ensureColumn(table: string, ddl: string): Promise<void> {
+  const colName = ddl.trim().split(/\s+/)[0]?.replace(/[`'"]/g, '') || '';
+  if (!colName) return;
   try {
+    const rows = await prisma.$queryRawUnsafe<Array<{ cnt: number | bigint }>>(
+      `SELECT COUNT(*) AS cnt
+         FROM INFORMATION_SCHEMA.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND TABLE_NAME = ?
+          AND COLUMN_NAME = ?`,
+      table,
+      colName,
+    );
+    const cnt = Number(rows?.[0]?.cnt ?? 0);
+    if (cnt > 0) return;
     await prisma.$executeRawUnsafe(`ALTER TABLE \`${table}\` ADD COLUMN ${ddl}`);
-  } catch {
-    /* column already exists */
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    // MySQL 1060 = duplicate column — safe if a concurrent request added it first.
+    if (/1060|Duplicate column/i.test(msg)) return;
+    throw err;
   }
 }
 
@@ -125,6 +150,11 @@ export async function ensureSponsorTables(): Promise<void> {
   await ensureColumn('org_sponsor_payments', `pay_mode VARCHAR(64) NOT NULL DEFAULT ''`);
   await ensureColumn('org_sponsor_payments', `operator_username VARCHAR(191) NOT NULL DEFAULT ''`);
   await ensureColumn('org_sponsor_payments', `annotations TEXT NULL`);
+  await ensureColumn('org_sponsor_payments', `amount_paid DECIMAL(12,2) NOT NULL DEFAULT 0`);
+  await ensureColumn('org_sponsor_payments', `receipt_number VARCHAR(64) NULL`);
+  await ensureColumn('org_sponsor_payments', `receipt_sent_at DATETIME NULL`);
+  await ensureColumn('org_sponsor_payments', `receipt_amount DECIMAL(12,2) NULL`);
+  await ensureColumn('org_sponsors', `homepage_json TEXT NULL`);
   tablesReady = true;
 }
 
@@ -220,6 +250,7 @@ type SponsorRow = {
   banner_path: string | null;
   logo_path: string | null;
   placements_json: string | null;
+  homepage_json: string | null;
   report_token: string;
   created_at: Date;
   updated_at: Date;
@@ -246,6 +277,7 @@ type PaymentRow = {
   id: string;
   sponsor_id: string;
   amount: unknown;
+  amount_paid?: unknown;
   due_date: Date | string;
   reminder_days: number;
   note: string;
@@ -253,6 +285,9 @@ type PaymentRow = {
   pay_mode?: string | null;
   operator_username?: string | null;
   annotations?: string | null;
+  receipt_number?: string | null;
+  receipt_amount?: unknown;
+  receipt_sent_at?: Date | string | null;
   created_at: Date;
 };
 
@@ -275,9 +310,18 @@ function toContract(r: ContractRow): SponsorContract {
 }
 
 function toPayment(r: PaymentRow): SponsorPayment {
+  const amount = Number(r.amount) || 0;
+  const amountPaid = Number(r.amount_paid);
+  const paid =
+    Number.isFinite(amountPaid) && amountPaid > 0
+      ? amountPaid
+      : r.paid_at
+        ? amount
+        : 0;
   return {
     id: r.id,
-    amount: Number(r.amount) || 0,
+    amount,
+    amountPaid: paid,
     dueDate: dbYmd(r.due_date),
     reminderDays: Number(r.reminder_days) || 0,
     note: r.note,
@@ -285,8 +329,18 @@ function toPayment(r: PaymentRow): SponsorPayment {
     payMode: r.pay_mode ?? '',
     operatorUsername: r.operator_username ?? '',
     annotations: r.annotations ?? '',
+    receiptNumber: r.receipt_number ?? null,
+    receiptSentAt: r.receipt_sent_at ? new Date(r.receipt_sent_at).toISOString() : null,
     createdAt: r.created_at.toISOString(),
   };
+}
+
+function escapeEmailHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 }
 
 function toSponsor(r: SponsorRow, contractRows: ContractRow[], paymentRows: PaymentRow[]): Sponsor {
@@ -306,6 +360,7 @@ function toSponsor(r: SponsorRow, contractRows: ContractRow[], paymentRows: Paym
     email: r.email,
     phone: r.phone,
     address: r.address,
+    homepage: parseSponsorHomepage(r.homepage_json),
     bannerUrl: mediaUrl(r.banner_path),
     logoUrl: mediaUrl(r.logo_path),
     placements: parsePlacements(r.placements_json),
@@ -417,6 +472,7 @@ function cleanProfile(input: Partial<SponsorProfile>): SponsorProfile {
     email,
     phone: str(input.phone, 64),
     address: str(input.address, 255),
+    homepage: parseSponsorHomepage(input.homepage ?? DEFAULT_SPONSOR_HOMEPAGE),
   };
 }
 
@@ -427,8 +483,8 @@ export async function createSponsor(ws: SponsorWorkspace, input: Partial<Sponsor
   await prisma.$executeRawUnsafe(
     `INSERT INTO org_sponsors
        (id, workspace_kind, workspace_id, name, visible, landing_url, business_name, vat_code,
-        contact_name, email, phone, address, placements_json, report_token)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', ?)`,
+        contact_name, email, phone, address, placements_json, homepage_json, report_token)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', ?, ?)`,
     id,
     ws.kind,
     ws.id,
@@ -441,6 +497,7 @@ export async function createSponsor(ws: SponsorWorkspace, input: Partial<Sponsor
     p.email,
     p.phone,
     p.address,
+    JSON.stringify(p.homepage),
     randomBytes(24).toString('hex'),
   );
   return getSponsor(ws, id);
@@ -456,7 +513,7 @@ export async function updateSponsor(
     const p = cleanProfile(input.profile);
     await prisma.$executeRawUnsafe(
       `UPDATE org_sponsors SET name = ?, visible = ?, landing_url = ?, business_name = ?, vat_code = ?,
-         contact_name = ?, email = ?, phone = ?, address = ?, updated_at = ? WHERE id = ?`,
+         contact_name = ?, email = ?, phone = ?, address = ?, homepage_json = ?, updated_at = ? WHERE id = ?`,
       p.name,
       p.visible ? 1 : 0,
       p.landingUrl,
@@ -466,6 +523,7 @@ export async function updateSponsor(
       p.email,
       p.phone,
       p.address,
+      JSON.stringify(p.homepage),
       new Date(),
       id,
     );
@@ -771,93 +829,203 @@ export type SettlePaymentInput = {
   paymentDate?: string;
 };
 
-/** Mark as paid (whole/partial) or reopen unpaid. Partial splits the deadline. */
+/**
+ * Mark as paid (whole/partial) or reopen unpaid.
+ * Cost (`amount`) stays fixed; `amount_paid` accumulates; rest = amount - amount_paid.
+ * Does not split the deadline into a new Cost row.
+ */
 export async function settlePayment(
   ws: SponsorWorkspace,
   sponsorId: string,
   paymentId: string,
   input: SettlePaymentInput,
-): Promise<Sponsor> {
+  operatorUserId?: string,
+): Promise<{
+  sponsor: Sponsor;
+  receiptNumber?: string;
+  emailSent?: boolean;
+  emailError?: string;
+}> {
   const sponsor = await getSponsorRow(ws, sponsorId);
   const payment = await getPaymentRow(sponsorId, paymentId);
 
   if (input.mode === 'unpaid') {
     await prisma.$executeRawUnsafe(
       `UPDATE org_sponsor_payments
-       SET paid_at = NULL, pay_mode = '', operator_username = '', annotations = NULL
+       SET paid_at = NULL, amount_paid = 0, pay_mode = '', operator_username = '', annotations = NULL
        WHERE id = ?`,
       paymentId,
     );
-    return getSponsor(ws, sponsorId);
+    await prisma.$executeRawUnsafe(
+      `UPDATE org_sponsor_payments
+       SET receipt_number = NULL, receipt_amount = NULL, receipt_sent_at = NULL
+       WHERE id = ?`,
+      paymentId,
+    );
+    return { sponsor: await getSponsor(ws, sponsorId) };
   }
 
   const payMode = str(input.payMode, 64);
   if (!payMode) throw new SponsorError('Select the payment method', 400);
+  const recipientEmail = sponsor.email.trim();
+  if (operatorUserId && !recipientEmail) {
+    throw new SponsorError('Add an email address to the sponsor profile before recording this payment', 400);
+  }
   const annotations = str(input.annotations, 2000);
   const operatorUsername = str(input.operatorUsername, 191);
   const paymentDate = ymd(input.paymentDate) || todayYmd();
   const total = Number(payment.amount) || 0;
-
-  if (input.mode === 'whole') {
-    await prisma.$executeRawUnsafe(
-      `UPDATE org_sponsor_payments
-       SET paid_at = ?, pay_mode = ?, operator_username = ?, annotations = ?, note = CASE WHEN note = '' THEN 'Sponsoring' ELSE note END
-       WHERE id = ?`,
-      paymentDate,
-      payMode,
-      operatorUsername,
-      annotations || null,
-      paymentId,
-    );
-    return getSponsor(ws, sponsorId);
-  }
-
-  const paidAmount = money(input.paidAmount);
+  const alreadyPaid = Number(payment.amount_paid) || 0;
+  const remaining = Math.max(0, Math.round((total - alreadyPaid) * 100) / 100);
+  const paidAmount = input.mode === 'whole' ? remaining : money(input.paidAmount);
   if (paidAmount <= 0) throw new SponsorError('Enter the amount paid', 400);
-  if (paidAmount >= total - 0.001) {
-    return settlePayment(ws, sponsorId, paymentId, {
-      mode: 'whole',
-      payMode,
-      annotations,
-      operatorUsername,
-      paymentDate,
-    });
+  if (paidAmount > remaining) {
+    throw new SponsorError('The amount paid cannot exceed the remaining deadline balance', 400);
   }
-
-  const remainder = Math.round((total - paidAmount) * 100) / 100;
-  const open = await prisma.$queryRawUnsafe<PaymentRow[]>(
-    `SELECT * FROM org_sponsor_payments
-     WHERE sponsor_id = ? AND paid_at IS NULL AND id <> ?
-     ORDER BY due_date ASC`,
-    sponsorId,
-    paymentId,
-  );
-  const nextDue = open[0] ? dbYmd(open[0].due_date) : dbYmd(payment.due_date);
+  const nextPaid = Math.min(total, Math.round((alreadyPaid + paidAmount) * 100) / 100);
+  const receiptNumber = operatorUserId
+    ? buildTaxDocumentDefaults(
+        await fetchTaxDocumentClubSettings({ userId: operatorUserId, clubId: ws.id }),
+        'Invoice',
+      ).documentNumber
+    : undefined;
 
   await prisma.$executeRawUnsafe(
     `UPDATE org_sponsor_payments
-     SET amount = ?, paid_at = ?, pay_mode = ?, operator_username = ?, annotations = ?,
+     SET amount_paid = ?, paid_at = ?, pay_mode = ?, operator_username = ?, annotations = ?,
          note = CASE WHEN note = '' THEN 'Sponsoring' ELSE note END
      WHERE id = ?`,
-    paidAmount,
+    nextPaid,
     paymentDate,
     payMode,
     operatorUsername,
     annotations || null,
     paymentId,
   );
+  if (receiptNumber && operatorUserId) {
+    await prisma.$executeRawUnsafe(
+      `UPDATE org_sponsor_payments
+       SET receipt_number = ?, receipt_amount = ?, receipt_sent_at = NULL
+       WHERE id = ?`,
+      receiptNumber,
+      paidAmount,
+      paymentId,
+    );
+    await updateTaxDocumentCounter(
+      { userId: operatorUserId, clubId: ws.id },
+      'Invoice',
+      receiptNumber,
+    ).catch((error) => console.error('sponsor payment invoice counter update failed:', error));
+  }
+
+  if (!operatorUserId || !receiptNumber) {
+    return { sponsor: await getSponsor(ws, sponsorId) };
+  }
+
+  let emailSent = false;
+  let emailError: string | undefined;
+  try {
+    const org = await findPublicOrg(ws.id).catch(() => null);
+    const receiptData: ReceiptPdfData = {
+      id: paymentId,
+      clubId: ws.id,
+      clubName: org?.name ?? 'Club',
+      memberId: sponsorId,
+      memberName: sponsor.name,
+      memberEmail: recipientEmail,
+      currency: 'EUR',
+      documentType: 'Invoice',
+      documentNumber: receiptNumber,
+      receiptDate: paymentDate,
+      detail: payment.note || 'Sponsoring',
+      annotations,
+      total: paidAmount,
+      paid: paidAmount,
+      residual: 0,
+      payMode: payModeLabel(payMode),
+      operatorName: operatorUsername,
+      language: await clubAdminLanguage(ws.id),
+    };
+    const attachment = {
+      filename: receiptPdfFilename(receiptData),
+      content: await buildReceiptPdf(receiptData),
+      contentType: 'application/pdf',
+    };
+    const escapedClub = escapeEmailHtml(receiptData.clubName);
+    await sendIonosEmail({
+      to: recipientEmail,
+      subject: `Invoice n. ${receiptNumber} - ${receiptData.clubName}`,
+      text: `${receiptData.clubName} sends you the receipt for your sponsorship payment. Invoice n. ${receiptNumber}: €${paidAmount.toFixed(2)}.`,
+      html: `<p>${escapedClub} sends you the receipt for your sponsorship payment.</p><p>Invoice n. ${escapeEmailHtml(receiptNumber)}: €${paidAmount.toFixed(2)}.</p>`,
+      attachments: [attachment],
+    });
+    await prisma.$executeRawUnsafe(
+      `UPDATE org_sponsor_payments SET receipt_sent_at = CURRENT_TIMESTAMP WHERE id = ?`,
+      paymentId,
+    );
+    emailSent = true;
+  } catch (error) {
+    console.error('sponsor payment receipt email failed:', paymentId, error);
+    emailError = 'Payment was recorded, but the receipt email could not be sent. Retry the receipt from the sponsor payment page.';
+  }
+
+  return { sponsor: await getSponsor(ws, sponsorId), receiptNumber, emailSent, emailError };
+}
+
+export async function resendPaymentReceipt(
+  ws: SponsorWorkspace,
+  sponsorId: string,
+  paymentId: string,
+): Promise<{ receiptNumber: string }> {
+  const sponsor = await getSponsorRow(ws, sponsorId);
+  const payment = await getPaymentRow(sponsorId, paymentId);
+  const receiptNumber = payment.receipt_number?.trim();
+  if (!receiptNumber || !payment.paid_at) {
+    throw new SponsorError('No saved receipt is available for this payment', 400);
+  }
+  if (!sponsor.email.trim()) {
+    throw new SponsorError('Add an email address to the sponsor profile before resending the receipt', 400);
+  }
+
+  const amount =
+    Number(payment.receipt_amount) || Number(payment.amount_paid) || Number(payment.amount) || 0;
+  const org = await findPublicOrg(ws.id).catch(() => null);
+  const receiptData: ReceiptPdfData = {
+    id: paymentId,
+    clubId: ws.id,
+    clubName: org?.name ?? 'Club',
+    memberId: sponsorId,
+    memberName: sponsor.name,
+    memberEmail: sponsor.email.trim(),
+    currency: 'EUR',
+    documentType: 'Invoice',
+    documentNumber: receiptNumber,
+    receiptDate: dbYmd(payment.paid_at),
+    detail: payment.note || 'Sponsoring',
+    annotations: payment.annotations ?? '',
+    total: amount,
+    paid: amount,
+    residual: 0,
+    payMode: payModeLabel(payment.pay_mode),
+    operatorName: payment.operator_username ?? '',
+    language: await clubAdminLanguage(ws.id),
+  };
+  await sendIonosEmail({
+    to: sponsor.email.trim(),
+    subject: `Invoice n. ${receiptNumber} - ${receiptData.clubName}`,
+    text: `${receiptData.clubName} sends you the receipt for your sponsorship payment. Invoice n. ${receiptNumber}: €${amount.toFixed(2)}.`,
+    html: `<p>${escapeEmailHtml(receiptData.clubName)} sends you the receipt for your sponsorship payment.</p><p>Invoice n. ${escapeEmailHtml(receiptNumber)}: €${amount.toFixed(2)}.</p>`,
+    attachments: [{
+      filename: receiptPdfFilename(receiptData),
+      content: await buildReceiptPdf(receiptData),
+      contentType: 'application/pdf',
+    }],
+  });
   await prisma.$executeRawUnsafe(
-    `INSERT INTO org_sponsor_payments (id, sponsor_id, amount, due_date, reminder_days, note)
-     VALUES (?, ?, ?, ?, ?, ?)`,
-    randomUUID(),
-    sponsorId,
-    remainder,
-    nextDue,
-    payment.reminder_days || 7,
-    payment.note || 'Sponsoring',
+    `UPDATE org_sponsor_payments SET receipt_sent_at = CURRENT_TIMESTAMP WHERE id = ?`,
+    paymentId,
   );
-  void sponsor;
-  return getSponsor(ws, sponsorId);
+  return { receiptNumber };
 }
 
 export async function deletePayment(ws: SponsorWorkspace, sponsorId: string, paymentId: string) {
@@ -876,6 +1044,7 @@ export async function listSponsorArchiveDeadlines(ws: SponsorWorkspace): Promise
       sponsor_id: string;
       sponsor_name: string;
       amount: unknown;
+      amount_paid: unknown;
       due_date: Date | string;
       paid_at: Date | string | null;
       note: string;
@@ -884,7 +1053,7 @@ export async function listSponsorArchiveDeadlines(ws: SponsorWorkspace): Promise
     }>
   >(
     `SELECT p.id AS payment_id, s.id AS sponsor_id, s.name AS sponsor_name,
-            p.amount, p.due_date, p.paid_at, p.note, p.operator_username, p.annotations
+            p.amount, p.amount_paid, p.due_date, p.paid_at, p.note, p.operator_username, p.annotations
      FROM org_sponsor_payments p
      INNER JOIN org_sponsors s ON s.id = p.sponsor_id
      WHERE s.workspace_kind = ? AND s.workspace_id = ?
@@ -894,19 +1063,22 @@ export async function listSponsorArchiveDeadlines(ws: SponsorWorkspace): Promise
   );
   return rows.map((r) => {
     const amount = Number(r.amount) || 0;
-    const paid = r.paid_at ? amount : 0;
+    const paidRaw = Number(r.amount_paid);
+    const paid =
+      Number.isFinite(paidRaw) && paidRaw > 0 ? paidRaw : r.paid_at ? amount : 0;
     return {
       id: `sponsor-dl-${r.payment_id}`,
       name: r.sponsor_name,
       typology: 'Advertising',
       procedureType: 'sponsor_advertising',
+      direction: 'IN',
       service: 'Sponsoring',
       detail: 'Sponsoring',
       insertDate: dbYmd(r.due_date),
       expirationDate: dbYmd(r.due_date),
       value: amount,
       paid,
-      rest: Math.max(0, amount - paid),
+      rest: Math.max(0, Math.round((amount - paid) * 100) / 100),
       casual: r.note || r.annotations || 'Sponsoring',
       operator: r.operator_username || '',
       sponsorId: r.sponsor_id,
@@ -932,28 +1104,33 @@ export async function listSponsorArchiveCash(ws: SponsorWorkspace): Promise<Reco
     }>
   >(
     `SELECT p.id AS payment_id, s.id AS sponsor_id, s.name AS sponsor_name,
-            p.amount, p.paid_at, p.pay_mode, p.operator_username, p.annotations, p.note
+            p.amount, p.amount_paid, p.paid_at, p.pay_mode, p.operator_username, p.annotations, p.note
      FROM org_sponsor_payments p
      INNER JOIN org_sponsors s ON s.id = p.sponsor_id
-     WHERE s.workspace_kind = ? AND s.workspace_id = ? AND p.paid_at IS NOT NULL
+     WHERE s.workspace_kind = ? AND s.workspace_id = ?
+       AND p.paid_at IS NOT NULL AND COALESCE(p.amount_paid, 0) > 0
      ORDER BY p.paid_at DESC`,
     ws.kind,
     ws.id,
   );
   return rows.map((r) => {
     const amount = Number(r.amount) || 0;
+    const paidRaw = Number((r as { amount_paid?: unknown }).amount_paid);
+    const paid = Number.isFinite(paidRaw) && paidRaw > 0 ? paidRaw : amount;
     return {
       id: `sponsor-cash-${r.payment_id}`,
       name: r.sponsor_name,
       typology: 'Advertising',
       service: 'Sponsoring',
       insertDate: dbYmd(r.paid_at),
-      paid: amount,
-      value: amount,
-      rest: 0,
+      paid,
+      value: paid,
+      rest: Math.max(0, Math.round((amount - paid) * 100) / 100),
       direction: 'IN',
       payMod: r.pay_mode || '-',
-      casual: r.annotations || r.note || 'Sponsoring',
+      casual:
+        r.annotations ||
+        `Payment sent by the ${r.sponsor_name} for ${r.note || 'Sponsoring'}`,
       operator: r.operator_username || '',
       sponsorId: r.sponsor_id,
       sponsorPaymentId: r.payment_id,

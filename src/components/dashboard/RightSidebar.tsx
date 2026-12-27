@@ -50,6 +50,9 @@ interface RightSidebarProps {
   athleteMyClubRightSidebar?: boolean;
   /** When true, hide the legacy EVENTS block (birthdays / club event filters) on My Club tab. */
   isClubAccount?: boolean;
+  /** Active club/team id for Members app sponsors and internal events. */
+  clubId?: string | null;
+  orgKind?: 'club' | 'team';
 }
 
 export default function RightSidebar({ 
@@ -62,6 +65,8 @@ export default function RightSidebar({
   athleteMyPageRightSidebar = false,
   athleteMyClubRightSidebar = false,
   isClubAccount = false,
+  clubId = null,
+  orgKind = 'club',
 }: RightSidebarProps) {
   const { t } = useLanguage();
   const router = useRouter();
@@ -79,7 +84,7 @@ export default function RightSidebar({
     return (
       <div className="w-80 flex-shrink-0 print:hidden">
         <div className="bg-white shadow-sm border h-full min-h-0 flex flex-col overflow-y-auto rounded-lg">
-          <AthleteMyClubRightSidebar />
+          <AthleteMyClubRightSidebar clubId={clubId} orgKind={orgKind} />
         </div>
       </div>
     );
@@ -187,7 +192,7 @@ export default function RightSidebar({
         {/* Athlete-style stack under Quick Actions (CLUB + My Page only) */}
         {useAthleteMyPageLayout && (
           <div className="mt-4 -mx-1 border-t border-gray-100 pt-4">
-            <AthleteMyPageRightSidebarExtras />
+            <AthleteMyPageRightSidebarExtras orgId={clubId} orgKind={orgKind} />
           </div>
         )}
 

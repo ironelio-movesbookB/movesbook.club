@@ -4,14 +4,17 @@ import PayMemberCreditForm from '@/components/club/payments/PayMemberCreditForm'
 
 export default function PayMemberEmployeePage() {
   return (
-    <div className="min-h-full w-full bg-[#ececec] py-2">
-      <div className="w-full border border-gray-300 bg-white shadow-sm">
-        <div className="bg-black px-4 py-3">
-          <h1 className="text-[18px] font-bold leading-none text-white">Pay a member\employee</h1>
+    <div className="min-h-full bg-[#f2f6f4]">
+      <header className="border-b-4 border-[#8fc8ad] bg-[#123b40] px-4 py-6 text-white sm:px-8">
+        <div className="mx-auto max-w-5xl">
+          <p className="mb-1 text-xs font-semibold uppercase text-[#a9d8c1]">Club finance</p>
+          <h1 className="text-2xl font-semibold">Pay a member or employee</h1>
+          <p className="mt-2 max-w-2xl text-sm leading-6 text-[#d3e6df]">
+            Record a credit earned by a club member or employee.
+          </p>
         </div>
-        <p className="border-b border-gray-200 px-4 py-3 text-center text-[13px] font-bold text-black">
-          Pay a member (or pay a employee) — amount is CREDIT earned.
-        </p>
+      </header>
+      <div className="px-3 py-6 sm:px-6 sm:py-8">
         <PayMemberCreditForm />
       </div>
     </div>

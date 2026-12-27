@@ -42,3 +42,61 @@ export function sanitizeRichHtml(value: unknown): string {
     .replace(/<[a-z][^>]*>/gi, sanitizeTag)
     .trim();
 }
+
+const BARE_URL_RE = /(https?:\/\/[^\s<>"']+)/gi;
+
+function escapeHtmlText(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/** Turn bare http(s) URLs in plain text into safe anchor tags. */
+export function linkifyBareUrlsInText(text: string): string {
+  if (!text) return '';
+  return text.replace(BARE_URL_RE, (url) => {
+    const cleaned = url.replace(/[),.;!?]+$/u, '');
+    const trailing = url.slice(cleaned.length);
+    if (isUnsafeUrl(cleaned)) return escapeHtmlText(url);
+    return `<a href="${escapeHtmlText(cleaned)}" target="_blank" rel="noopener noreferrer">${escapeHtmlText(cleaned)}</a>${escapeHtmlText(trailing)}`;
+  });
+}
+
+/**
+ * Linkify bare http(s) URLs that appear as text nodes inside HTML (not already in href/src).
+ * Safe for login/logout alert bodies where editors often paste a raw URL.
+ */
+export function linkifyBareUrlsInHtml(html: string): string {
+  if (!html) return '';
+  return html.replace(/(^|>)([^<]+)(?=<|$)/g, (_m, prefix: string, text: string) => {
+    if (!/https?:\/\//i.test(text)) return `${prefix}${text}`;
+    // text segment is already HTML-escaped or raw; linkify then re-escape non-URL parts via helper
+    const linked = text.replace(BARE_URL_RE, (url) => {
+      const cleaned = url.replace(/[),.;!?]+$/u, '');
+      const trailing = url.slice(cleaned.length);
+      if (isUnsafeUrl(cleaned)) return url;
+      // Avoid double-encoding if already escaped entities are present in the URL text.
+      const href = cleaned
+        .replace(/&amp;/g, '&')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&quot;/g, '"');
+      if (isUnsafeUrl(href)) return url;
+      return `<a href="${escapeHtmlText(href)}" target="_blank" rel="noopener noreferrer">${cleaned}</a>${trailing}`;
+    });
+    return `${prefix}${linked}`;
+  });
+}
+
+/** Prepare alert/popup body for HTML display: sanitize + linkify bare URLs. */
+export function prepareRichHtmlForDisplay(value: unknown): string {
+  const raw = typeof value === 'string' ? value : '';
+  if (!raw.trim()) return '';
+  const looksHtml = /<\/?[a-z][\s\S]*>/i.test(raw);
+  if (looksHtml) {
+    return linkifyBareUrlsInHtml(sanitizeRichHtml(raw));
+  }
+  return linkifyBareUrlsInText(raw).replace(/\n/g, '<br>');
+}

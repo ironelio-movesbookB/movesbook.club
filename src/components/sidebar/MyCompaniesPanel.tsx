@@ -1,8 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { usePathname, useRouter } from 'next/navigation';
-import { ChevronDown, Mail } from 'lucide-react';
+import { ChevronDown, Loader2, Mail, X } from 'lucide-react';
 import AdminPasswordConfirmModal from '@/components/club/AdminPasswordConfirmModal';
 import CreateEntityModal from '@/components/entity/CreateEntityModal';
 import MyPageTopicsEntryRow from '@/components/club/MyPageTopicsEntryRow';
@@ -26,14 +27,20 @@ export type MyCompanyRow = {
   name: string;
   description: string | null;
   kind: ManagedEntityKind;
+  /** Public logo URL from entity description (club/team/group). */
+  logo?: string | null;
 };
 
-const KIND_BADGE: Record<ManagedEntityKind, { label: string; className: string }> = {
-  club: { label: 'Club', className: 'text-[#ff4d5a]' },
-  team: { label: 'Team', className: 'text-[#3ec6ff]' },
-  group: { label: 'Group', className: 'text-[#c4a574]' },
-  'coaching-group': { label: 'Group trained', className: 'text-[#8fd18a]' },
+/** Owned-company type words — light tones on the dark sidebar. */
+const OWNED_KIND_BADGE: Record<ManagedEntityKind, { label: string; color: string }> = {
+  club: { label: 'Club', color: '#ff8a95' }, // light red
+  team: { label: 'Team', color: '#8ec8ff' }, // light blue
+  group: { label: 'Group', color: '#e8d4a8' },
+  'coaching-group': { label: 'Coach', color: '#ffe566' }, // light yellow
 };
+
+/** Membership rows always show Athlete (light green). */
+const ATHLETE_BADGE = { label: 'Athlete', color: '#8be88b' };
 
 const CREATE_TARGET: Record<
   ManagedEntityKind,
@@ -85,6 +92,12 @@ export default function MyCompaniesPanel({
   const [createKind, setCreateKind] = useState<ManagedEntityKind | null>(null);
   const [createKey, setCreateKey] = useState(0);
   const [saving, setSaving] = useState(false);
+  const [menuRow, setMenuRow] = useState<{
+    row: MyCompanyRow;
+    mode: 'owned' | 'member';
+    anchor: { top: number; left: number };
+  } | null>(null);
+  const [removeTarget, setRemoveTarget] = useState<MyCompanyRow | null>(null);
 
   const load = useCallback(async () => {
     const token = localStorage.getItem('token');
@@ -109,6 +122,17 @@ export default function MyCompaniesPanel({
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if (!menuRow) return;
+    const close = () => setMenuRow(null);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    return () => {
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('resize', close);
+    };
+  }, [menuRow]);
 
   const openOwned = (row: MyCompanyRow) => {
     const target = CREATE_TARGET[row.kind];
@@ -177,8 +201,33 @@ export default function MyCompaniesPanel({
     }
   };
 
+  const handleRemoveCompany = async (password: string) => {
+    if (!removeTarget) return;
+    const token = localStorage.getItem('token');
+    if (!token) throw new Error('Not signed in');
+    const response = await fetch('/api/my-companies/remove', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        kind: removeTarget.kind,
+        id: removeTarget.id,
+        password,
+      }),
+    });
+    const data = (await response.json().catch(() => ({}))) as { error?: string };
+    if (!response.ok) {
+      throw new Error(data.error || 'Could not remove company');
+    }
+    setRemoveTarget(null);
+    void load();
+  };
+
+  // Coaches cannot create clubs — only Group trained / Team / Group.
   const kindChoices: { kind: ManagedEntityKind; label: string }[] = [
-    { kind: 'club', label: 'A Club' },
+    ...(!isCoach ? [{ kind: 'club' as const, label: 'A Club' }] : []),
     ...(isCoach ? [{ kind: 'coaching-group' as const, label: 'A Group trained' }] : []),
     { kind: 'team', label: 'A Team' },
     { kind: 'group', label: 'A Group' },
@@ -206,8 +255,12 @@ export default function MyCompaniesPanel({
                 <CompanyRowButton
                   key={`${row.kind}-${row.id}`}
                   row={row}
+                  badge={OWNED_KIND_BADGE[row.kind]}
                   selected={selectedEntityId === row.id}
-                  onClick={() => openOwned(row)}
+                  onOpen={() => openOwned(row)}
+                  onTypeClick={(anchor) =>
+                    setMenuRow({ row, mode: 'owned', anchor })
+                  }
                 />
               ))}
             </ul>
@@ -256,8 +309,12 @@ export default function MyCompaniesPanel({
                     <CompanyRowButton
                       key={`member-${row.kind}-${row.id}`}
                       row={row}
+                      badge={ATHLETE_BADGE}
                       selected={false}
-                      onClick={() => openMembership(row)}
+                      onOpen={() => openMembership(row)}
+                      onTypeClick={(anchor) =>
+                        setMenuRow({ row, mode: 'member', anchor })
+                      }
                     />
                   ))}
                 </ul>
@@ -269,6 +326,32 @@ export default function MyCompaniesPanel({
           </div>
         )}
       </div>
+
+      {menuRow ? (
+        <TypeWordMenu
+          anchor={menuRow.anchor}
+          showRemove={menuRow.mode === 'owned'}
+          onClose={() => setMenuRow(null)}
+          onOpen={() => {
+            const { row, mode } = menuRow;
+            setMenuRow(null);
+            if (mode === 'owned') openOwned(row);
+            else openMembership(row);
+          }}
+          onRemove={() => {
+            const { row } = menuRow;
+            setMenuRow(null);
+            setRemoveTarget(row);
+          }}
+        />
+      ) : null}
+
+      <ClubPasswordRemoveModal
+        isOpen={removeTarget !== null}
+        companyName={removeTarget ? formatMyClubsSidebarLabel(removeTarget) : ''}
+        onClose={() => setRemoveTarget(null)}
+        onConfirm={handleRemoveCompany}
+      />
 
       <AdminPasswordConfirmModal
         isOpen={showPassword}
@@ -339,31 +422,249 @@ export default function MyCompaniesPanel({
 
 function CompanyRowButton({
   row,
+  badge,
   selected,
-  onClick,
+  onOpen,
+  onTypeClick,
 }: {
   row: MyCompanyRow;
+  badge: { label: string; color: string };
   selected: boolean;
-  onClick: () => void;
+  onOpen: () => void;
+  onTypeClick: (anchor: { top: number; left: number }) => void;
 }) {
-  const badge = KIND_BADGE[row.kind];
   const label = formatMyClubsSidebarLabel(row);
+  const logo = String(row.logo ?? '').trim();
   return (
     <li>
-      <button
-        type="button"
-        onClick={onClick}
-        className={`flex w-full items-center gap-2 rounded px-1 py-1.5 text-left text-sm text-white transition-colors hover:bg-zinc-700/80 ${
+      <div
+        className={`flex w-full items-center gap-2 rounded px-1 py-1.5 text-sm text-white ${
           selected ? 'bg-zinc-700/60' : ''
         }`}
       >
-        <span
-          className="h-2.5 w-2.5 shrink-0 rounded-full bg-lime-400 shadow-[0_0_6px_rgba(163,230,53,0.8)]"
-          aria-hidden
-        />
-        <span className="min-w-0 flex-1 truncate leading-snug">{label}</span>
-        <span className={`shrink-0 text-xs font-semibold ${badge.className}`}>{badge.label}</span>
-      </button>
+        <button
+          type="button"
+          onClick={onOpen}
+          className="flex min-w-0 flex-1 items-center gap-2 rounded text-left transition-colors hover:bg-zinc-700/80"
+        >
+          {logo ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={logo}
+              alt=""
+              className="h-6 w-6 shrink-0 rounded-full object-cover bg-zinc-800 ring-1 ring-white/20"
+            />
+          ) : (
+            <span
+              className="h-2.5 w-2.5 shrink-0 rounded-full bg-lime-400 shadow-[0_0_6px_rgba(163,230,53,0.8)]"
+              aria-hidden
+            />
+          )}
+          <span className="min-w-0 flex-1 truncate leading-snug">{label}</span>
+        </button>
+        <button
+          type="button"
+          title={`${badge.label} options`}
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const rect = e.currentTarget.getBoundingClientRect();
+            onTypeClick({ top: rect.bottom + 4, left: Math.max(8, rect.right - 180) });
+          }}
+          style={{ color: badge.color }}
+          className="shrink-0 cursor-pointer rounded px-1 text-xs font-bold underline-offset-2 hover:underline"
+        >
+          {badge.label}
+        </button>
+      </div>
     </li>
+  );
+}
+
+function TypeWordMenu({
+  anchor,
+  showRemove,
+  onClose,
+  onOpen,
+  onRemove,
+}: {
+  anchor: { top: number; left: number };
+  showRemove: boolean;
+  onClose: () => void;
+  onOpen: () => void;
+  onRemove: () => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  useEffect(() => {
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) onClose();
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [onClose]);
+
+  if (!mounted) return null;
+
+  return createPortal(
+    <div className="fixed inset-0 z-[99990]" role="presentation">
+      <div
+        ref={ref}
+        style={{ top: anchor.top, left: anchor.left }}
+        className="absolute w-[200px] overflow-hidden rounded border border-gray-500 bg-[#f3f3f3] shadow-xl"
+        role="menu"
+      >
+        <button
+          type="button"
+          role="menuitem"
+          onClick={onOpen}
+          className="block w-full px-3 py-2.5 text-left text-sm text-gray-900 hover:bg-gray-200"
+        >
+          Open my company page
+        </button>
+        {showRemove ? (
+          <button
+            type="button"
+            role="menuitem"
+            onClick={onRemove}
+            className="block w-full border-t border-gray-300 px-3 py-2.5 text-left text-sm text-red-700 hover:bg-gray-200"
+          >
+            Remove company
+          </button>
+        ) : null}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+/**
+ * Asks for “club password” in the UI; caller verifies the admin password instead.
+ */
+function ClubPasswordRemoveModal({
+  isOpen,
+  companyName,
+  onClose,
+  onConfirm,
+}: {
+  isOpen: boolean;
+  companyName: string;
+  onClose: () => void;
+  onConfirm: (password: string) => Promise<void>;
+}) {
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setPassword('');
+    setError(null);
+    setBusy(false);
+  }, [isOpen]);
+
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+
+  if (!isOpen || !mounted) return null;
+
+  const submit = async () => {
+    const trimmed = password.trim();
+    if (!trimmed) {
+      setError('Enter the club password.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      // UI says “club password”; API verifies the signed-in admin password.
+      await onConfirm(trimmed);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not remove company');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[99991] flex items-center justify-center bg-black/60 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="remove-company-title"
+    >
+      <div className="relative w-full max-w-md border border-gray-400 bg-[#f3f3f3] shadow-2xl">
+        <button
+          type="button"
+          onClick={onClose}
+          disabled={busy}
+          className="absolute right-3 top-3 z-10 rounded p-1 text-white/90 hover:bg-white/10 disabled:opacity-50"
+          aria-label="Close"
+        >
+          <X className="h-5 w-5" />
+        </button>
+        <div
+          id="remove-company-title"
+          className="bg-[#6b1020] px-4 py-2.5 pr-10 text-sm font-semibold text-white"
+        >
+          Remove company
+        </div>
+        <div className="space-y-4 p-5">
+          <p className="text-sm text-gray-700">
+            Type the club password to remove{' '}
+            <strong translate="no">{companyName || 'this company'}</strong>.
+          </p>
+          <div>
+            <label htmlFor="remove-company-club-password" className="mb-1 block text-sm text-gray-800">
+              Club password
+            </label>
+            <input
+              id="remove-company-club-password"
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !busy) void submit();
+              }}
+              autoFocus
+              autoComplete="off"
+              data-1p-ignore="true"
+              data-lpignore="true"
+              disabled={busy}
+              className="w-full rounded border border-gray-400 bg-white px-3 py-2 text-sm disabled:opacity-60"
+              placeholder="Type the club password"
+            />
+          </div>
+          {error ? <p className="text-sm text-red-600">{error}</p> : null}
+          <div className="flex justify-center gap-4 pt-1">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void submit()}
+              className="flex items-center justify-center gap-2 rounded-lg border border-red-900 bg-gradient-to-b from-red-500 to-red-700 px-8 py-2.5 text-sm font-semibold text-white shadow disabled:opacity-60"
+            >
+              {busy ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Removing…
+                </>
+              ) : (
+                'Remove'
+              )}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onClose}
+              className="rounded-lg border border-gray-900 bg-gradient-to-b from-gray-700 to-black px-8 py-2.5 text-sm font-semibold text-white shadow disabled:opacity-60"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>,
+    document.body,
   );
 }

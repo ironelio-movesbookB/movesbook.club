@@ -38,6 +38,8 @@ export type PublicInviteView = {
     location: string | null;
     kindLabel: string;
     visitorPageUrl: string | null;
+    /** Club/team id for sponsor-kit purchase CTA when the inviter is a club/team. */
+    entityId: string | null;
     members: number | null;
     staff: number | null;
     sinceYear: number | null;
@@ -111,6 +113,7 @@ async function senderVisual(sender: {
   location: string | null;
   kindLabel: string;
   visitorPageUrl: string | null;
+  entityId: string | null;
   members: number | null;
   staff: number | null;
   sinceYear: number | null;
@@ -120,6 +123,7 @@ async function senderVisual(sender: {
   let location: string | null = null;
   let kindLabel = 'Movesbook member';
   let visitorPageUrl: string | null = null;
+  let entityId: string | null = null;
   let members: number | null = null;
   let staff: number | null = null;
   let sinceYear: number | null = null;
@@ -132,6 +136,7 @@ async function senderVisual(sender: {
     });
     if (club) {
       kindLabel = 'Club';
+      entityId = club.id;
       location = club.location;
       sinceYear = club.createdAt.getFullYear();
       const org = await findPublicOrg(club.id);
@@ -213,6 +218,8 @@ export async function loadPublicInvite(input: {
         location: null,
         kindLabel: 'Movesbook',
         visitorPageUrl: null,
+        members: null,
+        entityId: null,
         members: null,
         staff: null,
         sinceYear: null,
@@ -301,7 +308,7 @@ export async function loadPublicInvite(input: {
       location: visual.location,
       kindLabel: visual.kindLabel,
       visitorPageUrl: visual.visitorPageUrl,
-      members: visual.members,
+      entityId: visual.entityId,
       staff: visual.staff,
       sinceYear: visual.sinceYear,
     },

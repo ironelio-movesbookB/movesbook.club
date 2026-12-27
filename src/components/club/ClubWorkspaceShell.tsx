@@ -12,11 +12,13 @@ import SimpleFooter from '@/components/SimpleFooter';
 import DisplayOptionsToolbar from '@/app/my-page/components/DisplayOptionsToolbar';
 import { useDisplayLayoutOptions } from '@/hooks/useDisplayLayoutOptions';
 import { useAuth } from '@/hooks/useAuth';
+import { WHITEBOARD_PATH } from '@/components/club/tactics-whiteboard/stories';
 import { useLanguage } from '@/contexts/LanguageContext';
 import {
   canAccessClubMembersArchive,
   canAccessClubWorkspace,
   canAccessManagedArchiveShell,
+  isClubAccountUserType,
   isGroupAccountUserType,
   isManagedEntityAdminUserType,
   isTeamAccountUserType,
@@ -66,7 +68,11 @@ import {
   useEntityDirectAccessLockedForKind,
 } from '@/hooks/useEntityDirectAccessGuard';
 import { clearEntityCompanyLoginSession, isEntityWorkspaceSession } from '@/lib/entity/entityDirectAccessSession';
-import { fetchPcuAlert } from '@/lib/user/pcuAlertClient';
+import {
+  fetchPcuAlert,
+  markPcuLoginAlertShown,
+  wasPcuLoginAlertShown,
+} from '@/lib/user/pcuAlertClient';
 import { usePcuAlert } from '@/contexts/PcuAlertContext';
 import { useEntityWorkspaceDashboardNav } from '@/hooks/useEntityWorkspaceDashboardNav';
 import TopBar from '@/app/club/dashboard/components/topbar/TopBar';
@@ -78,6 +84,11 @@ import ChatPeerInfoSidebar from '@/components/chat/ChatPeerInfoSidebar';
 import ChatAudienceSelectModal from '@/components/chat/ChatAudienceSelectModal';
 import type { ChatAudience } from '@/lib/chat/chatAudience';
 import PersonalSettingsPanel from '@/components/settings/PersonalSettingsPanel';
+import {
+  MemberInfoMyPageCenter,
+  useMemberInfoMyPagePanel,
+  useMembershipClubOptions,
+} from '@/components/member/MemberInfoMyPagePanels';
 
 function ClubWorkspaceShellInner({ children }: { children: React.ReactNode }) {
   const router = useRouter();
@@ -89,6 +100,14 @@ function ClubWorkspaceShellInner({ children }: { children: React.ReactNode }) {
   const { showAlert } = usePcuAlert();
   const clubDirectAccessLocked = useEntityDirectAccessLockedForKind('club');
   useEntityDirectAccessGuard(!loading && !!user);
+  const {
+    panel: memberInfoPanel,
+    openPanel: openMemberInfoPanel,
+    closePanel: closeMemberInfoPanel,
+  } = useMemberInfoMyPagePanel({ searchParams });
+  const { clubs: membershipClubs, loaded: membershipsLoaded } = useMembershipClubOptions(
+    Boolean(user),
+  );
 
   const {
     showAdBanner,
@@ -207,11 +226,52 @@ function ClubWorkspaceShellInner({ children }: { children: React.ReactNode }) {
   const creatableCompaniesQuota = sharingSummary?.companyQuota ?? null;
 
   const hasFormClub = formClubs.length > 0;
-  const activeClub = selectedClubId
-    ? formClubs.find((c) => c.id === selectedClubId) ?? null
-    : null;
+  const urlClubId = (searchParams?.get('clubId') || '').trim();
+  const ownsClubId = (clubId: string) => clubs.some((club) => club.id === clubId);
+  const membershipClubById = (clubId: string) =>
+    membershipClubs.find(
+      (club) => club.id === clubId && (!club.kind || club.kind === 'club'),
+    ) ?? null;
+  /**
+   * Club owner opening a club they only belong to must see the member MY CLUB menu,
+   * including on the member profile and the member pages opened from that menu.
+   */
+  const memberFacingClubRoute = Boolean(
+    pathname?.includes('/clubMembers/memberProfile/') ||
+      pathname?.startsWith('/clubs/my_admin') ||
+      pathname?.startsWith('/club/credits') ||
+      pathname?.startsWith('/clubs/messages'),
+  );
+  const memberViewCandidateId =
+    urlClubId ||
+    (memberFacingClubRoute && selectedClubId && !ownsClubId(selectedClubId)
+      ? selectedClubId
+      : '');
+  const memberViewClub =
+    user &&
+    isClubAccountUserType(user.userType) &&
+    clubsLoaded &&
+    membershipsLoaded &&
+    memberViewCandidateId &&
+    !ownsClubId(memberViewCandidateId)
+      ? membershipClubById(memberViewCandidateId)
+      : null;
+  const waitingForMemberView =
+    Boolean(user && isClubAccountUserType(user.userType) && memberFacingClubRoute) &&
+    Boolean(urlClubId || selectedClubId) &&
+    (!clubsLoaded || !membershipsLoaded);
+  const activeClub = memberViewClub
+    ? memberViewClub
+    : selectedClubId
+      ? formClubs.find((c) => c.id === selectedClubId) ?? null
+      : null;
   const bannerClub = activeClub ?? formClubs[0] ?? null;
-  const shellActiveTab: ClubWorkspaceTab = activeClub ? activeTab : 'my-page';
+  const shellActiveTab: ClubWorkspaceTab = memberViewClub
+    ? 'my-entity'
+    : activeClub
+      ? activeTab
+      : 'my-page';
+  const workspaceClubId = memberViewClub?.id ?? selectedClubId;
   const sharingScope: SharingNotificationsScope =
     shellActiveTab === 'my-entity' && activeClub
       ? {
@@ -365,8 +425,9 @@ function ClubWorkspaceShellInner({ children }: { children: React.ReactNode }) {
     setShowChatPanel(false);
     setChatAudience(null);
     setMyPageNewsPanel(null);
+    closeMemberInfoPanel();
     setShowPersonalSettings(true);
-  }, []);
+  }, [closeMemberInfoPanel]);
 
   const handleJoinChat = useCallback(async () => {
     if (!telegramAccount.trim()) {
@@ -471,25 +532,39 @@ function ClubWorkspaceShellInner({ children }: { children: React.ReactNode }) {
         (onClubDashboard && isManagedEntityAdminUserType(user.userType))),
   );
   const onMembersArchivePath = Boolean(pathname?.startsWith('/clubMembers'));
-  /** QR link: /clubMembers/memberProfile/…?mode=view is readable without that club's login. */
+  /**
+   * QR / “Open in new tab”: member profile with logo + user banner only (no club sidebars).
+   * Accept mode=view and/or bare=1 so the chrome stays off even if mode is rewritten.
+   */
   const isSharedProfileView =
     Boolean(pathname?.includes('/clubMembers/memberProfile/')) &&
-    searchParams?.get('mode') === 'view';
+    (searchParams?.get('mode') === 'view' || searchParams?.get('bare') === '1');
   /** Documents Get-link / shared page — open without club login (private window). */
   const isPublicDocumentsView =
     Boolean(pathname?.startsWith('/club/documents/view/')) ||
     Boolean(pathname?.startsWith('/club/documents/shared'));
-  const isPublicReadOnlyView = isSharedProfileView || isPublicDocumentsView;
+  /** Staff QR contact card — always bare (no sidebars), view-only. */
+  const isStaffContactView = Boolean(pathname?.match(/^\/club\/staff\/[^/]+\/contact\/?$/));
+  /** Club promocode invite join — guests create/apply without club chrome. */
+  const isClubJoinPublic = Boolean(pathname?.startsWith('/club/join'));
+  const isPublicReadOnlyView =
+    isSharedProfileView || isPublicDocumentsView || isStaffContactView || isClubJoinPublic;
   const onManagedArchiveShell = Boolean(
     user && canAccessManagedArchiveShell(user.userType, pathname),
   );
   /** Staff↔member inbox — any logged-in user (incl. ATHLETE/ADMIN) may open this route. */
   const onClubStaffMessagesPath = Boolean(pathname?.startsWith('/clubs/messages'));
+  /** Club Credits dashboard — athletes / members (and club accounts) may open this route. */
+  const onClubCreditsPath = Boolean(pathname?.startsWith('/club/credits'));
+  /** My administrative data — the member's own records; the API checks the membership. */
+  const onMemberAdminPath = Boolean(pathname?.startsWith('/clubs/my_admin'));
   const canUseMembersArchive = Boolean(
     user &&
       (canUseClubShell ||
         onManagedArchiveShell ||
         onClubStaffMessagesPath ||
+        onClubCreditsPath ||
+        onMemberAdminPath ||
         (onMembersArchivePath && canAccessClubMembersArchive(user.userType))),
   );
   /**
@@ -505,20 +580,27 @@ function ClubWorkspaceShellInner({ children }: { children: React.ReactNode }) {
   );
 
   useEffect(() => {
-    if (archiveOnlyMembersAccess) return;
+    if (archiveOnlyMembersAccess || memberViewClub) return;
     if (clubsLoaded && !hasFormClub && activeTab === 'my-entity') {
       setActiveTab('my-page');
       writeClubWorkspaceTab('my-page');
     }
-  }, [archiveOnlyMembersAccess, clubsLoaded, hasFormClub, activeTab]);
+  }, [archiveOnlyMembersAccess, clubsLoaded, hasFormClub, activeTab, memberViewClub]);
 
   useEffect(() => {
-    if (archiveOnlyMembersAccess) return;
+    if (archiveOnlyMembersAccess || memberViewClub) return;
     if (clubsLoaded && !selectedClubId && activeTab === 'my-entity') {
       setActiveTab('my-page');
       writeClubWorkspaceTab('my-page');
     }
-  }, [archiveOnlyMembersAccess, clubsLoaded, selectedClubId, activeTab]);
+  }, [archiveOnlyMembersAccess, clubsLoaded, selectedClubId, activeTab, memberViewClub]);
+
+  useEffect(() => {
+    if (!memberViewClub) return;
+    setActiveTab('my-entity');
+    writeClubWorkspaceTab('my-entity');
+    setMyClubTabVisible(true);
+  }, [memberViewClub]);
 
   useEffect(() => {
     if (isPublicReadOnlyView) return;
@@ -600,11 +682,17 @@ function ClubWorkspaceShellInner({ children }: { children: React.ReactNode }) {
         showMyClubTab();
       };
 
-      if (!isTeamWorkspaceUser && !ownEntityWorkspace && !isEntityWorkspaceSession('club')) {
-        const alert = await fetchPcuAlert('login', user?.language || 'en', clubId);
-        if (alert) {
-          showAlert(alert, openWorkspace);
-          return;
+      // Explicit My Companies click: always load that company's Alert msg (login trigger).
+      if (!isTeamWorkspaceUser && !ownEntityWorkspace) {
+        try {
+          const alert = await fetchPcuAlert('login', user?.language || 'en', clubId);
+          if (alert) {
+            markPcuLoginAlertShown(clubId);
+            showAlert(alert, openWorkspace);
+            return;
+          }
+        } catch {
+          /* open workspace even if alert fetch fails */
         }
       }
 
@@ -612,6 +700,48 @@ function ClubWorkspaceShellInner({ children }: { children: React.ReactNode }) {
     },
     [showAlert, showMyClubTab, user?.language, isTeamWorkspaceUser, ownEntityWorkspace],
   );
+
+  /**
+   * Club personal login defers Alert msg until My Club is open. Restoring selectedClub
+   * from localStorage skips handleClubSelect — still show the entity alert once.
+   */
+  useEffect(() => {
+    if (!user || !selectedClubId) return;
+    if (!isClubAccountUserType(user.userType)) return;
+    if (isTeamWorkspaceUser || ownEntityWorkspace) return;
+    if (shellActiveTab !== 'my-entity') return;
+    if (wasPcuLoginAlertShown(selectedClubId)) return;
+    // Company/direct-access login already queued/showed the alert at sign-in — do not
+    // mark "shown" here or a later My Companies click would be blocked incorrectly.
+    if (isEntityWorkspaceSession('club')) return;
+
+    let cancelled = false;
+    void (async () => {
+      const alert = await fetchPcuAlert('login', user.language || 'en', selectedClubId);
+      if (cancelled || !alert) return;
+      markPcuLoginAlertShown(selectedClubId);
+      showAlert(alert);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    user,
+    selectedClubId,
+    shellActiveTab,
+    isTeamWorkspaceUser,
+    ownEntityWorkspace,
+    showAlert,
+  ]);
+
+  const openMemberClubSection = useCallback(() => {
+    if (!memberViewClub) return;
+    const name = encodeURIComponent(memberViewClub.name || '');
+    router.push(
+      `/athlete/dashboard?asMember=1&kind=club&id=${encodeURIComponent(memberViewClub.id)}&name=${name}`,
+    );
+  }, [memberViewClub, router]);
 
   const handleMyPageTabClick = useCallback(() => {
     clearEntityCompanyLoginSession();
@@ -834,19 +964,24 @@ function ClubWorkspaceShellInner({ children }: { children: React.ReactNode }) {
       : ownEntityWorkspace?.profileKind === 'group'
         ? 'group'
         : 'club';
-  const shopManagementPage = pathname.startsWith('/clubs/shop');
+  const isTacticalActionsPage = pathname === WHITEBOARD_PATH || Boolean(pathname?.startsWith(`${WHITEBOARD_PATH}/`));
+  const isCoachProfile = /^\/club\/coaches\/[^/]+$/.test(pathname ?? '') && pathname !== '/club/coaches/new';
+  const isCoachStaffProfile = Boolean(pathname?.startsWith('/club/staff/') && searchParams?.get('coachId'));
+  const compactTacticalLayout = isTacticalActionsPage || isCoachProfile || isCoachStaffProfile;
+  const shopManagementPage = Boolean(pathname?.startsWith('/clubs/shop'));
   const showEntityBanner = shellActiveTab !== 'my-page' && Boolean(bannerClub) && !shopManagementPage;
   const entityVisual = useEntityVisual(
     showEntityBanner ? bannerClub?.id : null,
     bannerClub?.description,
   );
 
-  if (isPublicReadOnlyView && !canUseMembersArchive) {
-    // Public Get-link / shared docs must render even before auth finishes (private window).
+  if (isStaffContactView || isSharedProfileView || isPublicDocumentsView || isClubJoinPublic) {
+    // QR member profile / staff contact / Get-link & shared documents / promocode join —
+    // bare page (no toolbars/sidebars), even when a club admin is logged in.
     return <main className="min-h-screen w-full bg-white">{children}</main>;
   }
 
-  if (loading || !user || !canUseMembersArchive) {
+  if (loading || !user || !canUseMembersArchive || waitingForMemberView) {
     return null;
   }
 
@@ -859,7 +994,7 @@ function ClubWorkspaceShellInner({ children }: { children: React.ReactNode }) {
       <ClubWorkspaceContext.Provider
         value={{
           activeTab: shellActiveTab,
-          selectedClubId,
+          selectedClubId: workspaceClubId,
           myPageNewsPanel,
           setMyPageNewsPanel,
           selectedMember,
@@ -876,7 +1011,7 @@ function ClubWorkspaceShellInner({ children }: { children: React.ReactNode }) {
     <ClubWorkspaceContext.Provider
       value={{
         activeTab: shellActiveTab,
-        selectedClubId,
+        selectedClubId: workspaceClubId,
         myPageNewsPanel,
         setMyPageNewsPanel,
         selectedMember,
@@ -946,21 +1081,32 @@ function ClubWorkspaceShellInner({ children }: { children: React.ReactNode }) {
           </div>
         )}
 
-        <div className="flex min-h-0 flex-1 gap-0 py-2 px-4">
+        <div
+          className={`flex min-h-0 flex-1 gap-0 py-2 ${
+            compactTacticalLayout ? 'px-0 sm:px-2 xl:px-4' : 'px-4'
+          }`}
+        >
           {showLeftSidebar && (
-            <aside className="w-80 flex-shrink-0 sticky top-0 self-start">
+            <aside className={`w-80 flex-shrink-0 sticky top-0 self-start ${compactTacticalLayout ? 'hidden xl:block' : ''}`}>
               <DarkSidebar
                 userType={
-                  onClubDashboard &&
-                  activeTab === 'my-entity' &&
-                  !canAccessClubWorkspace(user.userType)
-                    ? 'CLUB'
-                    : user.userType
+                  memberViewClub
+                    ? 'ATHLETE'
+                    : onClubDashboard &&
+                        activeTab === 'my-entity' &&
+                        !canAccessClubWorkspace(user.userType)
+                      ? 'CLUB'
+                      : user.userType
                 }
-                entities={formClubs}
-                selectedEntityId={selectedClubId}
+                entityTabLabel={memberViewClub ? 'My Club' : undefined}
+                memberOfEntity={
+                  memberViewClub ? { kind: 'club', id: memberViewClub.id } : null
+                }
+                entities={memberViewClub ? [memberViewClub] : formClubs}
+                selectedEntityId={memberViewClub ? memberViewClub.id : selectedClubId}
                 clubProfileLoaded={clubsLoaded}
                 clubMyClubTabVisible={
+                  Boolean(memberViewClub) ||
                   myClubTabVisible ||
                   clubDirectAccessLocked ||
                   archiveOnlyMembersAccess ||
@@ -968,10 +1114,10 @@ function ClubWorkspaceShellInner({ children }: { children: React.ReactNode }) {
                 }
                 hideMyPageTab={clubDirectAccessLocked || archiveOnlyMembersAccess}
                 onEntitySelect={handleClubSelect}
-                activeTab={activeTab}
+                activeTab={memberViewClub ? 'my-entity' : activeTab}
                 onTabChange={handleTabChange}
                 onMyPageClick={handleMyPageTabClick}
-                onMyClubClick={handleMyClubTabClick}
+                onMyClubClick={memberViewClub ? openMemberClubSection : handleMyClubTabClick}
                 onMyTeamClick={isTeamWorkspaceUser ? handleMyTeamClick : undefined}
                 onMyCoachingGroupClick={
                   ownEntityWorkspace?.profileKind === 'coach' ? handleOwnEntityTabClick : undefined
@@ -988,9 +1134,17 @@ function ClubWorkspaceShellInner({ children }: { children: React.ReactNode }) {
                 onIdentificationDevicesClick={() => goToDashboardPanel('identification-devices')}
                 onAccessOutcomeSettingsClick={() => goToDashboardPanel('outcome-settings')}
                 onSuggestMovesbookClick={() => goToDashboardPanel('suggest-movesbook')}
+                onClubCreditsClick={() => {
+                  const clubId = workspaceClubId || searchParams?.get('clubId') || '';
+                  router.push(
+                    clubId
+                      ? `/club/credits?clubId=${encodeURIComponent(clubId)}`
+                      : '/club/credits',
+                  );
+                }}
                 onClubChatClick={() => goToDashboardPanel('chat')}
                 onClubMessagesClick={() => {
-                  const clubId = selectedClubId || searchParams?.get('clubId') || '';
+                  const clubId = workspaceClubId || searchParams?.get('clubId') || '';
                   if (clubId) {
                     router.push(`/clubs/messages?clubId=${encodeURIComponent(clubId)}`);
                   } else {
@@ -1024,11 +1178,56 @@ function ClubWorkspaceShellInner({ children }: { children: React.ReactNode }) {
                 onMyPageOgpNewsClick={() => openMyPageNewsPanel('ogp-news')}
                 onCreateClubClick={openCreateClubFlow}
                 creatableCompaniesQuota={creatableCompaniesQuota}
+                onRegistrationInfoClick={() => {
+                  setShowChatPanel(false);
+                  setChatAudience(null);
+                  setMyPageNewsPanel(null);
+                  setShowStaffFeedbacks(false);
+                  setShowClubStaffMessages(false);
+                  setOrgFeedbackScope(null);
+                  setActiveTab('my-page');
+                  setShowPersonalSettings(false);
+                  openMemberInfoPanel('registration-info');
+                }}
+                onContactActivitiesClick={() => {
+                  setShowChatPanel(false);
+                  setChatAudience(null);
+                  setMyPageNewsPanel(null);
+                  setShowStaffFeedbacks(false);
+                  setShowClubStaffMessages(false);
+                  setOrgFeedbackScope(null);
+                  setActiveTab('my-page');
+                  setShowPersonalSettings(false);
+                  openMemberInfoPanel('contact-activities');
+                }}
+                onAlertPostedClick={() => {
+                  setShowChatPanel(false);
+                  setChatAudience(null);
+                  setMyPageNewsPanel(null);
+                  setShowStaffFeedbacks(false);
+                  setShowClubStaffMessages(false);
+                  setOrgFeedbackScope(null);
+                  setActiveTab('my-page');
+                  setShowPersonalSettings(false);
+                  openMemberInfoPanel('alert-posted');
+                }}
+                onCoachNotesClick={() => {
+                  setShowChatPanel(false);
+                  setChatAudience(null);
+                  setMyPageNewsPanel(null);
+                  setShowStaffFeedbacks(false);
+                  setShowClubStaffMessages(false);
+                  setOrgFeedbackScope(null);
+                  setActiveTab('my-page');
+                  setShowPersonalSettings(false);
+                  openMemberInfoPanel('coach-notes');
+                }}
                 onMyFeedbacksStaffClick={() => {
                   setShowPersonalSettings(false);
                   setShowChatPanel(false);
                   setChatAudience(null);
                   setMyPageNewsPanel(null);
+                  closeMemberInfoPanel();
                   setActiveTab('my-page');
                   setOrgFeedbackScope(null);
                   setShowClubStaffMessages(false);
@@ -1039,6 +1238,7 @@ function ClubWorkspaceShellInner({ children }: { children: React.ReactNode }) {
                   setShowChatPanel(false);
                   setChatAudience(null);
                   setMyPageNewsPanel(null);
+                  closeMemberInfoPanel();
                   setShowStaffFeedbacks(false);
                   setShowClubStaffMessages(false);
                   setOrgFeedbackScope(scope);
@@ -1051,15 +1251,24 @@ function ClubWorkspaceShellInner({ children }: { children: React.ReactNode }) {
             data-mood-music-frame
             className={`flex min-h-0 min-w-0 flex-1 flex-col ${
               chatFillsViewport ? 'overflow-hidden' : 'overflow-y-auto'
-            } ${showPersonalSettings ? '' : 'px-4'}`}
+            } ${
+              showPersonalSettings ? '' : compactTacticalLayout ? 'px-0 sm:px-2 xl:px-4' : 'px-4'
+            }`}
           >
             {!showPersonalSettings && (
-              <div className="shrink-0">
+              <div className="w-full shrink-0">
                 <TopBar onChatPanelClick={handleChatPanelClick} />
               </div>
             )}
             {showPersonalSettings ? (
               <PersonalSettingsPanel user={user} />
+            ) : memberInfoPanel && user?.id ? (
+              <MemberInfoMyPageCenter
+                panel={memberInfoPanel}
+                userId={user.id}
+                clubs={membershipClubs}
+                onClose={closeMemberInfoPanel}
+              />
             ) : showStaffFeedbacks ? (
               <MyStaffFeedbacksPanel onClose={() => setShowStaffFeedbacks(false)} />
             ) : showClubStaffMessages ? (
@@ -1108,26 +1317,30 @@ function ClubWorkspaceShellInner({ children }: { children: React.ReactNode }) {
           </main>
 
           {!showPersonalSettings && showRightSidebar && (
-            chatPeerInfoUserId ? (
-              <div className="w-80 flex-shrink-0 print:hidden">
-                <div className="bg-white rounded-lg shadow-sm border h-full min-h-0 flex flex-col overflow-y-auto">
-                  <ChatPeerInfoSidebar
-                    userId={chatPeerInfoUserId}
-                    onClose={() => setChatPeerInfoUserId(null)}
-                  />
+            <div className={compactTacticalLayout ? 'hidden xl:contents' : 'contents'}>
+              {chatPeerInfoUserId ? (
+                <div className="w-80 flex-shrink-0 print:hidden">
+                  <div className="bg-white rounded-lg shadow-sm border h-full min-h-0 flex flex-col overflow-y-auto">
+                    <ChatPeerInfoSidebar
+                      userId={chatPeerInfoUserId}
+                      onClose={() => setChatPeerInfoUserId(null)}
+                    />
+                  </div>
                 </div>
-              </div>
-            ) : (
-              <RightSidebar
-                context={shellActiveTab === 'my-entity' ? 'my-club' : 'my-page'}
-                activeTab={shellActiveTab}
-                onAddMember={() => undefined}
-                onNavigateToSettings={openPersonalSettings}
-                isClubAccount
-                athleteMyPageRightSidebar={shellActiveTab === 'my-page'}
-                athleteMyClubRightSidebar={shellActiveTab === 'my-entity'}
-              />
-            )
+              ) : (
+                <RightSidebar
+                  context={shellActiveTab === 'my-entity' ? 'my-club' : 'my-page'}
+                  activeTab={shellActiveTab}
+                  onAddMember={() => undefined}
+                  onNavigateToSettings={openPersonalSettings}
+                  isClubAccount={!memberViewClub}
+                  athleteMyPageRightSidebar={shellActiveTab === 'my-page'}
+                  athleteMyClubRightSidebar={shellActiveTab === 'my-entity'}
+                  clubId={workspaceClubId ?? formClubs[0]?.id ?? null}
+                  orgKind={isTeamWorkspaceUser ? 'team' : 'club'}
+                />
+              )}
+            </div>
           )}
         </div>
       </div>

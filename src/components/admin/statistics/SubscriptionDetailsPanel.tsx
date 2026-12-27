@@ -110,6 +110,7 @@ function KindTable({
   grandUsers,
   grandIncome,
   excluded,
+  onToggleExclude,
 }: {
   kind: StatsDetailKind;
   title: string;
@@ -118,6 +119,7 @@ function KindTable({
   grandUsers: number;
   grandIncome: number;
   excluded: boolean;
+  onToggleExclude?: (kind: StatsDetailKind) => void;
 }) {
   const color = useKindColor()(kind);
   const usersTotal = row.newCount + row.renewCount;
@@ -128,6 +130,7 @@ function KindTable({
   /** Empty cell when there is nothing to share (as in the specification), not "0". */
   const share = (part: number, whole: number) => (whole > 0 ? percent(part, whole) : '');
   const gen = (part: number, whole: number) => (excluded ? '—' : share(part, whole));
+  const canExclude = STATS_EXCLUDABLE_KINDS.includes(kind) && Boolean(onToggleExclude);
 
   const bodyRows: ReactNode[] = [
     <tr key="u%">
@@ -175,7 +178,28 @@ function KindTable({
             className={`${HEAD_H} border border-gray-300 px-1 text-center text-sm font-bold`}
             style={{ background: color, color: text }}
           >
-            {title}
+            {canExclude ? (
+              <span className="flex items-center justify-between gap-1 px-0.5">
+                <label
+                  className="flex shrink-0 cursor-pointer items-center gap-1 text-[11px] font-semibold leading-none"
+                  style={{ color: text }}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <input
+                    type="checkbox"
+                    checked={excluded}
+                    onChange={() => onToggleExclude?.(kind)}
+                    className="h-3 w-3 shrink-0 accent-white"
+                    aria-label={`Exclude ${title} from % and Total`}
+                  />
+                  Exclude
+                </label>
+                <span className="min-w-0 flex-1 truncate text-center">{title}</span>
+                <span className="w-[4.5rem] shrink-0" aria-hidden />
+              </span>
+            ) : (
+              title
+            )}
           </th>
         </tr>
         <tr className="text-xs font-semibold">
@@ -191,7 +215,15 @@ function KindTable({
   );
 }
 
-function DetailsTable({ details, excluded }: { details: Details; excluded: StatsDetailKind[] }) {
+function DetailsTable({
+  details,
+  excluded,
+  onToggleExclude,
+}: {
+  details: Details;
+  excluded: StatsDetailKind[];
+  onToggleExclude: (kind: StatsDetailKind) => void;
+}) {
   const included = STATS_DETAIL_KINDS.filter((k) => !excluded.includes(k));
   const grandUsers = included.reduce((s, k) => s + details[k].newCount + details[k].renewCount, 0);
   const grandIncome = included.reduce(
@@ -220,6 +252,7 @@ function DetailsTable({ details, excluded }: { details: Details; excluded: Stats
                   grandUsers={grandUsers}
                   grandIncome={grandIncome}
                   excluded={excluded.includes(b.kind)}
+                  onToggleExclude={onToggleExclude}
                 />
               </div>
             ))}
@@ -388,7 +421,9 @@ export default function SubscriptionDetailsPanel({
 }: Props & { view?: 'all' | 'table' | 'pies' }) {
   return (
     <div className="mb-4 space-y-4">
-      {view !== 'pies' ? <DetailsTable details={details} excluded={excluded} /> : null}
+      {view !== 'pies' ? (
+        <DetailsTable details={details} excluded={excluded} onToggleExclude={onToggleExclude} />
+      ) : null}
       {view !== 'table' ? (
         <DetailsPies details={details} excluded={excluded} onToggleExclude={onToggleExclude} />
       ) : null}

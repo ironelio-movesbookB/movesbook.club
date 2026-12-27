@@ -11,7 +11,8 @@ export async function GET(
     const token = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '') ?? '';
     const decoded = token ? verifyToken(token) : null;
     const viewerUserId = decoded?.userId ? String(decoded.userId) : null;
-    const shop = await getPublicShop(slug, viewerUserId);
+    const sector = request.nextUrl.searchParams.get('sector');
+    const shop = await getPublicShop(slug, viewerUserId, sector);
     if (!shop) return NextResponse.json({ error: 'Shop not found.' }, { status: 404 });
     return NextResponse.json(shop);
   } catch (error) {

@@ -2,6 +2,8 @@ import type { TeamProfileSections } from '@/lib/team/teamProfileTypes';
 
 export type ClubDescriptionMeta = {
   createdViaForm?: boolean;
+  /** Owner hid/removed this company from My Companies (frees creatable quota). */
+  removedFromMyCompanies?: boolean;
   /** ISO date (YYYY-MM-DD) — current network subscription start for this club. */
   subscriptionStart?: string;
   /** ISO date (YYYY-MM-DD) — network subscription end for this club. */
@@ -54,6 +56,9 @@ export type ClubDescriptionMeta = {
    */
   documentsFolder?: {
     pageShared?: boolean;
+    pageSharedByCategory?: Partial<
+      Record<'management' | 'training' | 'nutrition' | 'social', boolean>
+    >;
     builtinVisible?: {
       rules?: boolean;
       privacyPolicy?: boolean;
@@ -62,6 +67,7 @@ export type ClubDescriptionMeta = {
       id: string;
       title: string;
       type?: 'html' | 'pdf' | 'generated';
+      category?: 'management' | 'training' | 'nutrition' | 'social';
       contentHtml?: string;
       filePath?: string;
       fileName?: string;
@@ -69,6 +75,14 @@ export type ClubDescriptionMeta = {
       sourceKeys?: string[];
       createdAt?: string;
       updatedAt?: string;
+    }>;
+    aiInstructions?: Array<{
+      id: string;
+      category?: 'management' | 'training' | 'nutrition' | 'social';
+      documentIds: string[];
+      documentTitles?: string[];
+      instruction: string;
+      createdAt?: string;
     }>;
   };
   /** Up to 5 payment method ids shown by default on payment forms. */
@@ -195,6 +209,7 @@ export function isClubCreatedFromForm(club: {
   description?: string | null;
 }): boolean {
   const meta = parseClubDescriptionMeta(club.description);
+  if (meta.removedFromMyCompanies === true) return false;
   if (meta.createdViaForm === true) return true;
   return Boolean(meta.username?.trim() || meta.directAccess?.trim());
 }

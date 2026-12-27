@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { CheckCircle2, Loader2 } from 'lucide-react';
 import CoachFields, { validateCoachInput } from '@/components/club/coaches/CoachFields';
@@ -29,6 +29,34 @@ function readStoredUser(): StoredUser | null {
 
 const isCoachUser = (user: StoredUser | null) => String(user?.userType || '').toUpperCase() === 'COACH';
 
+const ACCOUNT_PROFILE_KEYS = [
+  'surname',
+  'firstName',
+  'taxCode',
+  'email',
+  'phone',
+  'birthDate',
+  'membershipNumber',
+  'iban',
+  'address',
+  'city',
+  'province',
+  'zip',
+  'birthCountry',
+  'birthCity',
+  'birthProvince',
+] as const;
+
+/** Copy account values into the form. Empty account fields leave whatever the coach already typed. */
+function mergeAccountProfile(current: ClubCoachInput, profile: Partial<ClubCoachInput>): ClubCoachInput {
+  const next = { ...current };
+  for (const key of ACCOUNT_PROFILE_KEYS) {
+    const incoming = profile[key];
+    if (typeof incoming === 'string' && incoming.trim()) next[key] = incoming;
+  }
+  return next;
+}
+
 function CoachRegisteringContent() {
   const searchParams = useSearchParams();
   const societyId = searchParams?.get('society') ?? '';
@@ -45,13 +73,94 @@ function CoachRegisteringContent() {
   const [profile, setProfile] = useState<ClubCoachInput>({ ...EMPTY_CLUB_COACH_INPUT });
 
   const [saving, setSaving] = useState(false);
+  const [verifying, setVerifying] = useState(false);
+  const [verified, setVerified] = useState(false);
+  const [profileLoading, setProfileLoading] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState(false);
+  const loadedCoachId = useRef<string | null>(null);
+
+  const applyVerifiedProfile = (user: StoredUser, profile: Partial<ClubCoachInput>) => {
+    setCoachUser(user);
+    setOtherUser(null);
+    setVerified(true);
+    loadedCoachId.current = user.id || user.username || user.email || 'coach';
+    setProfile((current) => mergeAccountProfile(current, profile));
+  };
+
+  const loadVerifiedProfile = async (token: string) => {
+    const res = await fetch('/api/public/coach-registering/verify', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.user || !data.profile) {
+      throw new Error(data.error || 'Could not access your coach account');
+    }
+    applyVerifiedProfile(data.user as StoredUser, data.profile as Partial<ClubCoachInput>);
+  };
+
+  const syncCoachSession = async () => {
+    const stored = readStoredUser();
+    const token = localStorage.getItem('token');
+    if (!stored || !token) {
+      if (loadedCoachId.current) {
+        loadedCoachId.current = null;
+        setVerified(false);
+        setProfile({ ...EMPTY_CLUB_COACH_INPUT });
+      }
+      setCoachUser(null);
+      setOtherUser(null);
+      setProfileLoading(false);
+      return;
+    }
+    if (!isCoachUser(stored)) {
+      loadedCoachId.current = null;
+      setCoachUser(null);
+      setOtherUser(stored);
+      setVerified(false);
+      setProfileLoading(false);
+      return;
+    }
+    setOtherUser(null);
+    setCoachUser(stored);
+    const coachKey = stored.id || stored.username || stored.email || 'coach';
+    if (loadedCoachId.current === coachKey) return;
+    setProfileLoading(true);
+    try {
+      await loadVerifiedProfile(token);
+      setError('');
+    } catch (err) {
+      loadedCoachId.current = null;
+      setVerified(false);
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Could not load your coach account data. You can still complete the form.',
+      );
+    } finally {
+      setProfileLoading(false);
+    }
+  };
 
   useEffect(() => {
-    const stored = readStoredUser();
-    setCoachUser(isCoachUser(stored) ? stored : null);
-    setOtherUser(stored && !isCoachUser(stored) ? stored : null);
+    void syncCoachSession();
+    const onStorage = (event: StorageEvent) => {
+      if (!event.key || event.key === 'token' || event.key === 'user') void syncCoachSession();
+    };
+    const onFocus = () => void syncCoachSession();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void syncCoachSession();
+    };
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+    // Read the coach session already stored in this browser, including a login made in another tab.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -77,8 +186,12 @@ function CoachRegisteringContent() {
 
   const ensureCoachToken = async (): Promise<string> => {
     const existing = localStorage.getItem('token');
-    if (coachUser && existing) return existing;
     const stored = readStoredUser();
+    if (stored && isCoachUser(stored) && existing) {
+      setCoachUser(stored);
+      setOtherUser(null);
+      return existing;
+    }
     if (stored && !isCoachUser(stored)) {
       throw new Error('Only coach accounts can register with this link. Log out first, then open the link again.');
     }
@@ -116,9 +229,38 @@ function CoachRegisteringContent() {
     return data.token as string;
   };
 
+  const verifyIdentity = async () => {
+    if (!account.identifier.trim() || !account.password) {
+      setError('Enter your username or email and password');
+      return;
+    }
+    setVerifying(true);
+    setError('');
+    try {
+      const res = await fetch('/api/public/coach-registering/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifier: account.identifier, password: account.password }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.token || !data.user || !data.profile) {
+        throw new Error(data.error || 'Could not access your coach account');
+      }
+      localStorage.setItem('token', data.token);
+      localStorage.setItem('user', JSON.stringify(data.user));
+      applyVerifiedProfile(data.user as StoredUser, data.profile as Partial<ClubCoachInput>);
+    } catch (err) {
+      setVerified(false);
+      setError(err instanceof Error ? err.message : 'Could not access your coach account');
+    } finally {
+      setVerifying(false);
+    }
+  };
+
   const validateAccount = (): string | null => {
     if (coachUser) return null;
     if (mode === 'login') {
+      if (!verified) return 'Verify your identity first';
       if (!account.identifier.trim() || !account.password) return 'Enter your username or email and password';
       return null;
     }
@@ -162,7 +304,11 @@ function CoachRegisteringContent() {
   const signOut = () => {
     localStorage.removeItem('token');
     localStorage.removeItem('user');
+    loadedCoachId.current = null;
     setCoachUser(null);
+    setVerified(false);
+    setProfileLoading(false);
+    setProfile({ ...EMPTY_CLUB_COACH_INPUT });
   };
 
   if (loading) {
@@ -254,7 +400,11 @@ function CoachRegisteringContent() {
                 Use another account
               </button>
             </div>
-          ) : (
+          ) : null}
+          {coachUser && profileLoading ? (
+            <p className="mt-2 text-sm text-gray-600">Loading your account data…</p>
+          ) : null}
+          {coachUser ? null : (
             <>
               <div className="mb-3 flex gap-2 text-sm">
                 {(['register', 'login'] as AccountMode[]).map((m) => (
@@ -317,33 +467,58 @@ function CoachRegisteringContent() {
                   </label>
                 </div>
               ) : (
-                <div className="grid gap-3 sm:grid-cols-2">
+                <div className="grid items-end gap-3 sm:grid-cols-[1fr_1fr_auto]">
                   <label className="text-sm">
-                    <span className="mb-1 block text-gray-700">Username or email*</span>
+                    <span className="mb-1 block text-gray-700">Username or email</span>
                     <input
                       className={inputClass}
                       value={account.identifier}
-                      onChange={(e) => setAccount({ ...account, identifier: e.target.value })}
+                      onChange={(e) => {
+                        setVerified(false);
+                        setAccount({ ...account, identifier: e.target.value });
+                      }}
                       autoComplete="username"
                     />
                   </label>
                   <label className="text-sm">
-                    <span className="mb-1 block text-gray-700">Password*</span>
+                    <span className="mb-1 block text-gray-700">Password</span>
                     <input
                       type="password"
                       className={inputClass}
                       value={account.password}
-                      onChange={(e) => setAccount({ ...account, password: e.target.value })}
+                      onChange={(e) => {
+                        setVerified(false);
+                        setAccount({ ...account, password: e.target.value });
+                      }}
                       autoComplete="current-password"
                     />
                   </label>
+                  <button
+                    type="button"
+                    onClick={() => void verifyIdentity()}
+                    disabled={verifying || saving}
+                    className="inline-flex h-[38px] items-center justify-center rounded border border-teal-700 px-4 text-sm font-semibold text-teal-800 hover:bg-teal-50 disabled:opacity-60"
+                  >
+                    {verifying ? 'Verifying…' : 'Verify identity'}
+                  </button>
                 </div>
               )}
             </>
           )}
         </section>
 
-        <CoachFields value={profile} onChange={(patch) => setProfile((p) => ({ ...p, ...patch }))} disabled={saving} />
+        <CoachFields
+          value={profile}
+          onChange={(patch) => setProfile((p) => ({ ...p, ...patch }))}
+          disabled={saving}
+          hideEmail
+        />
+
+        {verified && !error ? (
+          <div className="rounded border border-teal-200 bg-teal-50 px-3 py-2 text-sm text-teal-900">
+            Identity verified. Check the data and send the registration.
+          </div>
+        ) : null}
 
         {error && <div className="rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
 

@@ -1,7 +1,60 @@
 import type { PcuAlertDisplayPayload, PcuAlertTrigger } from '@/lib/admin/userPcuAlertMsg';
+import {
+  getEntityCompanyLoginSession,
+  getEntityDirectAccessLock,
+} from '@/lib/entity/entityDirectAccessSession';
 import { isClubAccountUserType } from '@/utils/dashboardRouting';
 
 export const PENDING_PCU_ALERT_KEY = 'pendingPcuAlert';
+const PCU_ALERT_SHOWN_PREFIX = 'pcuAlertShown:';
+
+/**
+ * Active company for entity-scoped Alert msg (login/logout).
+ * Prefers company/direct-access session, then selectedClub / selectedTeam.
+ */
+export function getActivePcuEntityId(): string | null {
+  if (typeof window === 'undefined') return null;
+  const company = getEntityCompanyLoginSession();
+  if (company?.entityId?.trim()) return company.entityId.trim();
+  const lock = getEntityDirectAccessLock();
+  if (lock?.entityId?.trim()) return lock.entityId.trim();
+  try {
+    const club = localStorage.getItem('selectedClub')?.trim();
+    if (club) return club;
+    const team = localStorage.getItem('selectedTeam')?.trim();
+    if (team) return team;
+    const coaching = localStorage.getItem('selectedCoachingGroup')?.trim();
+    if (coaching) return coaching;
+    const group = localStorage.getItem('selectedGroup')?.trim();
+    if (group) return group;
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+
+/** Avoid re-showing the same entity login alert repeatedly in one browser tab session. */
+export function markPcuLoginAlertShown(entityId: string): void {
+  if (typeof window === 'undefined') return;
+  const id = entityId.trim();
+  if (!id) return;
+  try {
+    sessionStorage.setItem(`${PCU_ALERT_SHOWN_PREFIX}${id}`, '1');
+  } catch {
+    /* ignore */
+  }
+}
+
+export function wasPcuLoginAlertShown(entityId: string): boolean {
+  if (typeof window === 'undefined') return false;
+  const id = entityId.trim();
+  if (!id) return false;
+  try {
+    return sessionStorage.getItem(`${PCU_ALERT_SHOWN_PREFIX}${id}`) === '1';
+  } catch {
+    return false;
+  }
+}
 
 function hasPcuAlertContent(alert: PcuAlertDisplayPayload | undefined | null): boolean {
   return Boolean(alert?.bodyHtml?.trim() || alert?.title?.trim());

@@ -15,6 +15,7 @@ import {
 import RichTextEditor from '@/components/shared/RichTextEditor';
 import SubscriptionSystemDashboardHeader from './SubscriptionSystemDashboardHeader';
 import MovesbookLanguageGrid from './MovesbookLanguageGrid';
+import { PackageSeparatorIconPicker } from '@/components/admin/subscriptions/PackageSeparatorIconPicker';
 
 type PackageEditPanelProps = {
   initialData: PackageItemEditData;
@@ -100,7 +101,11 @@ export default function PackageEditPanel({ initialData }: PackageEditPanelProps)
 
         <div className="border border-gray-300 mb-4 max-w-5xl mx-auto">
           <div className="bg-[#5bc0de] text-white px-4 py-2 font-bold text-sm">Package Info</div>
-          <div className="p-4 grid grid-cols-1 lg:grid-cols-[1fr_280px] gap-6">
+          <div
+            className={`p-4 grid grid-cols-1 gap-6 ${
+              data.item.kind === 'separator' ? '' : 'lg:grid-cols-[1fr_280px]'
+            }`}
+          >
             <div className="space-y-4">
               <MovesbookLanguageGrid activeLang={editLang} onChange={setEditLang} />
 
@@ -134,33 +139,30 @@ export default function PackageEditPanel({ initialData }: PackageEditPanelProps)
               </div>
 
               {data.item.kind === 'separator' ? (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block text-sm text-gray-700">Icon</label>
-                    <input
-                      type="text"
-                      value={data.item.icon}
-                      onChange={(e) => updateItem({ icon: e.target.value })}
-                      className="w-full border border-gray-300 bg-white px-3 py-1.5 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-sm text-gray-700">Title color</label>
-                    <input
-                      type="color"
-                      value={data.item.titleColor || '#111111'}
-                      onChange={(e) => updateItem({ titleColor: e.target.value })}
-                      className="h-9 w-full border border-gray-300 bg-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-sm text-gray-700">Background color</label>
-                    <input
-                      type="color"
-                      value={data.item.backgroundColor || '#e8e8e8'}
-                      onChange={(e) => updateItem({ backgroundColor: e.target.value })}
-                      className="h-9 w-full border border-gray-300 bg-white"
-                    />
+                <div className="space-y-3">
+                  <PackageSeparatorIconPicker
+                    value={data.item.icon ?? ''}
+                    onChange={(icon) => updateItem({ icon })}
+                  />
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-sm text-gray-700">Background color</label>
+                      <input
+                        type="color"
+                        value={data.item.backgroundColor || '#e8e8e8'}
+                        onChange={(e) => updateItem({ backgroundColor: e.target.value })}
+                        className="h-9 w-full border border-gray-300 bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-sm text-gray-700">Title color</label>
+                      <input
+                        type="color"
+                        value={data.item.titleColor || '#111111'}
+                        onChange={(e) => updateItem({ titleColor: e.target.value })}
+                        className="h-9 w-full border border-gray-300 bg-white"
+                      />
+                    </div>
                   </div>
                 </div>
               ) : (
@@ -202,14 +204,65 @@ export default function PackageEditPanel({ initialData }: PackageEditPanelProps)
                       type="radio"
                       name="status"
                       checked={!data.item.published}
-                      onChange={() => updateItem({ published: false })}
+                      onChange={() =>
+                        updateItem({
+                          published: false,
+                          publishDisplay: 'check',
+                        })
+                      }
                     />
                     Unpublish
                   </label>
                 </div>
+                {data.item.published && data.item.kind !== 'separator' ? (
+                  <div className="mt-3 flex flex-wrap items-center gap-4 rounded border border-gray-300 bg-gray-50 px-3 py-2">
+                    <label className="flex items-center gap-2 text-sm text-gray-700">
+                      <input
+                        type="radio"
+                        name="publish-display"
+                        checked={(data.item.publishDisplay ?? 'check') === 'check'}
+                        onChange={() => updateItem({ publishDisplay: 'check' })}
+                      />
+                      Checked
+                    </label>
+                    <label className="flex items-center gap-2 text-sm text-gray-700">
+                      <input
+                        type="radio"
+                        name="publish-display"
+                        checked={data.item.publishDisplay === 'text'}
+                        onChange={() =>
+                          updateItem({
+                            publishDisplay: 'text',
+                            publishDisplayText: data.item.publishDisplayText || '',
+                          })
+                        }
+                      />
+                      <input
+                        type="text"
+                        value={data.item.publishDisplayText ?? ''}
+                        onChange={(e) =>
+                          updateItem({
+                            publishDisplay: 'text',
+                            publishDisplayText: e.target.value.slice(0, 24),
+                          })
+                        }
+                        onFocus={() => updateItem({ publishDisplay: 'text' })}
+                        placeholder="<short text>"
+                        maxLength={24}
+                        className="w-28 border border-gray-400 bg-white px-2 py-1 text-sm text-gray-900"
+                        aria-label="Number or short text to display"
+                      />
+                    </label>
+                    <span className="text-[11px] text-gray-500">
+                      If you select the text option, that number or short text is shown in Product
+                      Review instead of a checkmark.
+                    </span>
+                  </div>
+                ) : null}
               </div>
             </div>
 
+            {data.item.kind === 'separator' ? null : (
             <div className="space-y-4">
               {([0, 1, 2] as const).map((index) => (
                 <div key={index} className="text-center">
@@ -257,6 +310,7 @@ export default function PackageEditPanel({ initialData }: PackageEditPanelProps)
                 </div>
               ))}
             </div>
+            )}
           </div>
         </div>
 

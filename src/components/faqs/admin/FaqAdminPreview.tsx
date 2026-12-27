@@ -58,20 +58,34 @@ export default function FaqAdminPreview({ faqId, initialLang }: { faqId: string;
       <p className="mt-1 px-4 text-xs text-gray-500">
         Green: language shown · Red: has content · Empty: no content
       </p>
-      {t ? (
-        <dl className="grid grid-cols-[80px_minmax(0,1fr)] gap-x-2 gap-y-1 px-4 py-3">
-          <dt className="font-bold">Title:</dt>
-          <dd>{t.title}</dd>
-          <dt className="font-bold">sub-title:</dt>
-          <dd>{t.subtitle}</dd>
-          <dt className="font-bold">Content:</dt>
-          <dd>
-            <FaqHtml html={t.content} />
-          </dd>
-        </dl>
-      ) : (
-        <p className="px-4 py-3 text-gray-500">No content in this language.</p>
-      )}
+      {/* Fixed-height area: the whole FAQ is read by scrolling inside it (client request). */}
+      <div className="relative mx-2 my-2 rounded border-2 border-green-700">
+        <a
+          href={`/faqs/view/${encodeURIComponent(faqId)}?lang=${lang}`}
+          target="_blank"
+          rel="noopener noreferrer"
+          title="Open the whole FAQ in another page"
+          className="absolute right-6 top-2 z-10 rounded bg-white/90 px-2 py-0.5 text-sm text-blue-700 hover:underline"
+        >
+          Full page
+        </a>
+        <div className="h-[420px] overflow-y-auto overscroll-contain">
+          {t ? (
+            <dl className="grid grid-cols-[80px_minmax(0,1fr)] gap-x-2 gap-y-1 px-4 py-3 pr-24">
+              <dt className="font-bold">Title:</dt>
+              <dd>{t.title}</dd>
+              <dt className="font-bold">sub-title:</dt>
+              <dd>{t.subtitle}</dd>
+              <dt className="font-bold">Content:</dt>
+              <dd>
+                <FaqHtml html={t.content} />
+              </dd>
+            </dl>
+          ) : (
+            <p className="px-4 py-3 text-gray-500">No content in this language.</p>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

@@ -25,9 +25,42 @@ import { createProcedureClient, type ProcedureRecordView } from '@/lib/club/proc
 import { procedurePaymentHref } from '@/lib/procedures/registry';
 import type { ProcedureTypeCode } from '@/lib/procedures/types';
 import { formatDate, formatEuro } from '@/lib/club/servicePurchasesClient';
+import { resolvePublicImageUrl } from '@/lib/profileImageUrl';
 import type { Column, Member } from '@/types/clubTable';
 
 const PAGE_SIZE = 25;
+
+function MemberPicture({ name, src }: { name: string; src: string | null }) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-teal-100 text-sm font-semibold text-teal-800">
+      {src && !failed ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={src} alt="" className="h-full w-full object-cover" onError={() => setFailed(true)} />
+      ) : (
+        name.trim().charAt(0).toUpperCase() || '?'
+      )}
+    </span>
+  );
+}
+
+function nameColumn(photoMode: 'with' | 'without'): Column {
+  return {
+    key: 'name',
+    header: 'Full Name',
+    render: (value, row) => (
+      <span className="inline-flex items-center gap-2">
+        {photoMode === 'with' ? (
+          <MemberPicture
+            name={String(value ?? '')}
+            src={resolvePublicImageUrl(typeof row.image === 'string' ? row.image : null)}
+          />
+        ) : null}
+        <span>{String(value ?? '-')}</span>
+      </span>
+    ),
+  };
+}
 
 /** A deadline row carries the installment id, so payment/edit/delete need the record behind it. */
 function recordIdOf(row: Member): string | undefined {
@@ -49,51 +82,55 @@ function formatDeadlineWhen(
   return `${day} · ${time}`;
 }
 
-const recordColumns: Column[] = [
-  { key: 'name', header: 'Full Name' },
-  { key: 'typology', header: 'Typology' },
-  { key: 'service', header: 'Detail' },
-  { key: 'insertDate', header: 'Date', render: (v) => formatDate(v) },
-  {
-    key: 'expirationDate',
-    header: 'Expiration Date',
-    render: (v) => formatDate(v),
-  },
-  { key: 'value', header: 'Cost', render: (v) => formatEuro(v) },
-  { key: 'paid', header: 'Paid', render: (v) => formatEuro(v) },
-  { key: 'rest', header: 'Rest', render: (v) => formatEuro(v) },
-  { key: 'dateEnd', header: 'Last payment', render: (v) => formatDate(v) },
-  { key: 'casual', header: 'Notes' },
-  { key: 'operator', header: 'Operator' },
-  { key: 'edit', header: 'Edit', sortable: false },
-  { key: 'delete', header: 'Delete', sortable: false },
-];
+function buildRecordColumns(photoMode: 'with' | 'without'): Column[] {
+  return [
+    nameColumn(photoMode),
+    { key: 'typology', header: 'Typology' },
+    { key: 'service', header: 'Detail' },
+    { key: 'insertDate', header: 'Date', render: (v) => formatDate(v) },
+    {
+      key: 'expirationDate',
+      header: 'Expiration Date',
+      render: (v) => formatDate(v),
+    },
+    { key: 'value', header: 'Cost', render: (v) => formatEuro(v) },
+    { key: 'paid', header: 'Paid', render: (v) => formatEuro(v) },
+    { key: 'rest', header: 'Rest', render: (v) => formatEuro(v) },
+    { key: 'dateEnd', header: 'Last payment', render: (v) => formatDate(v) },
+    { key: 'casual', header: 'Notes' },
+    { key: 'operator', header: 'Operator' },
+    { key: 'edit', header: 'Edit', sortable: false },
+    { key: 'delete', header: 'Delete', sortable: false },
+  ];
+}
 
-const everyDeadlineColumns: Column[] = [
-  { key: 'name', header: 'Full Name' },
-  { key: 'typology', header: 'Typology' },
-  {
-    key: 'service',
-    header: 'Detail',
-    render: (v, row) =>
-      row.course ? `${row.course}-${String(v ?? '')}` : String(v ?? '-'),
-  },
-  { key: 'deadlineNo', header: 'Deadline' },
-  { key: 'insertDate', header: 'Date', render: (v) => formatDate(v) },
-  {
-    key: 'expirationDate',
-    header: 'Expiration Date',
-    render: (v, row) => formatDeadlineWhen(v, row.expireAt),
-  },
-  { key: 'value', header: 'Cost', render: (v) => formatEuro(v) },
-  { key: 'paid', header: 'Paid', render: (v) => formatEuro(v) },
-  { key: 'rest', header: 'Rest', render: (v) => formatEuro(v) },
-  { key: 'dateEnd', header: 'Last payment', render: (v) => formatDate(v) },
-  { key: 'casual', header: 'Notes' },
-  { key: 'operator', header: 'Operator' },
-  { key: 'edit', header: 'Edit', sortable: false },
-  { key: 'delete', header: 'Delete', sortable: false },
-];
+function buildEveryDeadlineColumns(photoMode: 'with' | 'without'): Column[] {
+  return [
+    nameColumn(photoMode),
+    { key: 'typology', header: 'Typology' },
+    {
+      key: 'service',
+      header: 'Detail',
+      render: (v, row) =>
+        row.course ? `${row.course}-${String(v ?? '')}` : String(v ?? '-'),
+    },
+    { key: 'deadlineNo', header: 'Deadline' },
+    { key: 'insertDate', header: 'Date', render: (v) => formatDate(v) },
+    {
+      key: 'expirationDate',
+      header: 'Expiration Date',
+      render: (v, row) => formatDeadlineWhen(v, row.expireAt),
+    },
+    { key: 'value', header: 'Cost', render: (v) => formatEuro(v) },
+    { key: 'paid', header: 'Paid', render: (v) => formatEuro(v) },
+    { key: 'rest', header: 'Rest', render: (v) => formatEuro(v) },
+    { key: 'dateEnd', header: 'Last payment', render: (v) => formatDate(v) },
+    { key: 'casual', header: 'Notes' },
+    { key: 'operator', header: 'Operator' },
+    { key: 'edit', header: 'Edit', sortable: false },
+    { key: 'delete', header: 'Delete', sortable: false },
+  ];
+}
 
 /** Same member + open rest — deadlines of different typologies can be paid together. */
 function sameMemberAndOpenRest(rows: Member[]): boolean {
@@ -183,7 +220,13 @@ function ArchiveDeadlinesPageInner() {
   const [total, setTotal] = useState(0);
   const [displayAlsoPaid, setDisplayAlsoPaid] = useState(false);
   const [displayEveryDeadline, setDisplayEveryDeadline] = useState(false);
+  const [photoMode, setPhotoMode] = useState<'with' | 'without'>('without');
   const [refreshKey, setRefreshKey] = useState(0);
+  const recordColumns = useMemo(() => buildRecordColumns(photoMode), [photoMode]);
+  const everyDeadlineColumns = useMemo(
+    () => buildEveryDeadlineColumns(photoMode),
+    [photoMode],
+  );
   const [editTarget, setEditTarget] = useState<{
     code: ProcedureTypeCode;
     record: ProcedureRecordView;
@@ -538,6 +581,8 @@ function ArchiveDeadlinesPageInner() {
         dateRangeError={filters.dateRangeError}
         selectedCount={checkedIds.size}
         onDeleteSelected={() => requestPassword(deleteSelected)}
+        photoMode={photoMode}
+        onPhotoModeChange={setPhotoMode}
         pagination={
           <ProcedurePagination
             page={page}
@@ -566,6 +611,25 @@ function ArchiveDeadlinesPageInner() {
             setSelectionError(
               'Payment is not possible because this deadline is already paid.',
             );
+            return;
+          }
+          if (row.procedureType === 'sponsor_advertising') {
+            const sponsorId = String((row as { sponsorId?: string }).sponsorId || '');
+            const paymentId = String(
+              (row as { sponsorPaymentId?: string }).sponsorPaymentId || '',
+            );
+            if (sponsorId && paymentId) {
+              router.push(
+                `/clubs/marketing/sponsors/${encodeURIComponent(sponsorId)}/payment/${encodeURIComponent(paymentId)}`,
+              );
+            } else if (sponsorId) {
+              const qs = paymentId ? `?pay=${encodeURIComponent(paymentId)}` : '';
+              router.push(`/clubs/marketing/sponsors/${encodeURIComponent(sponsorId)}${qs}`);
+            }
+            return;
+          }
+          if (row.procedureType === 'adv_space_purchase') {
+            router.push('/clubs/expense_dead_line');
             return;
           }
           const href = paymentHref(row.procedureType, recordIdOf(row));

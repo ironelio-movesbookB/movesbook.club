@@ -45,7 +45,30 @@ export const BILLING_INVOICE_DIRECTIONS = [
 
 export type BillingInvoiceDirection = (typeof BILLING_INVOICE_DIRECTIONS)[number]['value'];
 
-export const BILLING_VAT_RATES = [0, 4, 5, 10, 22] as const;
+/** List filter: one direction or both. */
+export const BILLING_INVOICE_TYPE_FILTERS = [
+  { value: 'outgoing', label: 'Issued' },
+  { value: 'incoming', label: 'Received' },
+  { value: 'all', label: 'Issued and Received' },
+] as const;
+
+export type BillingInvoiceTypeFilter = (typeof BILLING_INVOICE_TYPE_FILTERS)[number]['value'];
+
+/** Default: Issued = dark green, Received = blue. Swapped flips them. */
+export const BILLING_DIRECTION_COLOR_DEFAULT = {
+  outgoing: '#065f46', // dark green
+  incoming: '#1d4ed8', // blue
+} as const;
+
+export const BILLING_INVOICE_COLORS_SWAPPED_KEY = 'billingInvoiceDirectionColorsSwapped';
+
+/** VAT / Aliquote % options. Default for Italy clubs & teams is 22%. */
+export const BILLING_VAT_RATES = [
+  2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 27, 28, 29,
+  30,
+] as const;
+
+export const BILLING_VAT_RATE_DEFAULT_ITALY = 22;
 
 export const BILLING_PAYMENT_METHODS = [
   'Cash',
@@ -170,7 +193,7 @@ export const EMPTY_OUTGOING_INVOICE: BillingInvoiceInput = {
   productName: '',
   description: '',
   netAmount: '',
-  vatRate: 22,
+  vatRate: BILLING_VAT_RATE_DEFAULT_ITALY,
   vatExempt: false,
   budgetCategory: '',
   forPublicAdmin: false,
@@ -181,7 +204,7 @@ export const EMPTY_OUTGOING_INVOICE: BillingInvoiceInput = {
 export const EMPTY_INCOMING_INVOICE: BillingInvoiceInput = {
   ...EMPTY_OUTGOING_INVOICE,
   direction: 'incoming',
-  vatRate: '',
+  vatRate: BILLING_VAT_RATE_DEFAULT_ITALY,
 };
 
 export type BillingCreditNote = {
@@ -231,7 +254,7 @@ export const EMPTY_CREDIT_NOTE: BillingCreditNoteInput = {
   invoiceDate: '',
   causal: '',
   netAmount: '',
-  vatRate: 22,
+  vatRate: BILLING_VAT_RATE_DEFAULT_ITALY,
   budgetCategory: '',
   reimbursementMode: 'Supplier credit',
 };

@@ -10,6 +10,7 @@ import { createProcedureClient, type ProcedureRecordView } from '@/lib/club/proc
 import type { ProcedureTypeCode } from '@/lib/procedures/types';
 import type { ServiceSaleFormOptions, ServiceSalePurchase } from '@/lib/club/serviceSaleClient';
 import { fetchOtherSettings } from '@/lib/club/otherSettingsClient';
+import { archiveScopeQuery } from '@/lib/club/archives/archiveScope';
 
 function mapPurchase(r: ProcedureRecordView): ServiceSalePurchase {
   return {
@@ -55,7 +56,7 @@ function PayDeadlinesPageInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const entries = useMemo(
-    () => parseIdsAndTypes(searchParams.get('ids'), searchParams.get('types')),
+    () => parseIdsAndTypes(searchParams?.get('ids') ?? null, searchParams?.get('types') ?? null),
     [searchParams]
   );
   const typeById = useMemo(() => {
@@ -136,9 +137,11 @@ function PayDeadlinesPageInner() {
           description: values.description,
           payMode: values.payMode,
           paymentType: values.paymentType,
+          creditVoucherAmount: dist.creditVoucherAmount,
           taxDoc: makeReceipt ? values.taxDoc : false,
           operatorId: values.operatorId,
           operatorPassword: values.operatorPassword,
+          requireOperatorPassword: values.requireOperatorPassword,
           debtTotal: values.debtTotal,
           debtExpire: values.debtExpire,
           payWith: values.payWith,
@@ -168,8 +171,28 @@ function PayDeadlinesPageInner() {
     <div className="p-4 max-w-4xl mx-auto">
       <ProcedureArchiveShell
         title="Payment — Multiple deadlines"
-        activeTab=""
-        tabs={[]}
+        activeTab="deadlines"
+        tabs={
+          purchase
+            ? [
+                {
+                  id: 'deadlines',
+                  label: 'Archive of Deadlines',
+                  href: `/clubs/archive_deadlines${archiveScopeQuery(null, purchase.userId)}`,
+                },
+                {
+                  id: 'payments',
+                  label: 'Payments',
+                  href: `/clubs/archive_payments${archiveScopeQuery(null, purchase.userId)}`,
+                },
+                {
+                  id: 'receipts',
+                  label: 'Receipts',
+                  href: `/clubs/archive_receipts${archiveScopeQuery(null, purchase.userId)}`,
+                },
+              ]
+            : []
+        }
         error={!purchase ? error : undefined}
       >
         {purchase && options && (

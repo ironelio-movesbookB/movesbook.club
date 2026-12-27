@@ -472,16 +472,26 @@ export default function MemberProfileSettingsTab({
     athleteSportValues,
   );
   const setAthleteSportValue = (key: string, value: string) =>
-    patchSettings((prev) => ({
-      ...prev,
-      sportFields: {
-        ...prev.sportFields,
-        [selectedTeamSport]: {
-          ...(prev.sportFields?.[selectedTeamSport] ?? {}),
-          [key]: value,
+    patchSettings((prev) => {
+      const current = {
+        ...(prev.sportFields?.[selectedTeamSport] ?? {}),
+        [key]: value,
+      };
+      if (
+        selectedTeamSport === "Skiing" &&
+        key === "discipline" &&
+        (prev.sportFields?.[selectedTeamSport]?.discipline ?? "") !== value
+      ) {
+        current.speciality = "";
+      }
+      return {
+        ...prev,
+        sportFields: {
+          ...prev.sportFields,
+          [selectedTeamSport]: current,
         },
-      },
-    }));
+      };
+    });
   const roleLabel =
     athleteProfile.role === false
       ? null
@@ -1275,7 +1285,7 @@ export default function MemberProfileSettingsTab({
         </SectionCard>
       ) : null}
 
-      {memberSettingKind === "team" && athleteExtraFields.length > 0 ? (
+      {memberSettingKind === "team" ? (
         <SectionCard title="Details about sport selected">
           <div
             className="rounded border border-gray-200 bg-gray-50 p-3"
@@ -1289,7 +1299,7 @@ export default function MemberProfileSettingsTab({
                 if (def.multi && def.options && def.options.length > 0) {
                   const selected = decodeMultiSportValues(
                     athleteSportValues[def.key] ?? "",
-                  );
+                  ).filter((choice) => def.options!.includes(choice));
                   return (
                     <div
                       key={def.key}
@@ -2013,7 +2023,14 @@ export default function MemberProfileSettingsTab({
       ) : null}
 
       {subscriptionOnly ? (
-        <SectionCard title="Current subscription">
+        <SectionCard
+          title={
+            memberSettingKind === "team"
+              ? `TEAM fields — ${selectedTeamSport}`
+              : "Current subscription"
+          }
+          tone="blue"
+        >
           <Field label={sportFields?.labels.athleteStatus ?? "Athlete status"}>
             <div className="flex flex-wrap gap-4">
               {TEAM_ATHLETE_STATUS_OPTIONS.map((status) => (

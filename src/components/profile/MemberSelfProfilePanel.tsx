@@ -129,6 +129,8 @@ type Props = {
   clubs: ClubOption[];
   /** Open on this tab (default: Member profile). */
   initialTab?: ProfileTabId;
+  /** Prefill which club/team DB to load (from sidebar User Profile picker). */
+  initialClubId?: string;
   /** When set, only these tabs are shown (e.g. Contacts + My Activities). */
   onlyTabs?: ProfileTabId[];
   title?: string;
@@ -140,13 +142,17 @@ function MemberSelfProfilePanelView({
   userId,
   clubs,
   initialTab = 'owner-profile',
+  initialClubId,
   onlyTabs,
   title,
   description,
   onClose,
 }: Props) {
   const [activeTab, setActiveTab] = useState<ProfileTabId>(initialTab);
-  const [selectedClubId, setSelectedClubId] = useState<string>('');
+  const [selectedClubId, setSelectedClubId] = useState<string>(() => {
+    if (initialClubId && clubs.some((c) => c.id === initialClubId)) return initialClubId;
+    return '';
+  });
   const st = useSportT();
   const [pickerOpen, setPickerOpen] = useState(false);
   const pickerRef = useAutoTranslateRef<HTMLDivElement>();
@@ -224,10 +230,16 @@ function MemberSelfProfilePanelView({
   useEffect(() => {
     if (sharedOnlyMode || clubs.length === 0) {
       void loadSelf();
-    } else {
-      void loadClub(clubs[0].id);
+      return;
     }
-  }, [clubs, loadSelf, loadClub, sharedOnlyMode]);
+    const preferred =
+      (initialClubId && clubs.some((c) => c.id === initialClubId) && initialClubId) ||
+      selectedClubId ||
+      clubs[0].id;
+    void loadClub(preferred);
+    // Only re-run when club list / preferred id changes — not on every selectedClubId tick.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: avoid reload loops after loadClub sets selectedClubId
+  }, [clubs, loadSelf, loadClub, sharedOnlyMode, initialClubId]);
 
   useEffect(() => {
     setActiveTab(initialTab);
@@ -302,7 +314,7 @@ function MemberSelfProfilePanelView({
     () => (activeMeta?.clubScoped ? [activeTab === 'pay-for' ? 'fee_payments' : 'members_app'] : []),
     [activeMeta?.clubScoped, activeTab],
   );
-  const sponsors = useSectionSponsors(selectedClubId, sponsorSections);
+  const { items: sponsors } = useSectionSponsors(selectedClubId, sponsorSections);
 
   return (
     <div className="min-w-0">
@@ -349,74 +361,80 @@ function MemberSelfProfilePanelView({
 
       <div className="min-w-0 overflow-visible rounded-lg border border-gray-300 bg-white">
         <nav
-          className="border-b border-gray-300 pl-1 pr-2 pt-1"
+          className="border-b border-gray-300 px-2 pt-2"
           aria-label="Member profile sections"
         >
           <ScrollArrowsRow activeKey={activeTab}>
-            <div className="flex flex-nowrap items-stretch gap-px">
+            <div className="inline-flex min-w-full flex-nowrap items-end gap-px">
               {tabs.shared.length > 0 ? (
-              <div className="flex flex-auto flex-col">
-                <p
-                  title={st('Managed by the member (*Member profile can be shared)')}
-                  className="mb-1 w-0 min-w-full truncate px-1 text-[11px] font-semibold text-gray-700 sm:text-xs"
+                <div
+                  className="flex flex-col"
+                  style={{ flex: `${tabs.shared.length} 1 0%` }}
                 >
-                  {st('Managed by the member (*Member profile can be shared)')}
-                </p>
-                <div className="flex flex-1 flex-nowrap gap-px">
-                  {tabs.shared.map((tab) => {
-                    const active = activeTab === tab.id;
-                    return (
-                      <button
-                        key={tab.id}
-                        type="button"
-                        title={st(tab.label)}
-                        data-member-profile-tab={tab.id}
-                        data-scroll-active={active}
-                        onClick={() => openTab(tab)}
-                        className={`flex-auto rounded-t px-1.5 py-1.5 text-center text-xs font-medium leading-tight ${
-                          active
-                            ? 'bg-gray-900 text-white'
-                            : 'bg-gray-100 text-gray-800 hover:bg-gray-200'
-                        }`}
-                      >
-                        {st(tab.label)}
-                      </button>
-                    );
-                  })}
+                  <p
+                    title={st('Managed by the member (*Member profile can be shared)')}
+                    className="mb-2 h-4 truncate px-1 text-[11px] font-semibold leading-4 text-gray-700 sm:text-xs"
+                  >
+                    {st('Managed by the member (*Member profile can be shared)')}
+                  </p>
+                  <div className="flex flex-nowrap gap-px">
+                    {tabs.shared.map((tab) => {
+                      const active = activeTab === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          title={st(tab.label)}
+                          data-member-profile-tab={tab.id}
+                          data-scroll-active={active}
+                          onClick={() => openTab(tab)}
+                          className={`flex flex-1 items-center justify-center whitespace-nowrap rounded-t px-2 py-2.5 text-center text-xs font-medium leading-none ${
+                            active
+                              ? 'bg-gray-900 text-white'
+                              : 'bg-gray-100 text-gray-800 hover:bg-gray-200'
+                          }`}
+                        >
+                          {st(tab.label)}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
               ) : null}
 
               {tabs.club.length > 0 ? (
-              <div className="flex flex-auto flex-col">
-                <p
-                  title={st('Managed by the Club/Team Admin')}
-                  className="mb-1 w-0 min-w-full truncate px-1 text-[11px] font-semibold text-red-700 sm:text-xs"
+                <div
+                  className="flex flex-col"
+                  style={{ flex: `${tabs.club.length} 1 0%` }}
                 >
-                  {st('Managed by the Club/Team Admin')}
-                </p>
-                <div className="flex flex-1 flex-nowrap gap-px">
-                  {tabs.club.map((tab) => {
-                    const active = activeTab === tab.id;
-                    return (
-                      <button
-                        key={tab.id}
-                        type="button"
-                        title={st(tab.label)}
-                        data-scroll-active={active}
-                        onClick={() => openTab(tab)}
-                        className={`flex-auto rounded-t px-1.5 py-1.5 text-center text-xs font-medium leading-tight ${
-                          active
-                            ? 'bg-gray-900 text-white'
-                            : 'bg-sky-100 text-sky-900 hover:bg-sky-200'
-                        }`}
-                      >
-                        {st(tab.label)}
-                      </button>
-                    );
-                  })}
+                  <p
+                    title={st('Managed by the Club/Team Admin')}
+                    className="mb-2 h-4 truncate px-1 text-[11px] font-semibold leading-4 text-red-700 sm:text-xs"
+                  >
+                    {st('Managed by the Club/Team Admin')}
+                  </p>
+                  <div className="flex flex-nowrap gap-px">
+                    {tabs.club.map((tab) => {
+                      const active = activeTab === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          title={st(tab.label)}
+                          data-scroll-active={active}
+                          onClick={() => openTab(tab)}
+                          className={`flex flex-1 items-center justify-center whitespace-nowrap rounded-t px-2 py-2.5 text-center text-xs font-medium leading-none ${
+                            active
+                              ? 'bg-gray-900 text-white'
+                              : 'bg-sky-100 text-sky-900 hover:bg-sky-200'
+                          }`}
+                        >
+                          {st(tab.label)}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
               ) : null}
             </div>
           </ScrollArrowsRow>

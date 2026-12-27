@@ -62,25 +62,18 @@ export default function ArchiveScopeRadios({ state, name, onChange }: Props) {
     onChange?.();
   };
 
+  // "Record selected" was removed: it confused operators and duplicated the member filter
+  // for most archives. recordId stays in the URL for payment links / sibling tabs.
+  const activeScope = scope === 'record' ? (memberId ? 'member' : 'all') : scope;
+
   return (
     <div className="flex items-center gap-4 text-sm text-gray-700">
-      {recordId && (
-        <label className="inline-flex items-center gap-2 cursor-pointer select-none">
-          <input
-            type="radio"
-            name={name}
-            checked={scope === 'record'}
-            onChange={() => choose('record')}
-          />
-          Record selected
-        </label>
-      )}
       {memberId && (
         <label className="inline-flex items-center gap-2 cursor-pointer select-none">
           <input
             type="radio"
             name={name}
-            checked={scope === 'member'}
+            checked={activeScope === 'member'}
             onChange={() => choose('member')}
           />
           Member selected
@@ -90,7 +83,7 @@ export default function ArchiveScopeRadios({ state, name, onChange }: Props) {
         <input
           type="radio"
           name={name}
-          checked={scope === 'all'}
+          checked={activeScope === 'all'}
           onChange={() => choose('all')}
         />
         All members

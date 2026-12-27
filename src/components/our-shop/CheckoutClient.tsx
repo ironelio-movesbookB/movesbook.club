@@ -41,6 +41,7 @@ type SavedCartItem = {
 };
 
 type UserType = 'affiliated' | 'non-affiliated';
+type RecognizeMode = 'fiscal' | 'credentials';
 
 type CustomerDetails = {
   taxCode: string;
@@ -61,6 +62,9 @@ type ShopData = {
     slug: string;
     name: string;
     description: string;
+    logoUrl?: string | null;
+    bannerUrl?: string | null;
+    headerMode?: 'logo' | 'banner';
   };
   shopActive: boolean;
   viewer?: { isMember: boolean };
@@ -69,6 +73,23 @@ type ShopData = {
   bankTransferDetails?: string;
   paymentMethods?: { onsite: boolean; bankTransfer: boolean; online: boolean };
   products: Product[];
+};
+
+type RecognizedMember = {
+  userId: string;
+  name: string;
+  firstName: string;
+  surname: string;
+  email: string;
+  photoUrl: string | null;
+  memberType: string;
+  taxCode: string;
+  phone?: string;
+  residenceAddress?: string;
+  city?: string;
+  province?: string;
+  cap?: string;
+  dateOfBirth?: string;
 };
 
 type PaymentChoice = 'onsite' | 'bank_transfer' | 'online';
@@ -164,6 +185,40 @@ function getErrorMessage(data: unknown, fallback: string): string {
   return fallback;
 }
 
+function RecognizedMemberStrip({ member }: { member: RecognizedMember }) {
+  const surname = member.surname?.trim() || '—';
+  const firstName = member.firstName?.trim() || member.name?.trim() || '—';
+  const memberType = member.memberType?.trim() || 'Member';
+  const initial = (firstName || surname || '?').trim().charAt(0).toUpperCase();
+
+  return (
+    <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-3 overflow-x-auto py-1">
+      <span
+        aria-hidden="true"
+        className="h-3.5 w-3.5 shrink-0 rounded-full bg-emerald-500"
+      />
+      <span className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-full bg-gray-100 ring-1 ring-gray-200">
+        {member.photoUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={member.photoUrl} alt="" className="h-full w-full object-cover" />
+        ) : (
+          <span className="text-lg font-bold text-gray-600">{initial}</span>
+        )}
+      </span>
+      <span aria-hidden="true" className="h-12 w-px shrink-0 bg-gray-300" />
+      <span className="shrink-0 whitespace-nowrap text-sm font-semibold text-gray-900">
+        {surname}
+      </span>
+      <span aria-hidden="true" className="h-12 w-px shrink-0 bg-gray-300" />
+      <span className="shrink-0 whitespace-nowrap text-sm font-semibold text-gray-900">
+        {firstName}
+      </span>
+      <span aria-hidden="true" className="h-12 w-px shrink-0 bg-gray-300" />
+      <span className="shrink-0 whitespace-nowrap text-sm text-gray-600">{memberType}</span>
+    </div>
+  );
+}
+
 export default function CheckoutClient({ slug }: { slug: string }) {
   const router = useRouter();
   const cartStorageKey = `shop-cart:${slug}`;
@@ -185,6 +240,12 @@ export default function CheckoutClient({ slug }: { slug: string }) {
   const [onsiteSelected, setOnsiteSelected] = useState(false);
   const [paymentChoice, setPaymentChoice] = useState<PaymentChoice | null>(null);
   const [orderNumber, setOrderNumber] = useState('');
+  const [recognized, setRecognized] = useState<RecognizedMember | null>(null);
+  const [recognizing, setRecognizing] = useState(false);
+  const [recognizeError, setRecognizeError] = useState('');
+  const [recognizeMode, setRecognizeMode] = useState<RecognizeMode>('fiscal');
+  const [loginUsername, setLoginUsername] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
 
   useEffect(() => {
     let cancelled = false;
@@ -384,6 +445,97 @@ export default function CheckoutClient({ slug }: { slug: string }) {
     router.push(`/our-shop/shop/${encodeURIComponent(slug)}`);
   }
 
+  function applyRecognizedMember(member: RecognizedMember, fallbackTaxCode = '') {
+    setRecognized(member);
+    setDetails((current) => ({
+      ...current,
+      taxCode: member.taxCode || fallbackTaxCode || current.taxCode,
+      name: member.firstName || current.name,
+      surname: member.surname || current.surname,
+      email: member.email || current.email,
+      telephone: member.phone || current.telephone,
+      residenceAddress: member.residenceAddress || current.residenceAddress,
+      city: member.city || current.city,
+      province: member.province || current.province,
+      cap: member.cap || current.cap,
+      dateOfBirth: member.dateOfBirth || current.dateOfBirth,
+    }));
+  }
+
+  async function recognizeMember() {
+    setRecognizing(true);
+    setRecognizeError('');
+    try {
+      const body =
+        recognizeMode === 'credentials'
+          ? {
+              mode: 'credentials' as const,
+              username: loginUsername.trim(),
+              password: loginPassword,
+            }
+          : {
+              mode: 'fiscal' as const,
+              taxCode: details.taxCode.trim(),
+            };
+
+      if (recognizeMode === 'credentials') {
+        if (!body.username || !loginPassword) {
+          setRecognized(null);
+          setRecognizeError('Enter your username and password.');
+          return;
+        }
+      } else if (!body.taxCode) {
+        setRecognized(null);
+        setRecognizeError('Enter your tax code.');
+        return;
+      }
+
+      const response = await fetch(
+        `/api/public/shop/${encodeURIComponent(slug)}/recognize`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+      );
+      const data: unknown = await readJsonResponse(response);
+      if (!response.ok) {
+        setRecognized(null);
+        setRecognizeError(
+          getErrorMessage(
+            data,
+            recognizeMode === 'credentials'
+              ? 'No member matches this username and password.'
+              : 'No member matches this tax code.',
+          ),
+        );
+        return;
+      }
+      const member =
+        data && typeof data === 'object' && 'member' in data
+          ? (data.member as RecognizedMember)
+          : null;
+      if (!member?.userId) {
+        setRecognized(null);
+        setRecognizeError(
+          recognizeMode === 'credentials'
+            ? 'No member matches this username and password.'
+            : 'No member matches this tax code.',
+        );
+        return;
+      }
+      applyRecognizedMember(
+        member,
+        recognizeMode === 'fiscal' ? details.taxCode.trim() : '',
+      );
+    } catch (err) {
+      setRecognized(null);
+      setRecognizeError(err instanceof Error ? err.message : 'Could not recognize this member.');
+    } finally {
+      setRecognizing(false);
+    }
+  }
+
   function continueFromCustomerDetails() {
     setError('');
 
@@ -402,12 +554,27 @@ export default function CheckoutClient({ slug }: { slug: string }) {
       return;
     }
 
-    if (!details.taxCode.trim()) {
-      setError('Enter your tax code.');
-      return;
+    if (userType === 'affiliated') {
+      if (!recognized) {
+        setError(
+          recognizeMode === 'credentials'
+            ? 'Recognize the affiliated member with username and password before continuing.'
+            : 'Recognize the affiliated member with the tax code before continuing.',
+        );
+        return;
+      }
+      if (recognizeMode === 'fiscal' && !details.taxCode.trim()) {
+        setError('Enter your tax code.');
+        return;
+      }
     }
 
     if (userType === 'non-affiliated') {
+      if (!details.taxCode.trim()) {
+        setError('Enter your tax code.');
+        return;
+      }
+
       if (
         !details.surname.trim() ||
         !details.name.trim() ||
@@ -476,6 +643,10 @@ export default function CheckoutClient({ slug }: { slug: string }) {
           clubSlug: slug,
           userType,
           customerDetails: details,
+          credentials:
+            userType === 'affiliated' && recognizeMode === 'credentials'
+              ? { username: loginUsername.trim(), password: loginPassword }
+              : null,
           privacyPolicyAccepted:
             userType === 'non-affiliated' ? privacyAccepted : false,
           paymentMethod: paymentChoice,
@@ -556,11 +727,41 @@ export default function CheckoutClient({ slug }: { slug: string }) {
     );
   }
 
+  const clubBanner =
+    shop?.club.headerMode === 'banner' && shop.club.bannerUrl
+      ? shop.club.bannerUrl
+      : shop?.club.bannerUrl && !shop.club.logoUrl
+        ? shop.club.bannerUrl
+        : '';
+  const clubLogo = !clubBanner && shop?.club.logoUrl ? shop.club.logoUrl : '';
+
   // IMPORTANT: Return the success page before rendering the checkout steps.
   if (orderNumber) {
     return (
       <main className="min-h-screen bg-white px-4 py-10 sm:px-6 sm:py-16">
         <div className="mx-auto max-w-3xl">
+          {clubBanner ? (
+            <div className="mb-6 overflow-hidden rounded-2xl border border-gray-100 bg-slate-900 shadow-sm">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={clubBanner} alt="" className="h-36 w-full object-cover sm:h-48" />
+            </div>
+          ) : clubLogo ? (
+            <div className="mb-6 flex items-center gap-3">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={clubLogo}
+                alt=""
+                className="h-14 w-14 rounded-full bg-white object-contain p-1 shadow ring-1 ring-gray-200"
+              />
+              <p className="text-sm font-semibold text-purple-700">{shop?.club.name}</p>
+            </div>
+          ) : (
+            <div className="mb-6 rounded-2xl bg-[#111111] px-5 py-8 text-white">
+              <p className="text-xs font-bold uppercase tracking-[0.2em] text-purple-300">
+                {shop?.club.name ?? 'Shop'}
+              </p>
+            </div>
+          )}
           <div className="border-b border-gray-200 pb-8">
             <p className="text-sm font-medium uppercase tracking-[0.18em] text-gray-500">
               Order confirmation
@@ -705,7 +906,19 @@ export default function CheckoutClient({ slug }: { slug: string }) {
 
             <div className="mt-4 rounded-lg border border-gray-200 p-5">
               <div className="space-y-4">
-                {Object.entries(details).map(([key, value]) => {
+                {Object.entries({
+                  taxCode: details.taxCode || recognized?.taxCode || '',
+                  surname: details.surname || recognized?.surname || '',
+                  name: details.name || recognized?.firstName || '',
+                  dateOfBirth: details.dateOfBirth || recognized?.dateOfBirth || '',
+                  email: details.email || recognized?.email || '',
+                  telephone: details.telephone || recognized?.phone || '',
+                  residenceAddress:
+                    details.residenceAddress || recognized?.residenceAddress || '',
+                  city: details.city || recognized?.city || '',
+                  province: details.province || recognized?.province || '',
+                  cap: details.cap || recognized?.cap || '',
+                }).map(([key, value]) => {
                   const labels: Record<string, string> = {
                     taxCode: 'Tax code',
                     surname: 'Surname',
@@ -764,6 +977,32 @@ export default function CheckoutClient({ slug }: { slug: string }) {
           <ArrowLeft size={17} />
           Back to shop
         </button>
+
+        {clubBanner ? (
+          <div className="mb-6 overflow-hidden rounded-2xl border border-gray-100 bg-slate-900 shadow-sm">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={clubBanner}
+              alt=""
+              className="h-36 w-full object-cover sm:h-48"
+            />
+          </div>
+        ) : clubLogo ? (
+          <div className="mb-6 flex items-center gap-3">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={clubLogo}
+              alt=""
+              className="h-14 w-14 rounded-full bg-white object-contain p-1 shadow ring-1 ring-gray-200"
+            />
+          </div>
+        ) : (
+          <div className="mb-6 rounded-2xl bg-[#111111] px-5 py-8 text-white">
+            <p className="text-xs font-bold uppercase tracking-[0.2em] text-purple-300">
+              {shop?.club.name ?? 'Shop'}
+            </p>
+          </div>
+        )}
 
         <header className="mb-8">
           <p className="text-xs font-bold uppercase tracking-[0.2em] text-purple-600">
@@ -925,6 +1164,11 @@ export default function CheckoutClient({ slug }: { slug: string }) {
                           }
                         }
                         setUserType(option.value);
+                        setRecognized(null);
+                        setRecognizeError('');
+                        setRecognizeMode('fiscal');
+                        setLoginUsername('');
+                        setLoginPassword('');
                         setError('');
                       }}
                       className={`relative flex min-h-48 flex-col rounded-2xl border p-5 pb-16 text-left transition ${
@@ -963,34 +1207,223 @@ export default function CheckoutClient({ slug }: { slug: string }) {
 
             {userType && (
               <section className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm sm:p-7">
-                <h2 className="text-lg font-bold">Personal information</h2>
-
                 {userType === 'affiliated' ? (
                   <>
-                    <p className="mt-1 text-sm text-gray-500">
-                      Enter your tax code to continue.
-                    </p>
+                    <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+                      <div className="min-w-0">
+                        <h2 className="text-lg font-bold">Personal information</h2>
+                        <p className="mt-1 text-sm text-gray-500">
+                          {recognizeMode === 'credentials'
+                            ? 'Enter your username and password to continue.'
+                            : 'Enter your tax code to continue.'}
+                        </p>
+                      </div>
+                      <div className="flex flex-col gap-3 sm:flex-row sm:flex-nowrap sm:items-center sm:gap-5 sm:overflow-x-auto sm:pb-1 lg:justify-end">
+                        {(
+                          [
+                            {
+                              value: 'fiscal' as const,
+                              label: 'Recognize by Fiscal code',
+                            },
+                            {
+                              value: 'credentials' as const,
+                              label: 'Recognize by username and password',
+                            },
+                          ] as const
+                        ).map((option) => {
+                          const selected = recognizeMode === option.value;
+                          return (
+                            <label
+                              key={option.value}
+                              className="inline-flex shrink-0 cursor-pointer items-center gap-2.5 whitespace-nowrap text-sm font-bold text-gray-900 select-none"
+                            >
+                              <span
+                                aria-hidden="true"
+                                className={`flex h-9 w-9 items-center justify-center rounded-full border-2 transition ${
+                                  selected
+                                    ? 'border-purple-600 bg-purple-600 text-white'
+                                    : 'border-purple-400 bg-white text-transparent'
+                                }`}
+                              >
+                                <Check size={20} strokeWidth={2.75} />
+                              </span>
+                              <input
+                                type="radio"
+                                name="recognizeMode"
+                                className="sr-only"
+                                checked={selected}
+                                onChange={() => {
+                                  setRecognizeMode(option.value);
+                                  setRecognized(null);
+                                  setRecognizeError('');
+                                }}
+                              />
+                              {option.label}
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
 
-                    <div className="mt-5">
-                      <label className={labelClass} htmlFor="affiliated-tax">
-                        Tax code *
-                      </label>
+                    <div className="mt-5 space-y-4">
+                      {recognizeMode === 'fiscal' ? (
+                        <div>
+                          <label className={labelClass} htmlFor="affiliated-tax">
+                            Tax code *
+                          </label>
+                          <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+                            <div className="flex min-w-0 flex-1 flex-col gap-3 sm:flex-row">
+                              <input
+                                id="affiliated-tax"
+                                className={inputClass}
+                                value={details.taxCode}
+                                onChange={(event) => {
+                                  updateDetail('taxCode', event.target.value);
+                                  setRecognized(null);
+                                  setRecognizeError('');
+                                }}
+                                onKeyDown={(event) => {
+                                  if (event.key === 'Enter') {
+                                    event.preventDefault();
+                                    void recognizeMember();
+                                  }
+                                }}
+                                maxLength={100}
+                                autoComplete="off"
+                                required
+                              />
+                              <button
+                                type="button"
+                                disabled={recognizing || !details.taxCode.trim()}
+                                onClick={() => void recognizeMember()}
+                                className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-purple-600 px-4 py-3 text-sm font-semibold text-white hover:bg-purple-700 disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                {recognizing ? (
+                                  <RefreshCw size={16} className="animate-spin" />
+                                ) : (
+                                  <Check size={16} />
+                                )}
+                                Recognize
+                              </button>
+                            </div>
+                            {recognized ? (
+                              <RecognizedMemberStrip member={recognized} />
+                            ) : null}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="space-y-4">
+                          <div className="grid gap-4 sm:grid-cols-2">
+                            <div>
+                              <label className={labelClass} htmlFor="affiliated-username">
+                                Username *
+                              </label>
+                              <input
+                                id="affiliated-username"
+                                className={inputClass}
+                                value={loginUsername}
+                                onChange={(event) => {
+                                  setLoginUsername(event.target.value);
+                                  setRecognized(null);
+                                  setRecognizeError('');
+                                }}
+                                autoComplete="username"
+                                maxLength={191}
+                                required
+                              />
+                            </div>
+                            <div>
+                              <label className={labelClass} htmlFor="affiliated-password">
+                                Password *
+                              </label>
+                              <div className="flex flex-col gap-3 sm:flex-row">
+                                <input
+                                  id="affiliated-password"
+                                  type="password"
+                                  className={inputClass}
+                                  value={loginPassword}
+                                  onChange={(event) => {
+                                    setLoginPassword(event.target.value);
+                                    setRecognized(null);
+                                    setRecognizeError('');
+                                  }}
+                                  onKeyDown={(event) => {
+                                    if (event.key === 'Enter') {
+                                      event.preventDefault();
+                                      void recognizeMember();
+                                    }
+                                  }}
+                                  autoComplete="current-password"
+                                  maxLength={191}
+                                  required
+                                />
+                                <button
+                                  type="button"
+                                  disabled={
+                                    recognizing ||
+                                    !loginUsername.trim() ||
+                                    !loginPassword
+                                  }
+                                  onClick={() => void recognizeMember()}
+                                  className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-purple-600 px-4 py-3 text-sm font-semibold text-white hover:bg-purple-700 disabled:cursor-not-allowed disabled:opacity-50"
+                                >
+                                  {recognizing ? (
+                                    <RefreshCw size={16} className="animate-spin" />
+                                  ) : (
+                                    <Check size={16} />
+                                  )}
+                                  Recognize
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                          {recognized ? (
+                            <RecognizedMemberStrip member={recognized} />
+                          ) : null}
+                        </div>
+                      )}
 
-                      <input
-                        id="affiliated-tax"
-                        className={inputClass}
-                        value={details.taxCode}
-                        onChange={(event) =>
-                          updateDetail('taxCode', event.target.value)
-                        }
-                        maxLength={100}
-                        autoComplete="off"
-                        required
-                      />
+                      {recognizeError ? (
+                        <p className="text-sm text-red-600">{recognizeError}</p>
+                      ) : null}
+
+                      {recognized ? (
+                        <div className="mt-2 grid gap-4 rounded-xl border border-gray-100 bg-gray-50 p-4 sm:grid-cols-2">
+                          {(
+                            [
+                              ['Surname', details.surname],
+                              ['Name', details.name],
+                              ['Tax code', details.taxCode],
+                              ['Date of birth', details.dateOfBirth],
+                              ['Email', details.email],
+                              ['Telephone', details.telephone],
+                              ['Residence address', details.residenceAddress],
+                              ['City', details.city],
+                              ['Province', details.province],
+                              ['CAP / postal code', details.cap],
+                            ] as const
+                          ).map(([label, value]) => (
+                            <div key={label}>
+                              <p className="text-xs font-medium uppercase tracking-wide text-gray-500">
+                                {label}
+                              </p>
+                              <p className="mt-1 break-words text-sm font-medium text-gray-900">
+                                {value?.trim() || '—'}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+                      ) : null}
                     </div>
                   </>
                 ) : (
                   <div className="mt-5 grid gap-4 sm:grid-cols-2">
+                    <div className="sm:col-span-2">
+                      <h2 className="text-lg font-bold">Personal information</h2>
+                      <p className="mt-1 text-sm text-gray-500">
+                        Enter your details and proceed with the order.
+                      </p>
+                    </div>
                     <div>
                       <label className={labelClass} htmlFor="surname">
                         Surname *
@@ -1204,7 +1637,10 @@ export default function CheckoutClient({ slug }: { slug: string }) {
                 type="button"
                 onClick={continueFromCustomerDetails}
                 disabled={
-                  !shop?.shopActive || !userType || cart.length === 0
+                  !shop?.shopActive ||
+                  !userType ||
+                  cart.length === 0 ||
+                  (userType === 'affiliated' && !recognized)
                 }
                 className="inline-flex items-center gap-2 rounded-xl bg-purple-600 px-6 py-3.5 text-sm font-bold text-white hover:bg-purple-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
@@ -1372,7 +1808,11 @@ export default function CheckoutClient({ slug }: { slug: string }) {
                   <CheckCircle2 size={17} />
                 )}
 
-                {submitting ? 'Submitting order...' : 'Confirm order'}
+                {submitting
+                  ? 'Submitting order...'
+                  : paymentChoice === 'bank_transfer'
+                    ? 'Confirm the purchase by Money Transfer'
+                    : 'Confirm order'}
               </button>
             </div>
           </section>

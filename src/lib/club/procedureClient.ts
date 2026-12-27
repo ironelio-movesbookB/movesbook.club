@@ -12,6 +12,7 @@ import type {
   ProcedureReceiptDto,
   ProcedureRecordDto,
   ExpenseInvoiceImage,
+  MemberCreditReceiptDocument,
   ProcedureTypeCode,
 } from '@/lib/procedures/types';
 
@@ -37,6 +38,7 @@ export type ProcedureRecordView = {
   rest: number;
   expenseId?: string | null;
   expenseInvoice?: ExpenseInvoiceImage | null;
+    memberCreditReceiptDocument?: MemberCreditReceiptDocument | null;
   notes: string;
   operatorId: string | null;
   operatorName: string;
@@ -56,6 +58,7 @@ export type ProcedurePaymentView = {
   balance: number;
   originalDebt: number;
   residualDebt: number;
+  direction?: 'IN' | 'OUT';
   description: string;
   operatorId: string | null;
   operatorName: string;
@@ -69,6 +72,7 @@ export type ProcedureReceiptView = {
   id: string;
   recordId: string;
   memberName: string;
+  memberEmail?: string | null;
   typology: string;
   primaryLabel: string;
   receiptDate: string | null;
@@ -80,6 +84,7 @@ export type ProcedureReceiptView = {
   residual: number | null;
   annotations: string;
   operatorName: string;
+  payMode?: string | null;
 };
 
 export type ListParams = {
@@ -121,6 +126,7 @@ function mapRecord(
 ): ProcedureRecordView {
   const metadata = record.metadata;
   const invoice = metadata?.expenseInvoice;
+    const memberCreditReceipt = metadata?.memberCreditReceiptDocument;
   const expenseRecurrence = metadata?.expenseRecurrence;
   const hasExpenseSchedule =
     expenseRecurrence != null &&
@@ -171,6 +177,19 @@ function mapRecord(
             url: String((invoice as Record<string, unknown>).url),
           }
         : null,
+        memberCreditReceiptDocument:
+          def.code === 'member_credit' &&
+          memberCreditReceipt &&
+          typeof memberCreditReceipt === 'object' &&
+          typeof (memberCreditReceipt as Record<string, unknown>).name === 'string' &&
+          typeof (memberCreditReceipt as Record<string, unknown>).url === 'string' &&
+          typeof (memberCreditReceipt as Record<string, unknown>).contentType === 'string'
+            ? {
+                name: String((memberCreditReceipt as Record<string, unknown>).name),
+                url: String((memberCreditReceipt as Record<string, unknown>).url),
+                contentType: String((memberCreditReceipt as Record<string, unknown>).contentType),
+              }
+            : null,
     notes: record.notes ?? '',
     operatorId: record.operatorId,
     operatorName: record.operatorName,
@@ -198,6 +217,7 @@ function mapPayment(
     operatorName: payment.operatorName,
     originalDebt: payment.originalDebt,
     residualDebt: payment.residualDebt,
+    direction: payment.direction,
     payMode: payment.payMode,
   };
 }
@@ -210,6 +230,7 @@ function mapReceipt(
     id: receipt.id,
     recordId: receipt.procedureRecordId,
     memberName: receipt.memberName,
+    memberEmail: receipt.memberEmail ?? null,
     typology: receipt.typology,
     primaryLabel: receipt.serviceName ?? '-',
     receiptDate: receipt.receiptDate,
@@ -220,6 +241,7 @@ function mapReceipt(
     residual: receipt.residualDebt ?? null,
     annotations: receipt.annotations ?? '',
     operatorName: receipt.operatorName,
+    payMode: receipt.payMode ?? null,
   };
 }
 
@@ -255,8 +277,11 @@ export function createProcedureClient(code: ProcedureTypeCode) {
     definition: def,
     pageSize,
 
-    async fetchFormOptions<T>(): Promise<T> {
-      return clubApiFetch<T>(`${base}/form-options`);
+    async fetchFormOptions<T>(params?: { recordId?: string }): Promise<T> {
+      const query = params?.recordId
+        ? `?recordId=${encodeURIComponent(params.recordId)}`
+        : '';
+      return clubApiFetch<T>(`${base}/form-options${query}`);
     },
 
     async fetchRecords(
@@ -306,6 +331,7 @@ export function createProcedureClient(code: ProcedureTypeCode) {
         notes?: string;
         operatorId?: string;
         totalAmount?: number;
+        adjustInstallments?: boolean;
         activateRecurrent?: boolean;
       },
     ): Promise<void> {
@@ -345,9 +371,11 @@ export function createProcedureClient(code: ProcedureTypeCode) {
         description?: string;
         payMode?: string;
         paymentType?: string;
+        creditVoucherAmount?: number;
         taxDoc?: boolean;
         operatorId?: string;
         operatorPassword?: string;
+        requireOperatorPassword?: boolean;
         debtTotal?: number;
         debtExpire?: string;
         payWith?: number;
@@ -358,8 +386,8 @@ export function createProcedureClient(code: ProcedureTypeCode) {
         serviceName?: string;
         taxDocument?: Record<string, unknown>;
       },
-    ): Promise<void> {
-      await clubApiFetch(`${base}/records/${recordId}`, {
+    ): Promise<{ receiptId: string | null; receiptCreationFailed: boolean }> {
+      return clubApiFetch(`${base}/records/${recordId}`, {
         method: 'POST',
         body: JSON.stringify({
           amount: input.amountPaid,
@@ -369,9 +397,11 @@ export function createProcedureClient(code: ProcedureTypeCode) {
           notes: input.description ?? input.notes ?? null,
           payMode: input.payMode ?? null,
           paymentType: input.paymentType ?? null,
+          creditVoucherAmount: input.creditVoucherAmount ?? null,
           taxDoc: input.taxDoc ?? false,
           operatorId: input.operatorId ?? null,
           operatorPassword: input.operatorPassword ?? null,
+          requireOperatorPassword: input.requireOperatorPassword ?? false,
           debtTotal: input.debtTotal ?? null,
           debtExpire: input.debtExpire ?? null,
           payWith: input.payWith ?? null,

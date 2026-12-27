@@ -9,25 +9,28 @@ import { useLanguage } from '@/contexts/LanguageContext';
 import { translateSportLabel } from '@/lib/sport/sportI18n';
 import {
   BILLING_DOC_ORIGINS,
-  BILLING_INVOICE_DIRECTIONS,
+  BILLING_INVOICE_TYPE_FILTERS,
   formatEuro,
   formatYmd,
   type BillingInvoice,
+  type BillingInvoiceTypeFilter,
 } from '@/lib/club/clubBilling.constants';
+import BillingDirectionColorSwitch from '@/components/club/billing/BillingDirectionColorSwitch';
+import { useBillingDirectionColors } from '@/components/club/billing/useBillingDirectionColors';
 
 type SortKey = 'date' | 'number' | 'supplier';
 
 export default function BillingInvoicesList({
   initialDirection = 'outgoing',
 }: {
-  initialDirection?: 'outgoing' | 'incoming';
+  initialDirection?: BillingInvoiceTypeFilter;
 }) {
   const { t } = useLanguage();
   const yearNow = new Date().getFullYear();
   const [items, setItems] = useState<BillingInvoice[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [direction, setDirection] = useState<'outgoing' | 'incoming'>(initialDirection);
+  const [direction, setDirection] = useState<BillingInvoiceTypeFilter>(initialDirection);
   const [year, setYear] = useState(yearNow);
   const [origin, setOrigin] = useState('all');
   const [payment, setPayment] = useState<'all' | 'paid' | 'unpaid'>('all');
@@ -37,16 +40,17 @@ export default function BillingInvoicesList({
   const [to, setTo] = useState('');
   const [pendingDelete, setPendingDelete] = useState<BillingInvoice | null>(null);
   const [busy, setBusy] = useState(false);
+  const { directionColors } = useBillingDirectionColors();
 
   const requestSeq = useRef(0);
   const load = useCallback(async () => {
     const seq = ++requestSeq.current;
     try {
       const qs = new URLSearchParams({
-        direction,
         year: String(year),
         origin,
       });
+      if (direction === 'outgoing' || direction === 'incoming') qs.set('direction', direction);
       const data = await clubApiFetch<{ items: BillingInvoice[] }>(`/api/club/billing/invoices?${qs}`);
       if (seq !== requestSeq.current) return;
       setItems(data.items);
@@ -91,6 +95,13 @@ export default function BillingInvoicesList({
 
   const partyHeader = direction === 'incoming' ? 'Supplier' : 'Customer / supplier';
 
+  const typeSelectColor =
+    direction === 'outgoing'
+      ? directionColors.outgoing
+      : direction === 'incoming'
+        ? directionColors.incoming
+        : undefined;
+
   const confirmDelete = async () => {
     if (!pendingDelete) return;
     setBusy(true);
@@ -108,6 +119,11 @@ export default function BillingInvoicesList({
     }
   };
 
+  const createHref =
+    direction === 'incoming'
+      ? '/club/billing/invoices/new?type=incoming'
+      : '/club/billing/invoices/new?type=outgoing';
+
   return (
     <div className="min-h-full bg-gray-50 p-4">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-white px-4 py-3 shadow-sm">
@@ -117,7 +133,7 @@ export default function BillingInvoicesList({
         </div>
         <div className="flex flex-wrap gap-2">
           <Link
-            href={`/club/billing/invoices/new?type=${direction === 'outgoing' ? 'outgoing' : 'incoming'}`}
+            href={createHref}
             className="inline-flex items-center gap-2 rounded-md bg-violet-700 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-800"
           >
             <FilePlus2 className="h-4 w-4" />
@@ -131,16 +147,34 @@ export default function BillingInvoicesList({
           Type
           <select
             value={direction}
-            onChange={(e) => setDirection(e.target.value as 'outgoing' | 'incoming')}
-            className="mt-1 rounded border border-gray-300 px-2 py-1.5 text-sm"
+            onChange={(e) => setDirection(e.target.value as BillingInvoiceTypeFilter)}
+            className="mt-1 rounded border border-gray-300 px-2 py-1.5 text-sm font-semibold"
+            style={typeSelectColor ? { color: typeSelectColor } : undefined}
           >
-            {BILLING_INVOICE_DIRECTIONS.map((d) => (
-              <option key={d.value} value={d.value}>
+            {BILLING_INVOICE_TYPE_FILTERS.map((d) => (
+              <option
+                key={d.value}
+                value={d.value}
+                style={{
+                  color:
+                    d.value === 'outgoing'
+                      ? directionColors.outgoing
+                      : d.value === 'incoming'
+                        ? directionColors.incoming
+                        : undefined,
+                }}
+              >
                 {d.label}
               </option>
             ))}
           </select>
         </label>
+        <div className="flex flex-col text-xs text-gray-600">
+          <span>Issued / Received colors</span>
+          <div className="mt-1">
+            <BillingDirectionColorSwitch />
+          </div>
+        </div>
         <label className="flex flex-col text-xs text-gray-600">
           Current year
           <select value={year} onChange={(e) => setYear(Number(e.target.value))} className="mt-1 rounded border border-gray-300 px-2 py-1.5 text-sm">
@@ -215,6 +249,7 @@ export default function BillingInvoicesList({
               <tr className="bg-[#efe7b3] text-left text-gray-900">
                 <th className="px-3 py-2 font-semibold">Date</th>
                 <th className="px-3 py-2 font-semibold">Number</th>
+                <th className="px-3 py-2 font-semibold">Type</th>
                 <th className="px-3 py-2 font-semibold">{partyHeader}</th>
                 <th className="px-3 py-2 font-semibold">Fiscal code</th>
                 <th className="px-3 py-2 font-semibold">Product</th>
@@ -227,72 +262,86 @@ export default function BillingInvoicesList({
               </tr>
             </thead>
             <tbody>
-              {rows.map((i) => (
-                <tr key={i.id} className={i.source === 'shop' ? 'bg-[#f3f0ff]' : 'bg-[#e8f4fc]'}>
-                  <td className="whitespace-nowrap px-3 py-2">{formatYmd(i.invoiceDate)}</td>
-                  <td className="whitespace-nowrap px-3 py-2" translate="no">
-                    {i.documentNumber || '—'}
-                  </td>
-                  <td className="px-3 py-2" translate="no">
-                    {i.partyId ? (
-                      <Link href={`/club/billing/parties/${i.partyId}`} className="text-blue-700 hover:underline">
-                        {i.partyName}
-                      </Link>
-                    ) : (
-                      i.partyName || '—'
-                    )}
-                  </td>
-                  <td className="px-3 py-2" translate="no">
-                    {i.fiscalCode || '—'}
-                  </td>
-                  <td className="px-3 py-2" translate="no">
-                    {i.productName || '—'}
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-2 text-right" translate="no">
-                    {formatEuro(i.netAmount)}
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-2 text-right" translate="no">
-                    {i.source === 'shop' ? '—' : i.vatExempt ? 'Exempt' : `${i.vatRate}%`}
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-2 text-right font-semibold" translate="no">
-                    {formatEuro(i.totalAmount)}
-                  </td>
-                  <td className="px-3 py-2">
-                    {i.source === 'shop'
-                      ? 'Shop'
-                      : i.partyKind === 'supplier'
-                        ? 'Supplier'
-                        : i.partyKind === 'both'
-                          ? 'Customer and supplier'
-                          : 'Customer'}
-                  </td>
-                  <td className="px-3 py-2">
-                    <span
-                      className={`rounded px-2 py-0.5 text-xs font-semibold ${
-                        i.paid ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
-                      }`}
+              {rows.map((i) => {
+                const dirColor =
+                  i.direction === 'incoming' ? directionColors.incoming : directionColors.outgoing;
+                const typeLabel = i.direction === 'incoming' ? 'Received' : 'Issued';
+                return (
+                  <tr key={i.id} className={i.source === 'shop' ? 'bg-[#f3f0ff]' : 'bg-[#e8f4fc]'}>
+                    <td className="whitespace-nowrap px-3 py-2">{formatYmd(i.invoiceDate)}</td>
+                    <td
+                      className="whitespace-nowrap px-3 py-2 font-semibold"
+                      style={{ color: dirColor }}
+                      translate="no"
                     >
-                      {i.paid ? 'Paid' : 'Not paid'}
-                    </span>
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-2">
-                    {i.source === 'shop' ? (
-                      <Link href="/ArchiveSeles/product_sale_list" className="text-xs text-blue-700 hover:underline">
-                        Open in Shop
-                      </Link>
-                    ) : (
-                      <div className="flex items-center gap-1">
-                        <Link href={`/club/billing/invoices/${i.id}`} className="rounded p-1 text-gray-700 hover:bg-white/70" aria-label="Edit">
-                          <Pencil className="h-4 w-4" />
+                      {i.documentNumber || '—'}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2">
+                      <span className="text-xs font-bold" style={{ color: dirColor }}>
+                        {typeLabel}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2" translate="no">
+                      {i.partyId ? (
+                        <Link href={`/club/billing/parties/${i.partyId}`} className="text-blue-700 hover:underline">
+                          {i.partyName}
                         </Link>
-                        <button type="button" onClick={() => setPendingDelete(i)} className="rounded p-1 text-red-700 hover:bg-white/70" aria-label="Delete">
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </div>
-                    )}
-                  </td>
-                </tr>
-              ))}
+                      ) : (
+                        i.partyName || '—'
+                      )}
+                    </td>
+                    <td className="px-3 py-2" translate="no">
+                      {i.fiscalCode || '—'}
+                    </td>
+                    <td className="px-3 py-2" translate="no">
+                      {i.productName || '—'}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2 text-right" translate="no">
+                      {formatEuro(i.netAmount)}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2 text-right" translate="no">
+                      {i.source === 'shop' ? '—' : i.vatExempt ? 'Exempt' : `${i.vatRate}%`}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2 text-right font-semibold" translate="no">
+                      {formatEuro(i.totalAmount)}
+                    </td>
+                    <td className="px-3 py-2">
+                      {i.source === 'shop'
+                        ? 'Shop'
+                        : i.partyKind === 'supplier'
+                          ? 'Supplier'
+                          : i.partyKind === 'both'
+                            ? 'Customer and supplier'
+                            : 'Customer'}
+                    </td>
+                    <td className="px-3 py-2">
+                      <span
+                        className={`rounded px-2 py-0.5 text-xs font-semibold ${
+                          i.paid ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                        }`}
+                      >
+                        {i.paid ? 'Paid' : 'Not paid'}
+                      </span>
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2">
+                      {i.source === 'shop' ? (
+                        <Link href="/ArchiveSeles/product_sale_list" className="text-xs text-blue-700 hover:underline">
+                          Open in Shop
+                        </Link>
+                      ) : (
+                        <div className="flex items-center gap-1">
+                          <Link href={`/club/billing/invoices/${i.id}`} className="rounded p-1 text-gray-700 hover:bg-white/70" aria-label="Edit">
+                            <Pencil className="h-4 w-4" />
+                          </Link>
+                          <button type="button" onClick={() => setPendingDelete(i)} className="rounded p-1 text-red-700 hover:bg-white/70" aria-label="Delete">
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         )}

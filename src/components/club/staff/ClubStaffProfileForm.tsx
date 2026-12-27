@@ -26,12 +26,16 @@ import { clubApiFetch, getAuthHeaders, withSelectedClubId } from '@/lib/club/ser
 import { useLanguage } from '@/contexts/LanguageContext';
 import { translateSportLabel } from '@/lib/sport/sportI18n';
 import {
+  CLUB_STAFF_PROFILE_CLUB_TABS,
   CLUB_STAFF_ROLES,
   CLUB_STAFF_TYPES,
   CLUB_STAFF_USER_LEVELS,
+  MAX_STAFF_EMPLOYMENT_AREAS,
   isClubStaffType,
   notifyClubStaffChanged,
+  parseEmploymentAreas,
   type ClubStaffProfile,
+  type ClubStaffProfileClubTabId,
   type ClubStaffType,
   type ClubStaffUserLevel,
 } from '@/lib/club/clubStaff.constants';
@@ -61,7 +65,7 @@ type FormState = {
   youtubeChannelUrl: string;
   mainSports: string[];
   staffType: ClubStaffType | '';
-  role: string;
+  roles: string[];
   userLevels: ClubStaffUserLevel[];
   referencesHtml: string;
   referencesLevel: string;
@@ -83,7 +87,7 @@ const EMPTY_FORM: FormState = {
   youtubeChannelUrl: '',
   mainSports: [],
   staffType: '',
-  role: '',
+  roles: [],
   userLevels: [],
   referencesHtml: '',
   referencesLevel: '1',
@@ -100,7 +104,7 @@ export default function ClubStaffProfileForm({ mode, staffId, defaultStaffType }
   const { t } = useLanguage();
   const [form, setForm] = useState<FormState>({
     ...EMPTY_FORM,
-    staffType: isClubStaffType(defaultStaffType ?? '') ? defaultStaffType : '',
+    staffType: isClubStaffType(defaultStaffType ?? '') ? (defaultStaffType as ClubStaffType) : '',
   });
   const [profile, setProfile] = useState<ClubStaffProfile | null>(null);
   const [loading, setLoading] = useState(mode === 'edit');
@@ -120,8 +124,37 @@ export default function ClubStaffProfileForm({ mode, staffId, defaultStaffType }
   const [matches, setMatches] = useState<ClubCoachProfileMatch[]>([]);
   const [searching, setSearching] = useState(false);
   const searchSeq = useRef(0);
+  /** Top level: personal vs a specific club/team membership. */
+  const [topTab, setTopTab] = useState<'personal' | string>(mode === 'create' ? 'current' : 'personal');
+  /** Sub-labels under the selected club (scroll targets). */
+  const [clubSubTab, setClubSubTab] = useState<ClubStaffProfileClubTabId>('company-role');
+  const [clubMemberships, setClubMemberships] = useState<
+    { staffId: string; workspaceId: string; workspaceName: string; workspaceKind: 'club' | 'team' }[]
+  >([]);
+  const [employmentOpen, setEmploymentOpen] = useState(false);
+  const [createClubLabel, setCreateClubLabel] = useState('Current club');
 
   const patchDetails = (patch: Partial<StaffDetails>) => setDetails((prev) => ({ ...prev, ...patch }));
+
+  useEffect(() => {
+    try {
+      const name = String(localStorage.getItem('selectedClubName') || '').trim();
+      if (name) setCreateClubLabel(name);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  const activeClub =
+    topTab === 'personal'
+      ? null
+      : clubMemberships.find((m) => m.staffId === topTab) ||
+        clubMemberships.find((m) => m.staffId === staffId) ||
+        clubMemberships[0] ||
+        null;
+  const clubLabel = mode === 'create' ? createClubLabel : activeClub?.workspaceName || 'Current club';
+  const showPersonal = topTab === 'personal';
+  const showClubSections = topTab !== 'personal';
 
   useEffect(() => {
     const q = query.trim();
@@ -179,9 +212,32 @@ export default function ClubStaffProfileForm({ mode, staffId, defaultStaffType }
     setLoading(true);
     setError(null);
     try {
-      const data = await clubApiFetch<{ staff: ClubStaffProfile }>(`/api/club/staff/${staffId}`);
+      const data = await clubApiFetch<{
+        staff: ClubStaffProfile;
+        clubMemberships?: {
+          staffId: string;
+          workspaceId: string;
+          workspaceName: string;
+          workspaceKind: 'club' | 'team';
+        }[];
+      }>(`/api/club/staff/${staffId}`);
       const staff = data.staff;
       setProfile(staff);
+      const memberships =
+        Array.isArray(data.clubMemberships) && data.clubMemberships.length > 0
+          ? data.clubMemberships
+          : [
+              {
+                staffId: staff.id,
+                workspaceId: '',
+                workspaceName: 'Current club',
+                workspaceKind: 'club' as const,
+              },
+            ];
+      setClubMemberships(memberships);
+      // Open on the current club so Company role / Groups / Contracts / Level settings match Instructors.
+      setTopTab(staff.id);
+      setClubSubTab('company-role');
       setImagePath(staff.image);
       setForm({
         name: staff.name ?? '',
@@ -199,7 +255,10 @@ export default function ClubStaffProfileForm({ mode, staffId, defaultStaffType }
         youtubeChannelUrl: staff.youtubeChannelUrl ?? '',
         mainSports: staff.mainSports ?? [],
         staffType: isClubStaffType(staff.staffType) ? staff.staffType : '',
-        role: staff.role ?? '',
+        roles:
+          Array.isArray(staff.employmentAreas) && staff.employmentAreas.length
+            ? staff.employmentAreas.slice(0, MAX_STAFF_EMPLOYMENT_AREAS)
+            : parseEmploymentAreas(staff.role),
         userLevels: staff.userLevels ?? [],
         referencesHtml: staff.referencesHtml ?? '',
         referencesLevel: staff.referencesLevel || '1',
@@ -268,15 +327,19 @@ export default function ClubStaffProfileForm({ mode, staffId, defaultStaffType }
       return;
     }
     if (details.isMember && !details.memberNumber.trim()) {
-      setError('Enter the member number or click "+ Add no. automatically".');
+      setError('Enter the member number for Set as not member, or click "+ Add no. automatically".');
       return;
     }
     if (!form.staffType) {
       setError('Select a type of staff.');
       return;
     }
-    if (!form.role) {
-      setError('Select an employment area.');
+    if (form.roles.length === 0) {
+      setError('Select at least one employment area.');
+      return;
+    }
+    if (form.roles.length > MAX_STAFF_EMPLOYMENT_AREAS) {
+      setError(`Select at most ${MAX_STAFF_EMPLOYMENT_AREAS} employment areas.`);
       return;
     }
     if (mode === 'create') {
@@ -324,7 +387,7 @@ export default function ClubStaffProfileForm({ mode, staffId, defaultStaffType }
         youtubeChannelUrl: form.youtubeChannelUrl.trim() || null,
         mainSports: form.mainSports,
         staffType: form.staffType,
-        role: form.role,
+        role: form.roles,
         userLevels: form.userLevels,
         referencesHtml: form.referencesHtml,
         referencesLevel: form.referencesLevel,
@@ -378,14 +441,10 @@ export default function ClubStaffProfileForm({ mode, staffId, defaultStaffType }
   const contactPageUrl = useMemo(() => {
     if (!origin) return '';
     if (mode === 'edit' && staffId) {
-      return `${origin}/club/staff/${staffId}`;
+      return `${origin}/club/staff/${staffId}/contact`;
     }
-    const username = form.username.trim();
-    if (username) {
-      return `${origin}/club/staff/new?type=${encodeURIComponent(form.staffType || 'operator')}&u=${encodeURIComponent(username)}`;
-    }
-    return `${origin}/club/staff`;
-  }, [origin, mode, staffId, form.username, form.staffType]);
+    return '';
+  }, [origin, mode, staffId]);
 
   const qrImageSrc = contactPageUrl
     ? `https://api.qrserver.com/v1/create-qr-code/?size=120x120&data=${encodeURIComponent(contactPageUrl)}`
@@ -420,6 +479,16 @@ export default function ClubStaffProfileForm({ mode, staffId, defaultStaffType }
         ? prev.userLevels.filter((item) => item !== value)
         : [...prev.userLevels, value],
     }));
+  };
+
+  const toggleEmploymentArea = (area: string) => {
+    setForm((prev) => {
+      if (prev.roles.includes(area)) {
+        return { ...prev, roles: prev.roles.filter((r) => r !== area) };
+      }
+      if (prev.roles.length >= MAX_STAFF_EMPLOYMENT_AREAS) return prev;
+      return { ...prev, roles: [...prev.roles, area] };
+    });
   };
 
   if (loading) {
@@ -481,10 +550,84 @@ export default function ClubStaffProfileForm({ mode, staffId, defaultStaffType }
       <section className="mb-6 rounded-lg bg-white p-6 shadow-lg">
         <h2 className="mb-1 text-xl font-bold text-gray-800">Club Staff Profile</h2>
         <p className="mb-4 text-sm text-gray-600">
-          {mode === 'create'
-            ? 'Fill the staff details below, then click Save profile to add this account.'
-            : 'Edit the details below, then click Save profile to update this staff account.'}
+          <strong>Staff Profile</strong> is common to every club (including Employment area). Open a club
+          tab for Type of staff, Company role, Groups, Contract, Remunerations (outgoing — also in Cash Out
+          / all movements), and Level settings.
         </p>
+
+        {/* Top: Staff Profile + one tab per club/team */}
+        <div className="mb-2 flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setTopTab('personal')}
+            className={`rounded-md px-3 py-1.5 text-sm font-semibold ${
+              topTab === 'personal' ? 'bg-gray-800 text-white' : 'bg-gray-200 text-gray-800 hover:bg-gray-300'
+            }`}
+          >
+            Staff Profile
+          </button>
+          {(mode === 'create'
+            ? [
+                {
+                  staffId: 'current',
+                  workspaceId: '',
+                  workspaceName: createClubLabel,
+                  workspaceKind: 'club' as const,
+                },
+              ]
+            : clubMemberships
+          ).map((m) => {
+            const isActive = topTab === m.staffId;
+            return (
+              <button
+                key={m.staffId}
+                type="button"
+                onClick={() => {
+                  if (mode === 'edit' && m.staffId !== staffId) {
+                    try {
+                      if (m.workspaceId) {
+                        localStorage.setItem('selectedClubId', m.workspaceId);
+                        localStorage.setItem('selectedClubName', m.workspaceName);
+                      }
+                    } catch {
+                      /* ignore */
+                    }
+                    router.push(`/club/staff/${m.staffId}`);
+                    return;
+                  }
+                  setTopTab(m.staffId);
+                  setClubSubTab('company-role');
+                }}
+                className={`rounded-md px-3 py-1.5 text-sm font-semibold ${
+                  isActive ? 'bg-sky-700 text-white' : 'bg-sky-100 text-sky-900 hover:bg-sky-200'
+                }`}
+                translate="no"
+              >
+                {m.workspaceName}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Club sub-labels — exclusive panels (Remunerations is its own label — long monthly OUT list) */}
+        {showClubSections ? (
+          <div className="mb-4 flex flex-wrap gap-2 border-b border-sky-100 pb-3">
+            {CLUB_STAFF_PROFILE_CLUB_TABS.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setClubSubTab(tab.id)}
+                className={`rounded-md px-3 py-1.5 text-xs font-semibold ${
+                  clubSubTab === tab.id ? 'bg-violet-700 text-white' : 'bg-violet-50 text-violet-900 hover:bg-violet-100'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="mb-4" />
+        )}
 
         <div className="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-gray-100 pb-6">
           <div className="flex items-center gap-4">
@@ -576,6 +719,8 @@ export default function ClubStaffProfileForm({ mode, staffId, defaultStaffType }
               <h3 className="mt-5 text-sm font-bold text-slate-800">or enter the data manually</h3>
             </div>
           ) : null}
+          {showPersonal ? (
+          <>
           <Field label="Display name" htmlFor="staff-name">
             <input
               id="staff-name"
@@ -723,6 +868,59 @@ export default function ClubStaffProfileForm({ mode, staffId, defaultStaffType }
               className={readOnlyClass}
             />
           </Field>
+          <div className="md:col-span-2 relative">
+            <p className="mb-1 text-sm font-medium text-gray-700">
+              Employment area <span>*</span>
+              <span className="ml-2 text-xs font-normal text-gray-500">
+                Person-level · multicheck · max {MAX_STAFF_EMPLOYMENT_AREAS} · not club-specific
+              </span>
+            </p>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => setEmploymentOpen((v) => !v)}
+              className={`${inputClass} flex items-center justify-between text-left`}
+            >
+              <span className={form.roles.length ? 'text-gray-900' : 'text-gray-400'} translate="no">
+                {form.roles.length ? form.roles.join(', ') : '— Select (max 4) —'}
+              </span>
+              <span className="text-gray-500">▾</span>
+            </button>
+            {employmentOpen ? (
+              <div className="absolute z-30 mt-1 max-h-56 w-full overflow-y-auto rounded-lg border border-gray-300 bg-white p-2 shadow-lg">
+                {CLUB_STAFF_ROLES.map((role) => {
+                  const checked = form.roles.includes(role);
+                  const blocked = !checked && form.roles.length >= MAX_STAFF_EMPLOYMENT_AREAS;
+                  return (
+                    <label
+                      key={role}
+                      className={`flex items-center gap-2 rounded px-2 py-1.5 text-sm ${
+                        blocked
+                          ? 'cursor-not-allowed text-gray-400'
+                          : 'cursor-pointer text-gray-800 hover:bg-gray-50'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={saving || blocked}
+                        onChange={() => toggleEmploymentArea(role)}
+                        className="rounded border-gray-400"
+                      />
+                      {role}
+                    </label>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => setEmploymentOpen(false)}
+                  className="mt-1 w-full rounded bg-gray-100 px-2 py-1 text-xs font-semibold text-gray-700 hover:bg-gray-200"
+                >
+                  Done
+                </button>
+              </div>
+            ) : null}
+          </div>
           <div className="md:col-span-2">
             <label htmlFor="staff-sports" className="mb-1 block text-sm font-medium text-gray-700">
               Main sports
@@ -735,105 +933,123 @@ export default function ClubStaffProfileForm({ mode, staffId, defaultStaffType }
             />
           </div>
 
-          <Field label="Type of staff" htmlFor="staff-type" required>
-            <select
-              id="staff-type"
-              value={form.staffType}
-              onChange={(e) =>
-                setForm((f) => ({ ...f, staffType: e.target.value as ClubStaffType | '' }))
-              }
-              className={inputClass}
-              required
-            >
-              <option value="">— Select —</option>
-              {CLUB_STAFF_TYPES.map((type) => (
-                <option key={type.value} value={type.value}>
-                  {type.label}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Employment area" htmlFor="staff-role" required>
-            <select
-              id="staff-role"
-              value={form.role}
-              onChange={(e) => setForm((f) => ({ ...f, role: e.target.value }))}
-              className={inputClass}
-              required
-            >
-              <option value="">— Select —</option>
-              {CLUB_STAFF_ROLES.map((role) => (
-                <option key={role} value={role}>
-                  {role}
-                </option>
-              ))}
-            </select>
-          </Field>
-
-          <div className="md:col-span-2">
-            <p className="mb-2 text-sm font-medium text-gray-700">User level</p>
-            <div className="grid gap-2 sm:grid-cols-2">
-              {CLUB_STAFF_USER_LEVELS.map((level) => (
-                <label key={level.value} className="flex items-center gap-2 text-sm text-gray-800">
-                  <input
-                    type="checkbox"
-                    checked={form.userLevels.includes(level.value)}
-                    onChange={() => toggleLevel(level.value)}
-                    className="rounded border-gray-400"
+              <div className="md:col-span-2">
+                <div className="mb-2 border border-[#c9bd7a] bg-[#efe7b3] px-4 py-2 text-sm font-semibold text-gray-900">
+                  References of the staff
+                </div>
+                <div className="border border-gray-300 bg-white p-3">
+                  <CKEditorComponent
+                    value={form.referencesHtml}
+                    onChange={(html) => setForm((f) => ({ ...f, referencesHtml: html }))}
+                    minHeightPx={220}
+                    placeholder=""
                   />
-                  {level.label}
-                </label>
-              ))}
-            </div>
-          </div>
+                  <div className="mt-3 grid max-w-md grid-cols-[160px_1fr] items-center gap-2 text-sm">
+                    <label className="text-gray-800">References level</label>
+                    <select
+                      value={form.referencesLevel}
+                      onChange={(e) => setForm((f) => ({ ...f, referencesLevel: e.target.value }))}
+                      className="w-24 rounded border border-gray-400 bg-gray-100 px-2 py-1.5"
+                    >
+                      {['1', '2', '3', '4', '5', '6'].map((n) => (
+                        <option key={n} value={n}>
+                          {n}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </div>
 
-          <div className="md:col-span-2">
-            <div className="mb-2 border border-[#c9bd7a] bg-[#efe7b3] px-4 py-2 text-sm font-semibold text-gray-900">
-              References of the staff
-            </div>
-            <div className="border border-gray-300 bg-white p-3">
-              <CKEditorComponent
-                value={form.referencesHtml}
-                onChange={(html) => setForm((f) => ({ ...f, referencesHtml: html }))}
-                minHeightPx={220}
-                placeholder=""
-              />
-              <div className="mt-3 grid max-w-md grid-cols-[160px_1fr] items-center gap-2 text-sm">
-                <label className="text-gray-800">References level</label>
+              <div className="md:col-span-2">
+                <ClubAdminInfoFields
+                  value={adminInfo}
+                  onChange={setAdminInfo}
+                  disabled={saving}
+                  title="Club Staff Information"
+                  showVisibilityCheckboxes={false}
+                />
+              </div>
+
+              <StaffCertificationsFields value={details} onChange={patchDetails} disabled={saving} />
+          </>
+          ) : null}
+
+          {showClubSections && clubSubTab === 'company-role' ? (
+            <div className="md:col-span-2 space-y-4">
+              <Field label="Type of staff" htmlFor="staff-type" required>
                 <select
-                  value={form.referencesLevel}
-                  onChange={(e) => setForm((f) => ({ ...f, referencesLevel: e.target.value }))}
-                  className="w-24 rounded border border-gray-400 bg-gray-100 px-2 py-1.5"
+                  id="staff-type"
+                  value={form.staffType}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, staffType: e.target.value as ClubStaffType | '' }))
+                  }
+                  className={inputClass}
+                  required
                 >
-                  {['1', '2', '3', '4', '5', '6'].map((n) => (
-                    <option key={n} value={n}>
-                      {n}
+                  <option value="">— Select —</option>
+                  {CLUB_STAFF_TYPES.map((type) => (
+                    <option key={type.value} value={type.value}>
+                      {type.label}
                     </option>
                   ))}
                 </select>
+              </Field>
+              <StaffCompanyRoleFields value={details} onChange={patchDetails} disabled={saving} />
+            </div>
+          ) : null}
+
+          {showClubSections && clubSubTab === 'groups' ? (
+            <div className="md:col-span-2">
+              <StaffGroupRoles staffId={mode === 'edit' ? staffId : undefined} disabled={saving} />
+            </div>
+          ) : null}
+
+          {showClubSections && clubSubTab === 'contract' ? (
+            <div className="md:col-span-2">
+              <StaffContractSection
+                mode="contract"
+                value={details}
+                onChange={patchDetails}
+                staffId={mode === 'edit' ? staffId : undefined}
+                disabled={saving}
+              />
+            </div>
+          ) : null}
+
+          {showClubSections && clubSubTab === 'remunerations' ? (
+            <div className="md:col-span-2">
+              <StaffContractSection
+                mode="remunerations"
+                value={details}
+                onChange={patchDetails}
+                staffId={mode === 'edit' ? staffId : undefined}
+                disabled={saving}
+              />
+            </div>
+          ) : null}
+
+          {showClubSections && clubSubTab === 'level-settings' ? (
+            <div className="md:col-span-2">
+              <p className="mb-2 text-sm font-semibold text-sky-800">User level</p>
+              <p className="mb-3 text-xs text-gray-500">
+                Permissions for this employee in {clubLabel} only. They can differ in another club.
+              </p>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {CLUB_STAFF_USER_LEVELS.map((level) => (
+                  <label key={level.value} className="flex items-center gap-2 text-sm text-gray-800">
+                    <input
+                      type="checkbox"
+                      checked={form.userLevels.includes(level.value)}
+                      onChange={() => toggleLevel(level.value)}
+                      className="rounded border-gray-400"
+                    />
+                    {level.label}
+                  </label>
+                ))}
               </div>
             </div>
-          </div>
-
-          <div className="md:col-span-2">
-            <ClubAdminInfoFields
-              value={adminInfo}
-              onChange={setAdminInfo}
-              disabled={saving}
-              title="Club Staff Information"
-              showVisibilityCheckboxes={false}
-            />
-          </div>
-
-          <StaffCertificationsFields value={details} onChange={patchDetails} disabled={saving} />
-          <StaffCompanyRoleFields value={details} onChange={patchDetails} disabled={saving} />
-          <StaffGroupRoles staffId={mode === 'edit' ? staffId : undefined} disabled={saving} />
-          <StaffContractSection
-            value={details}
-            onChange={patchDetails}
-            staffId={mode === 'edit' ? staffId : undefined}
-            disabled={saving}
-          />
+          ) : null}
 
           {(error || message) && (
             <div className="md:col-span-2">

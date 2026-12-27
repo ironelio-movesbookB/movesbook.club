@@ -185,6 +185,32 @@ export function readPcuSettings(adminSettingsRaw: string | null | undefined): Pc
   return readPcuSettingsForScope(adminSettingsRaw, null);
 }
 
+/** Account-level VIP plus every `pcu.byEntity[id].vip` blob (for showcase union). */
+export function listPcuVipScopes(
+  adminSettingsRaw: string | null | undefined,
+): Array<{ entityId: string | null; vip: NonNullable<PcuSettings['vip']> }> {
+  const store = readPcuSettingsStore(adminSettingsRaw);
+  const out: Array<{ entityId: string | null; vip: NonNullable<PcuSettings['vip']> }> = [];
+  const { [PCU_BY_ENTITY_KEY]: byEntity, ...root } = store;
+
+  const rootVip = root.vip;
+  if (rootVip && typeof rootVip === 'object') {
+    out.push({ entityId: null, vip: rootVip as NonNullable<PcuSettings['vip']> });
+  }
+
+  if (byEntity && typeof byEntity === 'object') {
+    for (const [entityId, settings] of Object.entries(byEntity as Record<string, unknown>)) {
+      if (!entityId || !settings || typeof settings !== 'object') continue;
+      const vip = (settings as PcuSettings).vip;
+      if (vip && typeof vip === 'object') {
+        out.push({ entityId, vip });
+      }
+    }
+  }
+
+  return out;
+}
+
 /** Merge a PCU PATCH into admin settings for the given entity (or account when no entity). */
 export function mergePcuSettingsForScope(
   adminSettingsRaw: string | null | undefined,

@@ -6,6 +6,7 @@ import { Check, X } from 'lucide-react';
 import {
   buildSelectedEntity,
   formatRegistrationPrice,
+  getDefaultPackageReviewCategory,
   getPackageReviewRowsForCategory,
   getRegistrationPackageViewMode,
   getUserTypeReviewLabel,
@@ -16,7 +17,11 @@ import {
   type RegistrationSelectedEntity,
   type RegistrationUserType,
 } from '@/lib/registration/waysToGetStarted';
-import { ensurePackageSettingsLoaded, isPurchaseTabVisible } from '@/lib/admin/packageSettingsMock';
+import {
+  getDefaultRegistrationPurchaseTab,
+  reloadPackageSettingsFromStorage,
+  subscribePackageSettingsChanged,
+} from '@/lib/admin/packageSettingsMock';
 import { PACKAGE_DESCRIPTION_ROW_CHARS } from '@/lib/admin/packageSettingsLang';
 import type { PackageViewMode } from '@/types/adminPackageSettings';
 import RegistrationPackageEntityDetailPanel, {
@@ -28,6 +33,8 @@ import {
   priceForCountry,
   type CountryPriceInfo,
 } from '@/lib/countries/countryPriceFormula';
+import { PackageSeparatorIcon } from '@/components/admin/subscriptions/PackageSeparatorIcon';
+import { getRegistrationUiLabels } from '@/lib/registration/registrationUiLabels';
 
 type RegistrationPackageInfoModalProps = {
   isOpen: boolean;
@@ -61,7 +68,7 @@ export default function RegistrationPackageInfoModal({
     RegistrationEntityDetailTab | undefined
   >();
   const [purchaseClubSubTab, setPurchaseClubSubTab] = useState<ClubPricelistTab>(
-    'account_pricelist',
+    'versions_features',
   );
   const [purchasedTierKey, setPurchasedTierKey] = useState<string | null>(null);
   const [detailScroll, setDetailScroll] = useState(0);
@@ -71,15 +78,22 @@ export default function RegistrationPackageInfoModal({
 
   useEffect(() => {
     if (!isOpen) return;
-    ensurePackageSettingsLoaded();
+    // Always re-read Packages Infos so deletes / publish / separators match admin settings.
+    reloadPackageSettingsFromStorage();
     setViewMode(getRegistrationPackageViewMode());
+    setCategory(getDefaultPackageReviewCategory(userType, lang));
     setSettingsTick((tick) => tick + 1);
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
+    const unsubscribe = subscribePackageSettingsChanged(() => {
+      reloadPackageSettingsFromStorage();
+      setSettingsTick((tick) => tick + 1);
+    });
     return () => {
       document.body.style.overflow = prev;
+      unsubscribe();
     };
-  }, [isOpen]);
+  }, [isOpen, userType, lang]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -87,6 +101,7 @@ export default function RegistrationPackageInfoModal({
       setCategory('management');
       setViewMode(getRegistrationPackageViewMode());
       setDetailPackage(null);
+      setDetailMode('description');
       setPurchasePanelTab(undefined);
       setPurchasedTierKey(null);
     }
@@ -110,16 +125,20 @@ export default function RegistrationPackageInfoModal({
 
   if (!isOpen) return null;
 
+  const labels = getRegistrationUiLabels(lang);
   const versionColumns = getVersionColumnsForUserType(userType);
   const userTypeLabel = getUserTypeReviewLabel(userType);
   const black = viewMode === 'black';
-  const line = black ? 'border-white/10' : 'border-white/30';
-  const shell = black ? 'border-white/10 bg-[#0b0b0d] text-white' : 'border-white/30 bg-[#337ab7] text-white';
-  const headerBg = black ? 'bg-[#0b0b0d]' : 'bg-[#337ab7]';
-  const rowAlt = black ? 'bg-[#0b0b0d]' : 'bg-[#2e6da4]';
-  const rowBase = black ? 'bg-[#0b0b0d]' : 'bg-[#337ab7]';
-  const band = black ? 'bg-[#0b0b0d]' : 'bg-[#2a6496]';
+  const line = black ? 'border-white/15' : 'border-white/30';
+  const shell = black ? 'border-transparent bg-black text-white' : 'border-white/30 bg-[#337ab7] text-white';
+  const headerBg = black ? 'bg-black' : 'bg-[#337ab7]';
+  const rowAlt = black ? 'bg-black' : 'bg-[#2e6da4]';
+  const rowBase = black ? 'bg-black' : 'bg-[#337ab7]';
+  const band = black ? 'bg-black' : 'bg-[#2a6496]';
   const highlightedColumn = Math.min(1, Math.max(0, versionColumns.length - 1));
+  const highlightCell = black ? 'bg-[#140c1f]' : '';
+  const blackCtaLabel = (columnIndex: number, price: number) =>
+    columnIndex === 0 || price <= 0 ? labels.startNow : labels.choose;
 
   const rememberReviewScroll = () => {
     if (selectedEntity) return;
@@ -136,27 +155,24 @@ export default function RegistrationPackageInfoModal({
   const handlePurchase = (tierKey: string, columnIndex: number) => {
     const entity = buildSelectedEntity(userType, tierKey, columnIndex);
     setPurchasedTierKey(tierKey);
+    // Keep version + price selected on the registration form.
     if (entity.subscriptionId != null) {
       onPurchaseVersion?.(entity.subscriptionId);
     }
 
+    // Club: open Purchase options (Club Pricelists). Tabs respect Other Settings;
+    // Versions and features is always available here.
     if (userType === 'club') {
-      const firstVisible =
-        (['versions_features', 'optional_modules', 'account_pricelist', 'identification_devices', 'others'] as const)
-          .find((key) => isPurchaseTabVisible(key)) ?? null;
-      if (!firstVisible) return;
+      reloadPackageSettingsFromStorage();
       rememberReviewScroll();
+      setPurchaseClubSubTab(getDefaultRegistrationPurchaseTab() as ClubPricelistTab);
       setPurchasePanelTab('club_pricelists');
-      setPurchaseClubSubTab(firstVisible);
       setSelectedEntity(entity);
       setDetailScroll((tick) => tick + 1);
       return;
     }
 
-    rememberReviewScroll();
-    setPurchasePanelTab('overview');
-    setSelectedEntity(entity);
-    setDetailScroll((tick) => tick + 1);
+    onClose();
   };
 
   const closeDetailSection = () => {
@@ -200,129 +216,186 @@ export default function RegistrationPackageInfoModal({
         </div>
 
         <div ref={reviewScrollRef} className="flex-1 overflow-auto px-2 sm:px-4 pb-4 relative">
+          {black ? (
+            <div className="mb-3 flex flex-wrap gap-2">
+              {REGISTRATION_PACKAGE_SECTIONS.map((section) => (
+                <button
+                  key={section.key}
+                  type="button"
+                  onClick={() => setCategory(section.key)}
+                  className={`rounded-full px-4 py-1.5 text-xs font-bold transition-colors ${
+                    category === section.key
+                      ? 'bg-white text-black'
+                      : 'bg-[#1c1c1c] text-white ring-1 ring-white/20 hover:bg-[#2a2a2a]'
+                  }`}
+                >
+                  {section.label}
+                </button>
+              ))}
+            </div>
+          ) : null}
+
           <div className={`min-w-[640px] border ${shell}`}>
             <table className="w-full border-collapse text-white">
               <thead>
-                <tr className={`border-b ${line}`}>
-                  <th
-                    rowSpan={2}
-                    className={`border-r ${line} px-3 py-3 text-left align-bottom w-[42%]`}
-                  >
-                    <div className="text-sm font-bold uppercase mb-2">Package</div>
-                    <div className="flex flex-wrap gap-1">
-                      {REGISTRATION_PACKAGE_SECTIONS.map((section) => (
-                        <button
-                          key={section.key}
-                          type="button"
-                          onClick={() => setCategory(section.key)}
-                          className={`px-2 py-1 text-[10px] sm:text-xs font-bold rounded ${
-                            category === section.key
-                              ? black
-                                ? 'bg-white text-black'
-                                : 'bg-[#444] text-white'
-                              : black
-                                ? 'bg-[#2a2a2a] text-white hover:bg-[#3a3a3a]'
-                                : 'bg-[#666] text-white/90 hover:bg-[#555]'
+                {black ? (
+                  <>
+                    <tr className={`border-b ${line}`}>
+                      <th className="w-[42%] px-3 py-4 text-left align-bottom">
+                        <div className="text-xs font-semibold uppercase tracking-wide text-white/50">
+                          {userTypeLabel}
+                        </div>
+                      </th>
+                      {versionColumns.map((version, columnIndex) => (
+                        <th
+                          key={`${version.subscriptionId ?? version.key}-${columnIndex}`}
+                          className={`min-w-[110px] px-2 py-4 text-center align-bottom ${
+                            columnIndex === highlightedColumn ? highlightCell : ''
                           }`}
                         >
-                          {section.label}
-                        </button>
+                          <div className="text-sm font-bold text-white">{version.label}</div>
+                          <button
+                            type="button"
+                            onClick={() => handlePurchase(version.key, columnIndex)}
+                            className={`mt-3 rounded-full px-4 py-1.5 text-[11px] font-bold shadow ${
+                              columnIndex === highlightedColumn
+                                ? 'bg-gradient-to-r from-[#7c5cff] to-[#ff4ecd] text-white'
+                                : 'bg-white text-black'
+                            } ${purchasedTierKey === version.key ? 'ring-2 ring-white' : ''}`}
+                          >
+                            {blackCtaLabel(columnIndex, version.price)}
+                          </button>
+                      <button
+                        type="button"
+                            onClick={() => handleOtherInfo(version.key, columnIndex)}
+                            className={`mt-2 block w-full text-[10px] font-semibold underline-offset-2 hover:underline ${
+                              selectedEntity?.tierKey === version.key
+                                ? 'text-white'
+                                : 'text-white/55'
+                            }`}
+                          >
+                            {labels.otherInfo}
+                          </button>
+                        </th>
                       ))}
+                    </tr>
+                  </>
+                ) : (
+                  <>
+                    <tr className={`border-b ${line}`}>
+                      <th
+                        rowSpan={2}
+                        className={`border-r ${line} px-3 py-3 text-left align-bottom w-[42%]`}
+                      >
+                        <div className="mb-2 text-sm font-bold uppercase">Package</div>
+                        <div className="flex flex-wrap gap-1">
+                          {REGISTRATION_PACKAGE_SECTIONS.map((section) => (
+                      <button
+                              key={section.key}
+                        type="button"
+                              onClick={() => setCategory(section.key)}
+                              className={`rounded px-2 py-1 text-[10px] font-bold sm:text-xs ${
+                                category === section.key
+                            ? 'bg-[#444] text-white'
+                            : 'bg-[#666] text-white/90 hover:bg-[#555]'
+                        }`}
+                      >
+                              {section.label}
+                      </button>
+                          ))}
                     </div>
                   </th>
                   <th
                     colSpan={versionColumns.length}
-                    className={`border-b ${line} px-2 py-2 text-center text-sm font-bold uppercase`}
+                        className={`border-b ${line} px-2 py-2 text-center text-sm font-bold uppercase`}
                   >
                     {userTypeLabel}
                   </th>
                 </tr>
-                <tr className={`border-b ${line}`}>
-                  {versionColumns.map((version, columnIndex) => (
+                    <tr className={`border-b ${line}`}>
+                      {versionColumns.map((version, columnIndex) => (
                     <th
-                      key={`${version.subscriptionId ?? version.key}-${columnIndex}`}
-                      className={`border-r ${line} last:border-r-0 px-2 py-2 text-center align-top min-w-[100px] ${
-                        black && columnIndex === highlightedColumn ? 'bg-[#1a1024]' : ''
-                      }`}
+                          key={`${version.subscriptionId ?? version.key}-${columnIndex}`}
+                          className={`border-r ${line} last:border-r-0 min-w-[100px] px-2 py-2 text-center align-top`}
                     >
-                      <div className="text-[10px] sm:text-xs font-bold leading-tight">
+                          <div className="text-[10px] font-bold leading-tight sm:text-xs">
                         {version.label}
                       </div>
-                      <div className="mt-1 text-[11px] sm:text-xs font-semibold text-[#dbeafe]">
+                          <div className="mt-1 text-[11px] font-semibold text-[#dbeafe] sm:text-xs">
                         {formatVersionPrice(version.price)}
                       </div>
-                      <div className="mt-0.5 text-[10px] sm:text-xs text-white/90">
+                          <div className="mt-0.5 text-[10px] text-white/90 sm:text-xs">
                         Duration: {version.durationDays} days
                       </div>
                     </th>
                   ))}
                 </tr>
-                <tr className={`border-b ${line} ${band}`}>
-                  <td className={`border-r ${line} px-3 py-2 text-xs font-semibold italic text-white/95`}>
-                    Other Info
+                    <tr className={`border-b ${line} ${band}`}>
+                      <td
+                        className={`border-r ${line} px-3 py-2 text-xs font-semibold italic text-white/95`}
+                      >
+                        {labels.otherInfo}
                   </td>
                   {versionColumns.map((version, columnIndex) => (
                     <td
                       key={`other-info-${version.key}`}
-                      className={`border-r ${line} last:border-r-0 px-2 py-2 text-center`}
+                          className={`border-r ${line} last:border-r-0 px-2 py-2 text-center`}
                     >
                       <button
                         type="button"
                         onClick={() => handleOtherInfo(version.key, columnIndex)}
-                        className={`bg-[#c0392b] hover:bg-[#962d22] text-white text-[10px] sm:text-xs font-bold px-2 py-1 rounded shadow ${
+                            className={`rounded bg-[#c0392b] px-2 py-1 text-[10px] font-bold text-white shadow hover:bg-[#962d22] sm:text-xs ${
                           selectedEntity?.tierKey === version.key ? 'ring-2 ring-white' : ''
                         }`}
                       >
-                        Other Info
+                            {labels.otherInfo}
                       </button>
                     </td>
                   ))}
                 </tr>
-                <tr className={`border-b ${line} ${band}`}>
-                  <td className={`border-r ${line} px-3 py-2 text-xs font-semibold italic text-white/95`}>
-                    Prices for one your account
+                    <tr className={`border-b ${line} ${band}`}>
+                      <td
+                        className={`border-r ${line} px-3 py-2 text-xs font-semibold italic text-white/95`}
+                      >
+                        {labels.pricesForOneYearAccount}
                   </td>
                   {versionColumns.map((version, columnIndex) => (
                     <td
                       key={`price-${version.key}`}
-                      className={`border-r ${line} last:border-r-0 px-2 py-2 text-center`}
+                          className={`border-r ${line} last:border-r-0 px-2 py-2 text-center`}
                     >
                       <button
                         type="button"
                         onClick={() => handlePurchase(version.key, columnIndex)}
-                        className={
-                          black
-                            ? `rounded-full px-4 py-1.5 text-[10px] sm:text-xs font-bold shadow ${
-                                columnIndex === highlightedColumn
-                                  ? 'bg-gradient-to-r from-[#7c5cff] to-[#ff4ecd] text-white'
-                                  : 'bg-white text-black'
-                              } ${purchasedTierKey === version.key ? 'ring-2 ring-white' : ''}`
-                            : `bg-[#c0392b] hover:bg-[#962d22] text-white text-[10px] sm:text-xs font-bold px-2 py-1 rounded shadow ${
-                                purchasedTierKey === version.key ? 'ring-2 ring-white' : ''
-                              }`
-                        }
+                            className={`rounded bg-[#c0392b] px-2 py-1 text-[10px] font-bold text-white shadow hover:bg-[#962d22] sm:text-xs ${
+                          purchasedTierKey === version.key ? 'ring-2 ring-white' : ''
+                        }`}
                       >
-                        Purchase
+                            {labels.purchase}
                       </button>
-                      <div className="mt-1 text-[10px] sm:text-xs font-semibold text-[#dbeafe]">
+                          <div className="mt-1 text-[10px] font-semibold text-[#dbeafe] sm:text-xs">
                         {formatVersionPrice(version.price)}
                       </div>
                     </td>
                   ))}
                 </tr>
-                <tr className={`border-b ${line} ${band}`}>
-                  <td className={`border-r ${line} px-3 py-2 text-xs font-semibold italic text-white/95`}>
-                    Duration
+                    <tr className={`border-b ${line} ${band}`}>
+                      <td
+                        className={`border-r ${line} px-3 py-2 text-xs font-semibold italic text-white/95`}
+                      >
+                        {labels.duration}
                   </td>
                   {versionColumns.map((version) => (
                     <td
                       key={`duration-${version.key}`}
-                      className={`border-r ${line} last:border-r-0 px-2 py-2 text-center text-xs font-semibold text-[#dbeafe]`}
+                          className={`border-r ${line} last:border-r-0 px-2 py-2 text-center text-xs font-semibold text-[#dbeafe]`}
                     >
-                      {version.durationDays} days
+                          {version.durationDays} {labels.days}
                     </td>
                   ))}
                 </tr>
+                  </>
+                )}
               </thead>
               <tbody>
                 {packages.length === 0 ? (
@@ -331,72 +404,160 @@ export default function RegistrationPackageInfoModal({
                       colSpan={versionColumns.length + 1}
                       className="px-4 py-8 text-center text-sm text-white/90"
                     >
-                      No published packages available.
+                      No published packages in this section. Publish packages in Packages Infos
+                      for this section, or choose another tab (Management / Social / Training /
+                      Nutrition).
                     </td>
                   </tr>
                 ) : (
                   packages.map((pkg, index) =>
                     pkg.kind === 'separator' ? (
-                      <tr key={pkg.id} style={{ backgroundColor: pkg.backgroundColor }}>
-                        <td colSpan={versionColumns.length + 1} className="px-3 py-2">
-                          <div className="text-sm font-bold" style={{ color: pkg.titleColor }}>
-                            {pkg.icon ? `${pkg.icon} ` : ''}
-                            {pkg.title}
-                          </div>
-                        </td>
-                      </tr>
-                    ) : (
-                    <tr
-                      key={pkg.id}
-                      className={`border-b ${line} ${index % 2 === 0 ? rowBase : rowAlt}`}
-                    >
-                      <td className={`border-r ${line} px-3 py-3 align-top`}>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDetailMode('description');
-                            setDetailPackage(pkg);
-                          }}
-                          className="text-left font-bold text-sm leading-snug mb-1 text-white hover:underline"
-                        >
+                      black ? (
+                        <tr key={pkg.id} className={`border-b ${line} bg-black`}>
+                          <td colSpan={versionColumns.length + 1} className="px-3 py-3">
+                            <div className="inline-flex items-center gap-2 text-sm font-bold text-white">
+                              <PackageSeparatorIcon
+                                icon={pkg.icon}
+                                className="h-4 w-4"
+                                titleColor="#ffffff"
+                              />
+                              {pkg.title}
+                            </div>
+                          </td>
+                        </tr>
+                      ) : (
+                        <tr key={pkg.id} style={{ backgroundColor: pkg.backgroundColor }}>
+                          <td
+                            colSpan={versionColumns.length + 1}
+                            className="px-3 py-2"
+                            style={{ backgroundColor: pkg.backgroundColor }}
+                          >
+                            <div
+                              className="inline-flex items-center gap-2 text-sm font-bold"
+                              style={{ color: pkg.titleColor }}
+                            >
+                              <PackageSeparatorIcon
+                                icon={pkg.icon}
+                                className="h-4 w-4"
+                                titleColor={pkg.titleColor}
+                              />
                           {pkg.title}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDetailMode('description');
-                            setDetailPackage(pkg);
-                          }}
-                          style={{ width: `${PACKAGE_DESCRIPTION_ROW_CHARS}ch`, minWidth: `${PACKAGE_DESCRIPTION_ROW_CHARS}ch`, maxHeight: '2.5rem' }}
-                          className="mt-1 block overflow-hidden whitespace-pre-wrap text-left text-sm leading-5 text-white/90"
-                        >
-                          {pkg.fullDescription || '—'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDetailMode('overview');
-                            setDetailPackage(pkg);
-                          }}
-                          className="mt-2 border border-white/40 bg-white/10 px-2 py-1 text-[10px] font-bold text-white hover:bg-white/20"
-                        >
-                          Detailed overview
-                        </button>
+                        </div>
+                          </td>
+                        </tr>
+                      )
+                    ) : black ? (
+                      <tr key={pkg.id} className={`border-b ${line} bg-black`}>
+                        <td className="px-3 py-3 align-middle">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDetailMode('description');
+                              setDetailPackage(pkg);
+                            }}
+                            className="text-left text-sm font-normal text-white hover:underline"
+                          >
+                            {pkg.title}
+                          </button>
                       </td>
-                      {versionColumns.map((version, columnIndex) => {
+                        {versionColumns.map((version, columnIndex) => {
                         const enabled = pkg.tiers[version.key] ?? false;
+                          const markText = pkg.publishMarkText?.trim() || null;
                         return (
                           <td
-                            key={`${pkg.id}-${version.subscriptionId ?? version.key}-${columnIndex}`}
-                            className={`border-r ${line} last:border-r-0 px-2 py-3 text-center align-middle ${
-                              black && columnIndex === highlightedColumn ? 'bg-[#161022]' : ''
-                            }`}
+                              key={`${pkg.id}-${version.subscriptionId ?? version.key}-${columnIndex}`}
+                              className={`px-2 py-3 text-center align-middle ${
+                                columnIndex === highlightedColumn ? highlightCell : ''
+                              }`}
+                            >
+                              {enabled ? (
+                                markText ? (
+                                  <span
+                                    className="mx-auto inline-block max-w-[5.5rem] truncate text-sm font-bold text-[#39ff14]"
+                                    title={markText}
+                                    aria-label={markText}
+                                  >
+                                    {markText}
+                                  </span>
+                                ) : (
+                                  <Check
+                                    className="mx-auto h-5 w-5 text-[#39ff14] stroke-[3]"
+                                    aria-label="Included"
+                                  />
+                                )
+                              ) : (
+                                <span className="inline-block h-5 w-5" aria-hidden />
+                              )}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ) : (
+                      <tr
+                        key={pkg.id}
+                        className={`border-b ${line} ${index % 2 === 0 ? rowBase : rowAlt}`}
+                      >
+                        <td className={`border-r ${line} px-3 py-3 align-middle`}>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDetailMode('description');
+                                setDetailPackage(pkg);
+                              }}
+                              className="min-w-0 flex-1 text-left text-sm font-bold leading-snug text-white hover:underline"
+                            >
+                              {pkg.title}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDetailMode('description');
+                                setDetailPackage(pkg);
+                              }}
+                              className="shrink-0 border border-white/40 bg-white/10 px-2 py-1 text-[10px] font-bold text-white hover:bg-white/20"
+                            >
+                              Detailed overview
+                            </button>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDetailMode('description');
+                              setDetailPackage(pkg);
+                            }}
+                            style={{
+                              width: `${PACKAGE_DESCRIPTION_ROW_CHARS}ch`,
+                              minWidth: `${PACKAGE_DESCRIPTION_ROW_CHARS}ch`,
+                            }}
+                            className="mt-1 block whitespace-pre-wrap text-left text-sm leading-5 text-white/90"
+                          >
+                            {pkg.description || '—'}
+                          </button>
+                        </td>
+                        {versionColumns.map((version, columnIndex) => {
+                          const enabled = pkg.tiers[version.key] ?? false;
+                          const markText = pkg.publishMarkText?.trim() || null;
+                          return (
+                            <td
+                              key={`${pkg.id}-${version.subscriptionId ?? version.key}-${columnIndex}`}
+                              className={`border-r ${line} last:border-r-0 px-2 py-3 text-center align-middle`}
                           >
                             {enabled ? (
+                                markText ? (
+                                  <span
+                                    className="mx-auto inline-block max-w-[5.5rem] truncate text-sm font-bold text-[#7cfc00]"
+                                    title={markText}
+                                    aria-label={markText}
+                                  >
+                                    {markText}
+                                  </span>
+                                ) : (
                               <Check
                                 className="mx-auto h-6 w-6 text-[#7cfc00] stroke-[3]"
                                 aria-label="Included"
                               />
+                                )
                             ) : (
                               <span className="inline-block h-6 w-6" aria-hidden />
                             )}
@@ -414,7 +575,7 @@ export default function RegistrationPackageInfoModal({
           {selectedEntity ? (
             <div ref={detailSectionRef} className="scroll-mt-2">
             <RegistrationPackageEntityDetailPanel
-              key={`${selectedEntity.tierKey}-${purchasePanelTab ?? 'info'}`}
+              key={`${selectedEntity.tierKey}-${purchasePanelTab ?? 'info'}-${purchaseClubSubTab}`}
               entity={selectedEntity}
               userType={userType}
               lang={lang}
@@ -444,50 +605,51 @@ export default function RegistrationPackageInfoModal({
                     Close
                   </button>
                 </div>
-                {detailMode === 'overview' ? (
-                  detailPackage.html ? (
+                {/* Title / description click → full description + 3 pics + full overview (scroll). */}
+                <p className="whitespace-pre-wrap text-sm leading-6 text-gray-800">
+                  {detailPackage.fullDescription || '—'}
+                </p>
+                <div className="mt-4 flex flex-wrap gap-3">
+                  {detailPackage.pictures.map((picture, pictureIndex) =>
+                    picture ? (
+                      <button
+                        key={`${detailPackage.id}-pic-${pictureIndex}`}
+                        type="button"
+                        onClick={() => setEnlargedImage(picture)}
+                        className="block"
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={picture}
+                          alt=""
+                          className="h-28 w-40 border border-gray-300 object-cover"
+                        />
+                      </button>
+                    ) : (
+                      <div
+                        key={`${detailPackage.id}-empty-${pictureIndex}`}
+                        className="flex h-28 w-40 items-center justify-center border border-gray-300 bg-gray-100 text-[10px] font-semibold uppercase text-gray-500"
+                      >
+                        No image
+                      </div>
+                    ),
+                  )}
+                </div>
+                {detailPackage.html ? (
+                  <div className="mt-6 border-t border-gray-200 pt-4">
+                    <div className="mb-2 text-xs font-bold uppercase tracking-wide text-gray-500">
+                      Full package overview
+                    </div>
                     <div
                       className="prose prose-sm max-w-none text-gray-800"
                       dangerouslySetInnerHTML={{ __html: detailPackage.html }}
                     />
-                  ) : (
-                    <p className="whitespace-pre-wrap text-sm leading-6 text-gray-800">
-                      {detailPackage.fullDescription || 'No detailed overview for this package.'}
-                    </p>
-                  )
-                ) : (
-                  <>
-                    <p className="whitespace-pre-wrap text-sm leading-6 text-gray-800">
-                      {detailPackage.fullDescription || '—'}
-                    </p>
-                    <div className="mt-4 flex flex-wrap gap-3">
-                      {detailPackage.pictures.map((picture, pictureIndex) =>
-                        picture ? (
-                          <button
-                            key={`${detailPackage.id}-pic-${pictureIndex}`}
-                            type="button"
-                            onClick={() => setEnlargedImage(picture)}
-                            className="block"
-                          >
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img
-                              src={picture}
-                              alt=""
-                              className="h-28 w-40 border border-gray-300 object-cover"
-                            />
-                          </button>
-                        ) : (
-                          <div
-                            key={`${detailPackage.id}-empty-${pictureIndex}`}
-                            className="flex h-28 w-40 items-center justify-center border border-gray-300 bg-gray-100 text-[10px] font-semibold uppercase text-gray-500"
-                          >
-                            No image
-                          </div>
-                        ),
-                      )}
-                    </div>
-                  </>
-                )}
+                  </div>
+                ) : detailMode === 'overview' ? (
+                  <p className="mt-6 text-sm text-gray-600">
+                    No full package overview HTML for this language yet.
+                  </p>
+                ) : null}
               </div>
             </div>
           ) : null}

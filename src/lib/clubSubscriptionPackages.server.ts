@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { verifyToken } from '@/lib/auth';
 import { sanitizeRichHtml } from '@/lib/sanitizeRichHtml';
+import { ensureDbColumn } from '@/lib/ensureDbColumn';
 
 /**
  * Server helpers for the legacy "Subscription package" / "Package features" /
@@ -28,6 +29,12 @@ const PACKAGE_COLUMN_DEFINITIONS: Record<string, string> = {
   put_table: "CHAR(1) DEFAULT 'N'",
   view_order: 'TEXT NULL',
   package_feature: 'LONGTEXT NULL',
+  /** Cost of the package typed by the operator ("Total cost" of the packages table). */
+  package_cost: 'VARCHAR(80) NULL',
+  /** Vertical position of the package in the "All subscription packages" table. */
+  table_order: 'INT NULL',
+  /** Each list price can have up to MAX_PACKAGE_SLOTS Special Packages: 1, 2, 3 (old rows are package 1). */
+  package_slot: 'TINYINT NOT NULL DEFAULT 1',
   created: 'DATETIME DEFAULT CURRENT_TIMESTAMP',
   modified: 'DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP'
 };
@@ -54,24 +61,50 @@ export type PackageService = {
   orderPosition: number;
 };
 
+/** Special Packages a single list price (subscription) can have. */
+export const MAX_PACKAGE_SLOTS = 3;
+
+/** Package number 1..MAX_PACKAGE_SLOTS from a query/body value (anything else = 1). */
+export function parsePackageSlot(value: unknown): number {
+  const slot = Number.parseInt(String(value ?? ''), 10);
+  return Number.isInteger(slot) && slot >= 1 && slot <= MAX_PACKAGE_SLOTS ? slot : 1;
+}
+
 export type PackageRecord = {
   id: string | null;
   listpriceId: string;
+  slot: number;
   packageName: string;
   putTable: boolean;
   serviceIds: string[];
   viewOrder: Record<string, number>;
   packageFeature: string;
+  packageCost: string;
+};
+
+/** The list price a package is built on ("Subscription of reference" column). */
+export type SubscriptionReference = {
+  subscriptionName: string;
+  /** Cost with the discount applied (while the discount is valid). */
+  cost: number;
+  durationMonths: number | null;
+  accesses: number | null;
+  relatedDays: number | null;
+  maxAccesses: number | null;
 };
 
 export type PackageTableRow = {
   id: string;
   listpriceId: string;
   packageName: string;
+  /** Typology (course) of the related list price: the table shows one typology at a time. */
+  typologyId: string;
   typologyName: string;
   subscriptionName: string;
   packageFeature: string;
-  totalCost: number;
+  /** Package cost typed by the operator; null when not set yet. */
+  totalCost: number | null;
+  reference: SubscriptionReference;
   serviceIds: string[];
 };
 
@@ -193,9 +226,10 @@ export async function fetchListprice(context: PackageContext, id: string) {
   const club = clubFilter(columns, context, 'lp.');
   const typologyJoin = typologyTable ? `LEFT JOIN \`${typologyTable}\` t ON t.id = lp.typology_id` : '';
   const typologyName = typologyTable ? "COALESCE(t.activity_name, '')" : "''";
+  const saleSelect = await listpriceSaleSelect(listpriceTable);
   const rows = await prisma.$queryRawUnsafe<Record<string, unknown>[]>(
     `SELECT lp.id, lp.typology_id, lp.subscription_name, lp.cost, lp.discount, CAST(lp.expiry_date AS CHAR) AS expiry_date,
-            ${typologyName} AS typology_name
+            ${typologyName} AS typology_name${saleSelect}
      FROM \`${listpriceTable}\` lp ${typologyJoin}
      WHERE lp.id = ? AND lp.user_id IN (${placeholders(context.userIds)}) ${club.sql}
      LIMIT 1`,
@@ -212,7 +246,8 @@ export async function fetchListprice(context: PackageContext, id: string) {
     subscriptionName: text(row.subscription_name),
     cost: text(row.cost),
     discount: text(row.discount),
-    expiryDate: formatDate(row.expiry_date)
+    expiryDate: formatDate(row.expiry_date),
+    reference: buildSubscriptionReference(row)
   };
 }
 
@@ -257,6 +292,47 @@ export function discountedCost(cost: unknown, discount: unknown, expiryDate: unk
   return Math.round(base * (1 - percent / 100) * 100) / 100;
 }
 
+const LISTPRICE_SALE_COLUMNS = [
+  'sale_duration_months',
+  'sale_number_access',
+  'sale_related_days',
+  'sale_max_number',
+  'sale_number_access_status',
+  'sale_max_number_status'
+];
+
+/** ", lp.sale_..." select list limited to the columns the list price table has. */
+async function listpriceSaleSelect(listpriceTable: string): Promise<string> {
+  const columns = await getTableColumns(listpriceTable);
+  const present = LISTPRICE_SALE_COLUMNS.filter((c) => columns.has(c));
+  return present.length ? `, ${present.map((c) => `lp.${c}`).join(', ')}` : '';
+}
+
+function positiveNumber(value: unknown): number | null {
+  const n = Number(text(value).replace(',', '.'));
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+export function buildSubscriptionReference(row: Record<string, unknown>): SubscriptionReference {
+  const maxMode = isTruthyFlag(row.sale_max_number_status);
+  return {
+    subscriptionName: text(row.subscription_name),
+    cost: discountedCost(row.cost, row.discount, row.expiry_date),
+    durationMonths: positiveNumber(row.sale_duration_months),
+    accesses: maxMode ? null : positiveNumber(row.sale_number_access),
+    relatedDays: maxMode ? null : positiveNumber(row.sale_related_days),
+    maxAccesses: maxMode ? positiveNumber(row.sale_max_number) : null
+  };
+}
+
+/** Package cost typed by the operator: '' (not set) or a number with up to 2 decimals; null when invalid. */
+export function normalizePackageCost(value: unknown): string | null {
+  const raw = text(value).replace(',', '.');
+  if (!raw) return '';
+  if (!/^\d+(\.\d{1,2})?$/.test(raw)) return null;
+  return raw;
+}
+
 /* ---------------- Packages ---------------- */
 
 function parseServiceIds(value: unknown): string[] {
@@ -275,40 +351,74 @@ function parseViewOrder(value: unknown): Record<string, number> {
   return map;
 }
 
-function mapPackageRow(row: Record<string, unknown>, listpriceId: string): PackageRecord {
+function mapPackageRow(row: Record<string, unknown>, listpriceId: string, slot: number): PackageRecord {
   return {
     id: text(row.id) || null,
     listpriceId,
+    slot,
     packageName: text(row.package_name),
     putTable: isTruthyFlag(row.put_table),
     serviceIds: parseServiceIds(row.service_ids),
     viewOrder: parseViewOrder(row.view_order),
-    packageFeature: typeof row.package_feature === 'string' ? row.package_feature : ''
+    packageFeature: typeof row.package_feature === 'string' ? row.package_feature : '',
+    packageCost: text(row.package_cost)
   };
 }
 
-export async function fetchPackageByListprice(context: PackageContext, listpriceId: string): Promise<PackageRecord> {
+export async function fetchPackageByListprice(
+  context: PackageContext,
+  listpriceId: string,
+  slot = 1
+): Promise<PackageRecord> {
   const tableName = await ensurePackageTable();
   const rows = await prisma.$queryRawUnsafe<Record<string, unknown>[]>(
-    `SELECT * FROM \`${tableName}\` WHERE listprice_id = ? AND user_id IN (${placeholders(context.userIds)})
+    `SELECT * FROM \`${tableName}\` WHERE listprice_id = ? AND COALESCE(package_slot, 1) = ?
+       AND user_id IN (${placeholders(context.userIds)})
      ORDER BY id ASC LIMIT 1`,
     listpriceId,
+    slot,
     ...context.userIds
   );
   return rows[0]
-    ? mapPackageRow(rows[0], listpriceId)
+    ? mapPackageRow(rows[0], listpriceId, slot)
     : {
         id: null,
         listpriceId,
+        slot,
         packageName: '',
         putTable: false,
         serviceIds: [],
         viewOrder: {},
-        packageFeature: ''
+        packageFeature: '',
+        packageCost: ''
       };
 }
 
-/** Insert or update the package row linked to a list price (legacy upsert by listprice_id). */
+export type PackageSlotSummary = { slot: number; exists: boolean; packageName: string; putTable: boolean };
+
+/** The MAX_PACKAGE_SLOTS Special Packages of a list price (name + "in the table"), for the package selector. */
+export async function fetchPackageSlots(context: PackageContext, listpriceId: string): Promise<PackageSlotSummary[]> {
+  const tableName = await ensurePackageTable();
+  const rows = await prisma.$queryRawUnsafe<Record<string, unknown>[]>(
+    `SELECT id, COALESCE(package_slot, 1) AS slot, package_name, put_table FROM \`${tableName}\`
+     WHERE listprice_id = ? AND user_id IN (${placeholders(context.userIds)})
+     ORDER BY id ASC`,
+    listpriceId,
+    ...context.userIds
+  );
+  return Array.from({ length: MAX_PACKAGE_SLOTS }, (_, index) => {
+    const slot = index + 1;
+    const row = rows.find((r) => Number(r.slot) === slot);
+    return {
+      slot,
+      exists: Boolean(row),
+      packageName: row ? text(row.package_name) : '',
+      putTable: row ? isTruthyFlag(row.put_table) : false
+    };
+  });
+}
+
+/** Insert or update one of the Special Packages (1..MAX_PACKAGE_SLOTS) of a list price. */
 export async function upsertPackage(
   context: PackageContext,
   listpriceId: string,
@@ -318,10 +428,12 @@ export async function upsertPackage(
     put_table: 'Y' | 'N';
     view_order: string;
     package_feature: string;
-  }>
+    package_cost: string;
+  }>,
+  slot = 1
 ) {
   const tableName = await ensurePackageTable();
-  const existing = await fetchPackageByListprice(context, listpriceId);
+  const existing = await fetchPackageByListprice(context, listpriceId, slot);
   const ownerValues = {
     user_id: context.userIds[context.userIds.length - 1] ?? context.userId,
     club_id: context.club?.id ?? null
@@ -345,7 +457,8 @@ export async function upsertPackage(
     package_feature: '',
     ...values,
     ...ownerValues,
-    listprice_id: listpriceId
+    listprice_id: listpriceId,
+    package_slot: slot
   };
   const columns = Object.keys(insertValues);
   await prisma.$executeRawUnsafe(
@@ -436,26 +549,70 @@ export async function updateServiceOrder(context: PackageContext, orders: { id: 
 
 /* ---------------- Packages table ---------------- */
 
+/** Per course (typology): hide the Special Services that no package of the course includes. */
+const HIDE_UNUSED_COLUMN = 'hide_unused_services';
+
+async function ensureHideUnusedColumn(): Promise<string | null> {
+  const typologyTable = await findExistingTable(TYPOLOGY_TABLE_CANDIDATES);
+  if (!typologyTable) return null;
+  await ensureDbColumn(typologyTable, `${HIDE_UNUSED_COLUMN} TINYINT(1) NOT NULL DEFAULT 0`);
+  return typologyTable;
+}
+
+/** Ids of the courses whose operator chose to hide the Special Services never used in the course. */
+async function fetchHideUnusedTypologyIds(context: PackageContext, typologyIds: string[]): Promise<string[]> {
+  if (typologyIds.length === 0) return [];
+  const typologyTable = await ensureHideUnusedColumn();
+  if (!typologyTable) return [];
+  const rows = await prisma.$queryRawUnsafe<{ id: unknown }[]>(
+    `SELECT id FROM \`${typologyTable}\`
+     WHERE id IN (${placeholders(typologyIds)}) AND user_id IN (${placeholders(context.userIds)})
+       AND ${HIDE_UNUSED_COLUMN} = 1`,
+    ...typologyIds,
+    ...context.userIds
+  );
+  return rows.map((row) => text(row.id));
+}
+
+/** Saves the "hide unused Special Services" choice of a course. Returns false if the course is not the user's. */
+export async function setHideUnusedServices(context: PackageContext, typologyId: string, hide: boolean) {
+  const typologyTable = await ensureHideUnusedColumn();
+  if (!typologyTable) return false;
+  const columns = await getTableColumns(typologyTable);
+  const club = clubFilter(columns, context);
+  const count = await prisma.$executeRawUnsafe(
+    `UPDATE \`${typologyTable}\` SET ${HIDE_UNUSED_COLUMN} = ?
+     WHERE id = ? AND user_id IN (${placeholders(context.userIds)}) ${club.sql}`,
+    hide ? 1 : 0,
+    typologyId,
+    ...context.userIds,
+    ...club.params
+  );
+  return Number(count) > 0;
+}
+
 export async function fetchPackagesTable(context: PackageContext) {
   const packageTable = await ensurePackageTable();
   const listpriceTable = await findExistingTable(LISTPRICE_TABLE_CANDIDATES);
   const services = await fetchSpecialServices(context);
-  if (!listpriceTable) return { services, packages: [] as PackageTableRow[] };
+  if (!listpriceTable) return { services, packages: [] as PackageTableRow[], hideUnusedTypologyIds: [] as string[] };
 
   const typologyTable = await findExistingTable(TYPOLOGY_TABLE_CANDIDATES);
   const packageColumns = await getTableColumns(packageTable);
   const club = clubFilter(packageColumns, context, 'p.');
   const typologyJoin = typologyTable ? `LEFT JOIN \`${typologyTable}\` t ON t.id = lp.typology_id` : '';
   const typologyName = typologyTable ? "COALESCE(t.activity_name, '')" : "''";
+  const saleSelect = await listpriceSaleSelect(listpriceTable);
   const rows = await prisma.$queryRawUnsafe<Record<string, unknown>[]>(
-    `SELECT p.id, p.listprice_id, p.package_name, p.package_feature, p.service_ids,
-            lp.subscription_name, lp.cost, lp.discount, CAST(lp.expiry_date AS CHAR) AS expiry_date, ${typologyName} AS typology_name
+    `SELECT p.id, p.listprice_id, p.package_name, p.package_feature, p.service_ids, p.package_cost,
+            lp.subscription_name, lp.cost, lp.discount, CAST(lp.expiry_date AS CHAR) AS expiry_date,
+            lp.typology_id, ${typologyName} AS typology_name${saleSelect}
      FROM \`${packageTable}\` p
      INNER JOIN \`${listpriceTable}\` lp ON lp.id = p.listprice_id
      ${typologyJoin}
      WHERE p.user_id IN (${placeholders(context.userIds)}) ${club.sql}
        AND UPPER(p.put_table) IN ('Y', '1')
-     ORDER BY p.id ASC`,
+     ORDER BY COALESCE(p.table_order, 999999) ASC, p.id ASC`,
     ...context.userIds,
     ...club.params
   );
@@ -464,13 +621,34 @@ export async function fetchPackagesTable(context: PackageContext) {
     id: text(row.id),
     listpriceId: text(row.listprice_id),
     packageName: text(row.package_name),
+    typologyId: text(row.typology_id),
     typologyName: text(row.typology_name),
     subscriptionName: text(row.subscription_name),
     packageFeature: sanitizePackageFeature(row.package_feature),
-    totalCost: discountedCost(row.cost, row.discount, row.expiry_date),
+    totalCost: text(row.package_cost) ? Number(text(row.package_cost)) || 0 : null,
+    reference: buildSubscriptionReference(row),
     serviceIds: parseServiceIds(row.service_ids)
   }));
-  return { services, packages };
+  const typologyIds = Array.from(new Set(packages.map((p) => p.typologyId).filter(Boolean)));
+  const hideUnusedTypologyIds = await fetchHideUnusedTypologyIds(context, typologyIds);
+  return { services, packages, hideUnusedTypologyIds };
+}
+
+/** Persists the vertical order of the packages (row drag & drop on the packages table). */
+export async function updatePackageOrder(context: PackageContext, packageIds: string[]) {
+  const tableName = await ensurePackageTable();
+  let updated = 0;
+  for (const [index, id] of packageIds.entries()) {
+    if (!id) continue;
+    const count = await prisma.$executeRawUnsafe(
+      `UPDATE \`${tableName}\` SET table_order = ? WHERE id = ? AND user_id IN (${placeholders(context.userIds)})`,
+      index + 1,
+      id,
+      ...context.userIds
+    );
+    updated += Number(count);
+  }
+  return updated;
 }
 
 /* ---------------- Shareable link (Get link) ---------------- */
@@ -483,11 +661,13 @@ function signShareData(data: string): string {
   return crypto.createHmac('sha256', getShareSecret()).update(data).digest('hex');
 }
 
-export function createShareToken(context: PackageContext): { data: string; token: string } {
+/** `typologyId`: the link shows only that course ("Only the current Special Packages"); null = all the courses. */
+export function createShareToken(context: PackageContext, typologyId: string | null = null): { data: string; token: string } {
   const now = Math.floor(Date.now() / 1000);
   const payload = {
     user_id: context.userId,
     club_id: context.club?.id ?? null,
+    ...(typologyId ? { typology_id: typologyId } : {}),
     timestamp: now,
     expires: now + SHARE_LINK_TTL_SECONDS
   };
@@ -495,7 +675,10 @@ export function createShareToken(context: PackageContext): { data: string; token
   return { data, token: signShareData(data) };
 }
 
-export function readShareToken(data: string, token: string): { userId: string; clubId: string | null } | null {
+export function readShareToken(
+  data: string,
+  token: string
+): { userId: string; clubId: string | null; typologyId: string | null } | null {
   if (!data || !token) return null;
   const expected = signShareData(data);
   const a = Buffer.from(expected);
@@ -504,7 +687,11 @@ export function readShareToken(data: string, token: string): { userId: string; c
   try {
     const payload = JSON.parse(Buffer.from(data, 'base64url').toString('utf8'));
     if (!payload?.user_id || !payload.expires || payload.expires < Math.floor(Date.now() / 1000)) return null;
-    return { userId: String(payload.user_id), clubId: payload.club_id ? String(payload.club_id) : null };
+    return {
+      userId: String(payload.user_id),
+      clubId: payload.club_id ? String(payload.club_id) : null,
+      typologyId: payload.typology_id ? String(payload.typology_id) : null
+    };
   } catch {
     return null;
   }

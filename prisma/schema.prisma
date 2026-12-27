@@ -123,6 +123,8 @@ model User {
   teamStaffRoles               TeamStaff[]
   notificationsSubmitted       Notification[]         @relation("NotificationSubmittedBy")
   notificationVisits           NotificationVisit[]
+  showcaseEntries              ShowcaseUserEntry[]
+  customerTestimonials         CustomerTestimonial[]
 
   @@map("users_new")
 }
@@ -272,7 +274,7 @@ model OgpNewsGroup {
   visibilitySports      String?   @db.Text
   /// Club OGP News audience: only-me | me-and-club-members | me-club-members-and-filters
   audienceMode          String    @default("me-and-club-members")
-  /// Super admin: shown in Global News merged feed
+  /// Super admin: group included in Global News merged feed (legacy column kept for existing DBs).
   inGlobalNews          Boolean   @default(false)
   user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   items                 OgpNewsGroupItem[]
@@ -1294,6 +1296,10 @@ model Moveframe {
   letter              String
   sport               SportType
   sectionId           String
+  /// Snapshot of section label at plan-creation time (survives Personal Tools edits/deletes).
+  sectionNameSnapshot String?
+  sectionCodeSnapshot String?
+  sectionColorSnapshot String?
   type                MoveframeType
   description         String         @db.Text
   createdAt           DateTime       @default(now())
@@ -1335,6 +1341,8 @@ model WorkoutSection {
   nameTranslations String? @db.Text
   color       String
   displayOrder Int        @default(0) // Order for display in lists
+  /// Soft-hidden from Personal Tools when removed but still referenced by moveframes.
+  archived    Boolean     @default(false)
   createdAt   DateTime    @default(now())
   moveframes  Moveframe[]
   user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -2473,10 +2481,12 @@ model ClubWorkGroupRow {
   showInRegistration Boolean   @default(false) @map("show_in_registration")
   registrationNote   String?   @db.Text @map("registration_note")
   price              Decimal?  @db.Decimal(10, 2)
-  timetableJson      String?   @db.LongText @map("timetable_json")
-  paymentPlansJson   String?   @db.Text @map("payment_plans_json")
-  createdAt          DateTime  @default(now()) @db.DateTime(3) @map("created_at")
-  updatedAt          DateTime  @default(now()) @db.DateTime(3) @map("updated_at")
+  timetableJson           String?   @db.LongText @map("timetable_json")
+  paymentPlansJson        String?   @db.Text @map("payment_plans_json")
+  announceAutoDelete      Boolean   @default(false) @map("announce_auto_delete")
+  announceAutoDeleteDays  Int       @default(30) @map("announce_auto_delete_days")
+  createdAt               DateTime  @default(now()) @db.DateTime(3) @map("created_at")
+  updatedAt               DateTime  @default(now()) @db.DateTime(3) @map("updated_at")
 
   @@index([workspaceKind, workspaceId], map: "club_work_groups_workspace_idx")
   @@map("club_work_groups")
@@ -2869,6 +2879,9 @@ model OrgSponsorRow {
   banner_path    String?  @db.VarChar(255)
   logo_path      String?  @db.VarChar(255)
   placements_json String? @db.Text
+  /// Keep in schema: live DB already has data. Omitting this makes `prisma db push` try to DROP it.
+  /// Homepage placement JSON (raw SQL in sponsorService / sponsorPlacementService).
+  homepage_json  String?  @db.Text
   report_token   String   @unique(map: "org_sponsors_report_token") @db.VarChar(64)
   created_at     DateTime @default(now()) @db.DateTime(3)
   updated_at     DateTime @default(now()) @db.DateTime(3)
@@ -2904,6 +2917,8 @@ model OrgSponsorPaymentRow {
   id                 String    @id @db.VarChar(191)
   sponsor_id         String    @db.VarChar(191)
   amount             Decimal   @default(0) @db.Decimal(12, 2)
+  /// Partial pay: Cost (`amount`) stays fixed; Paid accumulates here; Rest = amount - amount_paid.
+  amount_paid        Decimal   @default(0) @db.Decimal(12, 2)
   due_date           DateTime  @db.Date
   reminder_days      Int       @default(7)
   note               String    @default("") @db.VarChar(255)
@@ -2933,16 +2948,88 @@ model OrgSponsorEventRow {
 
 /// Kit/report header + report cadence (Marketing ? Sponsors settings).
 model OrgSponsorSettingsRow {
-  workspace_kind       String   @db.VarChar(10)
-  workspace_id         String   @db.VarChar(191)
-  use_banner           Boolean  @default(true)
-  gradient_from        String   @default("#0f172a") @db.VarChar(9)
-  gradient_to          String   @default("#1e40af") @db.VarChar(9)
-  report_interval_days Int      @default(0)
-  updated_at           DateTime @default(now()) @db.DateTime(3)
+  workspace_kind         String   @db.VarChar(10)
+  workspace_id           String   @db.VarChar(191)
+  use_banner             Boolean  @default(true)
+  gradient_from          String   @default("#0f172a") @db.VarChar(9)
+  gradient_to            String   @default("#1e40af") @db.VarChar(9)
+  report_interval_days   Int      @default(0)
+  /// User Homepage: how many sponsors visible at once (1 or 2).
+  user_homepage_slots    Int      @default(1) @db.TinyInt
+  /// MY CLUB Members app SPONSORED block: "top" | "bottom".
+  members_app_position   String   @default("bottom") @db.VarChar(10)
+  /// Public purchase wizard — HTML contract option 1.
+  contract_html_1        String?  @db.MediumText
+  /// Public purchase wizard — HTML contract option 2.
+  contract_html_2        String?  @db.MediumText
+  /// Legacy shared commercial terms (fallback when per-contract cols empty).
+  contract_duration_days Int      @default(365)
+  contract_max_deadlines Int      @default(4)
+  contract_every_days    Int      @default(90)
+  contract_total_cost    Decimal  @default(0) @db.Decimal(12, 2)
+  /// Per-contract commercial terms (25th: each contract has its own duration/deadlines/every/cost).
+  contract1_duration_days Int     @default(365)
+  contract1_max_deadlines Int     @default(4)
+  contract1_every_days    Int     @default(90)
+  contract1_total_cost    Decimal @default(0) @db.Decimal(12, 2)
+  contract2_duration_days Int     @default(365)
+  contract2_max_deadlines Int     @default(4)
+  contract2_every_days    Int     @default(90)
+  contract2_total_cost    Decimal @default(0) @db.Decimal(12, 2)
+  updated_at             DateTime @default(now()) @db.DateTime(3)
 
   @@id([workspace_kind, workspace_id])
   @@map("org_sponsor_settings")
+  @@ignore
+}
+
+/// Movesbook Team ADV package price list (2/5/10/20/30). Raw SQL in advSpaceService.ts.
+/// Separate from org_sponsors CRM — do not merge domains.
+/// packages_json rows: { spaces, enabled, days, cost, maxDeadlines (1–9) }.
+model AdvSpaceSettingsRow {
+  id            Int      @id @default(1) @db.TinyInt
+  purchase_html String?  @db.MediumText
+  packages_json String   @db.Text
+  updated_at    DateTime @default(now()) @db.DateTime(3)
+
+  @@map("adv_space_settings")
+  @@ignore
+}
+
+/// Club/team purchase of ADV capacity from Movesbook (expense OUT).
+model AdvSpacePurchaseRow {
+  id               String   @id @db.VarChar(191)
+  workspace_kind   String   @db.VarChar(10)
+  workspace_id     String   @db.VarChar(191)
+  spaces           Int
+  days             Int
+  cost             Decimal  @default(0) @db.Decimal(12, 2)
+  date_start       DateTime @db.Date
+  date_end         DateTime @db.Date
+  active           Boolean  @default(true)
+  deadlines_count  Int      @default(1)
+  created_at       DateTime @default(now()) @db.DateTime(3)
+
+  @@index([workspace_kind, workspace_id], map: "adv_space_purchases_ws_idx")
+  @@map("adv_space_purchases")
+  @@ignore
+}
+
+/// Installments for an ADV space purchase (Cost fixed; amount_paid for partial pay).
+model AdvSpacePurchasePaymentRow {
+  id                String    @id @db.VarChar(191)
+  purchase_id       String    @db.VarChar(191)
+  amount            Decimal   @default(0) @db.Decimal(12, 2)
+  amount_paid       Decimal   @default(0) @db.Decimal(12, 2)
+  due_date          DateTime  @db.Date
+  paid_at           DateTime? @db.Date
+  pay_mode          String    @default("") @db.VarChar(64)
+  operator_username String    @default("") @db.VarChar(191)
+  annotations       String?   @db.Text
+  created_at        DateTime  @default(now()) @db.DateTime(3)
+
+  @@index([purchase_id], map: "adv_space_purchase_payments_purchase_idx")
+  @@map("adv_space_purchase_payments")
   @@ignore
 }
 
@@ -4880,12 +4967,34 @@ model ClubMemberOnlinePaymentRow {
   providerRef     String?   @map("provider_ref") @db.VarChar(255)
   settlementJson  String?   @map("settlement_json") @db.LongText
   currency        String    @default("EUR") @db.VarChar(10)
+  providerChoice  Int?      @default(0) @map("provider_choice") @db.TinyInt
+  lastError       String?   @map("last_error") @db.VarChar(500)
   createdAt       DateTime? @default(now()) @map("created_at")
   paidAt          DateTime? @map("paid_at")
 
   @@index([entityId], map: "idx_club_member_online_entity")
   @@index([memberUserId], map: "idx_club_member_online_member")
   @@map("club_member_online_payments")
+  @@ignore
+}
+
+/// src/lib/club/archives/archiveShares.ts — public read-only copy of checked archive rows.
+/// @@ignore: accessed via raw SQL; still listed here so `db push` does not drop live columns.
+model ClubArchiveShareRow {
+  token       String    @id @db.VarChar(64)
+  clubId      String    @map("club_id") @db.VarChar(191)
+  title       String    @db.VarChar(255)
+  columnsJson String    @map("columns_json") @db.Text
+  rowsJson    String    @map("rows_json") @db.LongText
+  /// Keep in schema: live rows use this. Missing it → `db push` data-loss warning (DROP).
+  rowIdsJson  String?   @map("row_ids_json") @db.Text
+  /// Keep in schema: live rows use this. Missing it → `db push` data-loss warning (DROP).
+  rowLinksJson String?  @map("row_links_json") @db.Text
+  createdBy   String    @map("created_by") @db.VarChar(191)
+  createdAt   DateTime? @default(now()) @map("created_at") @db.DateTime(0)
+
+  @@index([clubId], map: "idx_club_archive_shares_club")
+  @@map("club_archive_shares")
   @@ignore
 }
 
@@ -4916,22 +5025,28 @@ model ShopSettings {
 }
 
 model ShopProduct {
-  id                 String   @id @default(cuid())
-  workspaceKind      String   @db.VarChar(16)
-  workspaceId        String   @db.VarChar(191)
-  name               String   @db.VarChar(160)
-  description        String   @db.Text
-  price              Decimal  @db.Decimal(10, 2)
-  vatRate            Decimal  @default(0) @db.Decimal(5, 2)
-  quantity           Int      @default(0)
-  imageUrl           String?  @db.VarChar(500)
-  isVisible          Boolean  @default(true)
-  hideFromShop       Boolean  @default(false)
-  allowMultipleUnits Boolean  @default(true)
-  allowNonMembers    Boolean  @default(false)
-  sector             String   @default("Shop") @db.VarChar(32)
-  createdAt          DateTime @default(now())
-  updatedAt          DateTime @updatedAt
+  id                    String   @id @default(cuid())
+  workspaceKind         String   @db.VarChar(16)
+  workspaceId           String   @db.VarChar(191)
+  name                  String   @db.VarChar(160)
+  description           String   @db.Text
+  price                 Decimal  @db.Decimal(10, 2)
+  vatRate               Decimal  @default(0) @db.Decimal(5, 2)
+  quantity              Int      @default(0)
+  /// When true, stock is shown as "Upon request" instead of a number.
+  uponRequest           Boolean  @default(false)
+  /// Optional URL shown as "Link to other info" on the product form / public card.
+  infoLink              String?  @db.VarChar(500)
+  /// Hardware: "" | "compatible" | "not_yet"
+  movesbookCompatible   String   @default("") @db.VarChar(32)
+  imageUrl              String?  @db.VarChar(500)
+  isVisible             Boolean  @default(true)
+  hideFromShop          Boolean  @default(false)
+  allowMultipleUnits    Boolean  @default(true)
+  allowNonMembers       Boolean  @default(false)
+  sector                String   @default("Shop") @db.VarChar(32)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
 
   @@index([workspaceKind, workspaceId])
   @@map("shop_products")
@@ -4972,3 +5087,223 @@ model ClubCardReaderRow {
   @@ignore
 }
 
+/// Admin-curated User Banner and/or Reference List rows (union with PCU VIP flags).
+model ShowcaseUserEntry {
+  id            String   @id @default(cuid())
+  /// banner | reference | both
+  kind          String   @db.VarChar(16)
+  userId        String?
+  displayName   String   @db.VarChar(191)
+  /// athlete | coach | team | club | vip | testimonial | popular | user
+  /// May be comma-separated when multi-check (e.g. "athlete,vip")
+  userTypeHint  String   @default("athlete") @db.VarChar(191)
+  photoUrl      String?  @db.LongText
+  bannerUrl     String?  @db.LongText
+  country       String?  @db.VarChar(80)
+  locality      String?  @db.VarChar(120)
+  sport         String?  @db.VarChar(80)
+  /// Public click-through URL (opens in a new window)
+  linkUrl       String?  @db.VarChar(500)
+  sortOrder     Int      @default(0)
+  enabled       Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  user          User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([kind, enabled])
+  @@index([userId])
+  @@map("showcase_user_entries")
+}
+
+model CustomerTestimonial {
+  id               String                @id @default(cuid())
+  userId           String?
+  manualName       String                @db.VarChar(191)
+  sport            String?               @db.VarChar(80)
+  country          String?               @db.VarChar(80)
+  referencesLabel  String?               @db.VarChar(191)
+  photoUrl         String?               @db.LongText
+  documentUrl      String?               @db.VarChar(500)
+  /// JSON: { en?: string, it?: string, ... }
+  /// No DB default: MySQL disallows defaults on LongText/BLOB.
+  messagesJson     String                @db.LongText
+  displayUntil     DateTime?
+  /// athlete | coach | team | club
+  userType         String                @default("athlete") @db.VarChar(32)
+  enabled          Boolean               @default(true)
+  createdAt        DateTime              @default(now())
+  updatedAt        DateTime              @updatedAt
+  user             User?                 @relation(fields: [userId], references: [id], onDelete: SetNull)
+  listItems        TestimonialListItem[]
+
+  @@index([enabled, userType])
+  @@index([userId])
+  @@map("customer_testimonials")
+}
+
+model TestimonialList {
+  id        String                @id @default(cuid())
+  name      String                @db.VarChar(191)
+  isCurrent Boolean               @default(false)
+  createdAt DateTime              @default(now())
+  updatedAt DateTime              @updatedAt
+  items     TestimonialListItem[]
+
+  @@index([isCurrent])
+  @@map("testimonial_lists")
+}
+
+model TestimonialListItem {
+  id             String              @id @default(cuid())
+  listId         String
+  testimonialId  String
+  sortOrder      Int                 @default(0)
+  createdAt      DateTime            @default(now())
+  list           TestimonialList     @relation(fields: [listId], references: [id], onDelete: Cascade)
+  testimonial    CustomerTestimonial @relation(fields: [testimonialId], references: [id], onDelete: Cascade)
+
+  @@unique([listId, testimonialId])
+  @@index([testimonialId])
+  @@map("testimonial_list_items")
+}
+
+// -----------------------------------------------------------------------------
+// Club Promocodes & Credits (club-scoped Suggest clone)
+// Used by: /club/promocodes/*, /club/credits, /club/join, pay-link credit spend.
+// After deploy: always `npx prisma generate` then `npx prisma db push` on the server.
+// -----------------------------------------------------------------------------
+
+/// Club-scoped promocode (univocal invite codes for club membership / courses).
+model ClubPromocodeSetting {
+  id              String   @id @default(cuid())
+  clubId          String
+  code            String   @db.VarChar(64)
+  /// once | always | limited
+  usableBy        String   @default("once") @db.VarChar(16)
+  /// Max uses when usableBy = limited (ignored for once/always). Default 10 if null.
+  /// Must stay in schema + generated client or create() fails with Unknown argument.
+  usageLimit      Int?
+  validFrom       DateTime @default(now())
+  validTo         DateTime
+  /// Comma-separated club subscription/package labels or IDs
+  subscriptionIds String   @default("") @db.VarChar(255)
+  expeditionName  String?  @db.VarChar(191)
+  enabled         Boolean  @default(true)
+  createdByUserId String?
+  usedCount       Int      @default(0)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  applies         ClubPromocodeApply[]
+
+  @@unique([clubId, code])
+  @@index([clubId, enabled])
+  @@map("club_promocode_settings")
+}
+
+/// Invite / registration row for a club promocode (invited → registered_unpaid / registered_paid).
+model ClubPromocodeApply {
+  id                String   @id @default(cuid())
+  clubId            String
+  promocodeId       String
+  /// primary = direct invite; secondary = friend-of-friend
+  contactType       String   @default("primary") @db.VarChar(16)
+  senderUserId      String?
+  secondarySenderId String?
+  receiverUserId    String?
+  receiverEmail     String?  @db.VarChar(255)
+  inviteMode        String?  @db.VarChar(32)
+  registeredAt      DateTime?
+  locality          String?  @db.VarChar(120)
+  subscriptionLabel String?  @db.VarChar(191)
+  /// JSON earned parts: { registration, membership, subscription }
+  /// No DB default: MySQL rejects DEFAULT on TEXT/BLOB (app always writes JSON).
+  earnedJson        String   @db.Text
+  /// Sum of credits that became real after payment / approve
+  assignedCredits   Float    @default(0)
+  /// membershipPaid | subscriptionPaid flags JSON (app always writes; no TEXT default)
+  paymentJson       String   @db.Text
+  /// invited | registered_unpaid | registered_paid
+  status            String   @default("invited") @db.VarChar(32)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  promocode         ClubPromocodeSetting @relation(fields: [promocodeId], references: [id], onDelete: Cascade)
+
+  @@index([clubId, status])
+  @@index([promocodeId])
+  @@index([receiverUserId])
+  @@index([senderUserId])
+  @@map("club_promocode_applies")
+}
+
+/// Per-club credit earn/spend rules (Club Credits Settings UI).
+/// Spend: percent_discount (every X credits → Y%) or money_voucher (moneyPerCredit).
+model ClubCreditSettings {
+  id                         String   @id @default(cuid())
+  clubId                     String   @unique
+  /// percent_discount | money_voucher
+  creditMode                 String   @default("percent_discount") @db.VarChar(32)
+  percentEveryCredits        Int      @default(100)
+  percentDiscountValue       Float    @default(0)
+  moneyPerCredit             Float    @default(0)
+  creditSenderOnRegister     Float    @default(60)
+  creditReceiverOnRegister   Float    @default(60)
+  creditSenderOnFriendOfFriend Float  @default(20)
+  creditMembership           Float    @default(20)
+  creditSubscription         Float    @default(50)
+  /// JSON array of { days: number, credits: number } — used when subscriptionDays is known.
+  /// No DB default: MySQL rejects DEFAULT on TEXT (create path writes "[]").
+  subscriptionTiersJson      String   @db.Text
+  /// Where assigned credits may be spent on member pay links
+  useForMembership           Boolean  @default(true)
+  useForSubscriptions        Boolean  @default(true)
+  useForServices             Boolean  @default(true)
+  useForProducts             Boolean  @default(true)
+  useForSpecialAccounts      Boolean  @default(false)
+  createdAt                  DateTime @default(now())
+  updatedAt                  DateTime @updatedAt
+
+  @@map("club_credit_settings")
+}
+
+/// Per-member club credit ledger (UI format: earnedParts\assignedTotal).
+/// Earned = grey until paid/approved; Assigned = green and spendable on pay links.
+model ClubMemberCreditLedger {
+  id                 String   @id @default(cuid())
+  clubId             String
+  memberUserId       String
+  registrationEarned Float    @default(0)
+  membershipEarned   Float    @default(0)
+  subscriptionEarned Float    @default(0)
+  registrationAssigned Float  @default(0)
+  membershipAssigned Float    @default(0)
+  subscriptionAssigned Float  @default(0)
+  inviteSenderUserId String?
+  contactType        String?  @db.VarChar(16)
+  registeredAt       DateTime?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@unique([clubId, memberUserId])
+  @@index([clubId])
+  @@map("club_member_credit_ledgers")
+}
+
+model TacticalAction {
+  id            String   @id @default(uuid()) @db.VarChar(36)
+  workspaceKind String   @db.VarChar(10)
+  workspaceId   String   @db.VarChar(191)
+  coachId       String   @db.VarChar(191)
+  coachName     String   @db.VarChar(255)
+  name          String   @db.VarChar(160)
+  title         String   @db.VarChar(160)
+  subtitle      String   @db.VarChar(255)
+  description   String   @db.Text
+  createdAt     DateTime @default(now())
+  revision      String   @db.VarChar(36)
+  media         Json
+  documentHtml  String?  @db.LongText
+
+  @@index([workspaceKind, workspaceId, createdAt], map: "tactical_actions_workspace_idx")
+  @@index([workspaceKind, workspaceId, coachId, createdAt], map: "tactical_actions_coach_idx")
+  @@map("tactical_actions")
+}

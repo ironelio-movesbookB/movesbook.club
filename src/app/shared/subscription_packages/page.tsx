@@ -12,6 +12,7 @@ function SharedSubscriptionPackagesContent() {
         mode="shared"
         shareData={searchParams?.get('data') ?? ''}
         shareToken={searchParams?.get('token') ?? ''}
+        initialTypologyId={searchParams?.get('typologyId') ?? null}
       />
     </div>
   );

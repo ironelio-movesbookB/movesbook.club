@@ -10,16 +10,30 @@ import { PAYMENT_MODES, isPaymentModeCode, roundEuro, splitIntoDeadlines } from 
 import type { RegistrationPayment } from '@/lib/registration/registrationPayments';
 import {
   MOVESBOOK_TYPOLOGIES,
+  directionOfTypology,
+  formatMovesbookDeadlineDetail,
   isMovesbookTypology,
+  typologiesForDirection,
+  type MovesbookDeadlineDirection,
   type MovesbookDeadlineRow,
+  type MovesbookDetailInput,
   type MovesbookTypology,
 } from '@/lib/movesbookDeadlines/movesbookDeadlines.shared';
 
 export {
   DEADLINE_PAY_MODES,
+  MOVESBOOK_IN_TYPOLOGIES,
+  MOVESBOOK_INCOME_TYPOLOGIES,
+  MOVESBOOK_OUT_TYPOLOGIES,
   MOVESBOOK_TYPOLOGIES,
+  directionOfTypology,
+  formatMovesbookDeadlineDetail,
   isMovesbookTypology,
+  typologiesForDirection,
+  typologyFromProductLetter,
+  type MovesbookDeadlineDirection,
   type MovesbookDeadlineRow,
+  type MovesbookDetailInput,
   type MovesbookTypology,
 } from '@/lib/movesbookDeadlines/movesbookDeadlines.shared';
 
@@ -72,10 +86,69 @@ export function registrationTypology(registrationMode: unknown): MovesbookTypolo
   return registrationMode === 'mobile' ? 'B' : 'A';
 }
 
-function deadlineDetail(versionName: string, modality: string | null, no: number, total: number): string {
-  const mode = modality && isPaymentModeCode(modality) ? ` — ${modality}: ${PAYMENT_MODES[modality].label}` : '';
-  const step = total > 1 ? ` (${no}/${total})` : '';
-  return `${versionName}${mode}${step}`.slice(0, 255);
+/** Resolve Desk vs Mobile typology for an existing user (falls back to Desk). */
+export async function registrationTypologyForUser(userId: string): Promise<MovesbookTypology> {
+  try {
+    const rows = await prisma.$queryRawUnsafe<{ registrationMode: string }[]>(
+      `SELECT registrationMode FROM user_registration_meta WHERE userId = ? LIMIT 1`,
+      userId,
+    );
+    return registrationTypology(rows[0]?.registrationMode);
+  } catch {
+    return 'A';
+  }
+}
+
+/**
+ * Create a product / expense deadline with the Fed Detail rules for C–G (and H–K).
+ * A/B still prefer {@link createDeadlinesForPayment} for modality installments.
+ */
+export async function createDeadlineForPurchaseProduct(
+  db: Db,
+  input: {
+    userId: string;
+    typology: MovesbookTypology;
+    amountEur: number;
+    dueDate: string;
+    versionName?: string;
+    versionId?: number | null;
+    moduleName?: string | null;
+    quantity?: number | null;
+    cardType?: string | null;
+    productType?: string | null;
+    model?: string | null;
+    description?: string | null;
+    paidEur?: number;
+    payMode?: string | null;
+    operator?: string | null;
+    notes?: string;
+    registrationPaymentId?: string | null;
+    periodId?: string | null;
+  },
+): Promise<string> {
+  return createMovesbookProductDeadline(db, {
+    userId: input.userId,
+    typology: input.typology,
+    amountEur: input.amountEur,
+    dueDate: input.dueDate,
+    versionId: input.versionId,
+    versionName: input.versionName,
+    registrationPaymentId: input.registrationPaymentId,
+    periodId: input.periodId,
+    paidEur: input.paidEur,
+    payMode: input.payMode,
+    operator: input.operator,
+    notes: input.notes,
+    detail: {
+      versionName: input.versionName,
+      moduleName: input.moduleName,
+      quantity: input.quantity,
+      cardType: input.cardType,
+      productType: input.productType,
+      model: input.model,
+      description: input.description,
+    },
+  });
 }
 
 /**
@@ -99,7 +172,12 @@ export async function createDeadlinesForPayment(
     | 'modalityTotalEur'
     | 'modalityDeadlines'
   >,
-  opts: { dateStart: string; typology: MovesbookTypology },
+  opts: {
+    dateStart: string;
+    typology: MovesbookTypology;
+    /** Extra Detail fields for C–G (module, qty, card type, hardware…). */
+    detail?: MovesbookDetailInput;
+  },
 ): Promise<number> {
   if (!payment.userId || payment.userId.startsWith('quick:')) return 0;
   const existing = await db.$queryRawUnsafe<{ n: bigint | number }[]>(
@@ -116,9 +194,17 @@ export async function createDeadlinesForPayment(
       : [roundEuro(payment.amountEur)];
   const delay = modality ? PAYMENT_MODES[modality].delayDays : 0;
   const firstPaid = payment.status !== 'pending';
+  const modalityLabel = modality ? `${modality}: ${PAYMENT_MODES[modality].label}` : null;
 
   for (let i = 0; i < amounts.length; i += 1) {
     const paidNow = i === 0 && firstPaid;
+    const detail = formatMovesbookDeadlineDetail(opts.typology, {
+      versionName: payment.versionName,
+      ...opts.detail,
+      paymentModalityLabel: modalityLabel,
+      deadlineNo: i + 1,
+      deadlinesTotal: amounts.length,
+    });
     await db.$executeRawUnsafe(
       `INSERT INTO ${TABLE}
          (id, user_id, registration_payment_id, period_id, typology, detail, version_id, version_name,
@@ -129,7 +215,7 @@ export async function createDeadlinesForPayment(
       payment.id,
       payment.periodId,
       opts.typology,
-      deadlineDetail(payment.versionName, modality, i + 1, amounts.length),
+      detail,
       payment.versionId,
       payment.versionName.slice(0, 255),
       modality,
@@ -144,6 +230,62 @@ export async function createDeadlinesForPayment(
     );
   }
   return amounts.length;
+}
+
+/**
+ * Create a single Movesbook deadline for a non-subscription product (C–G) or OUT expense (H–K).
+ * Detail follows the typology rules (module / qty / cards / hardware / expense description).
+ */
+export async function createMovesbookProductDeadline(
+  db: Db,
+  input: {
+    userId: string;
+    typology: MovesbookTypology;
+    amountEur: number;
+    dueDate: string;
+    detail?: MovesbookDetailInput;
+    versionId?: number | null;
+    versionName?: string;
+    registrationPaymentId?: string | null;
+    periodId?: string | null;
+    paidEur?: number;
+    payMode?: string | null;
+    operator?: string | null;
+    notes?: string;
+  },
+): Promise<string> {
+  await ensureMovesbookDeadlinesTable();
+  const id = crypto.randomUUID();
+  const amount = roundEuro(input.amountEur);
+  const paid = roundEuro(Math.min(amount, Math.max(0, input.paidEur ?? 0)));
+  const detail = formatMovesbookDeadlineDetail(input.typology, {
+    versionName: input.versionName,
+    ...input.detail,
+    deadlineNo: 1,
+    deadlinesTotal: 1,
+  });
+  await db.$executeRawUnsafe(
+    `INSERT INTO ${TABLE}
+       (id, user_id, registration_payment_id, period_id, typology, detail, version_id, version_name,
+        payment_modality, deadline_no, deadlines_total, amount_eur, paid_eur, due_date, paid_at, pay_mode, operator, notes)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, 1, ?, ?, ?, ?, ?, ?, ?)`,
+    id,
+    input.userId,
+    input.registrationPaymentId ?? null,
+    input.periodId ?? null,
+    input.typology,
+    detail,
+    input.versionId ?? null,
+    (input.versionName ?? '').slice(0, 255),
+    amount,
+    paid,
+    input.dueDate,
+    paid > 0 ? new Date() : null,
+    paid > 0 ? (input.payMode ?? 'online') : null,
+    input.operator ?? null,
+    (input.notes ?? '').slice(0, 500),
+  );
+  return id;
 }
 
 /** Online registration payment completed → its first deadline is paid. */
@@ -203,6 +345,7 @@ function mapRow(r: RawRow): MovesbookDeadlineRow {
     userType: r.user_type ?? '',
     typology,
     typologyLabel: `${typology} - ${MOVESBOOK_TYPOLOGIES[typology]}`,
+    direction: directionOfTypology(typology),
     detail: r.detail,
     versionName: r.version_name,
     paymentModality: r.payment_modality,
@@ -231,6 +374,8 @@ const ORDER_SQL: Record<string, string> = {
 export type DeadlineListFilters = {
   search?: string;
   typology?: string;
+  /** Filter IN (A–G) or OUT (H–K) when no single typology is selected. */
+  direction?: MovesbookDeadlineDirection | '';
   fromDate?: string;
   toDate?: string;
   includePaid?: boolean;
@@ -248,6 +393,10 @@ export async function listMovesbookDeadlines(filters: DeadlineListFilters) {
   if (filters.typology && isMovesbookTypology(filters.typology)) {
     where.push('d.typology = ?');
     params.push(filters.typology);
+  } else if (filters.direction === 'IN' || filters.direction === 'OUT') {
+    const codes = typologiesForDirection(filters.direction);
+    where.push(`d.typology IN (${codes.map(() => '?').join(', ')})`);
+    params.push(...codes);
   }
   if (filters.userId) {
     where.push('d.user_id = ?');
