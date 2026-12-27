@@ -34,6 +34,7 @@ import {
 import MusicOGPPanel from '@/components/music/MusicOGPPanel';
 import MusicPlayerWindow from '@/components/music/MusicPlayerWindow';
 import { extractYouTubePlaylistId } from '@/lib/music/moodMusicEmbed';
+import YouTubePlaylistCountBadge from '@/components/music/YouTubePlaylistCountBadge';
 import OgpShareModal from '@/app/news/components/OgpShareModal';
 import NewsSettingModal, {
   type OgpVisibilitySettings,
@@ -757,6 +758,7 @@ function MusicOgpSuggestedTile({
               <Music2 className="w-8 h-8 text-white/30" aria-hidden />
             </div>
           )}
+          <YouTubePlaylistCountBadge url={article.url} />
         </div>
       </button>
       {onRemoveFromSection && canManage ? (
@@ -1709,10 +1711,11 @@ function MusicSuggestedSection({
   return (
     <section className={`border border-white/30 bg-[#1a2744] ${isFilterView ? 'm-3' : ''}`}>
       <div className="flex items-center justify-between gap-2 border-b border-white/30 px-3 py-2">
-        <div className="flex items-center gap-3 min-w-0 flex-1">
+        {/* Mobile: the search drops to a 2nd row under the section name; md+: same row. */}
+        <div className="flex flex-wrap md:flex-nowrap items-center gap-x-3 gap-y-2 min-w-0 flex-1">
           <div
             className={`flex items-center gap-2 min-w-0 ${
-              sectionSearchConfig ? 'shrink-0' : 'flex-1'
+              sectionSearchConfig ? 'flex-1 md:flex-none md:shrink-0' : 'flex-1'
             }`}
           >
             {onBack ? (
@@ -1736,7 +1739,7 @@ function MusicSuggestedSection({
             </h3>
           </div>
           {sectionSearchConfig ? (
-            <label className="flex items-center gap-2 min-w-0 flex-1 max-w-md">
+            <label className="flex items-center gap-2 min-w-0 basis-full md:basis-auto md:flex-1 md:max-w-md">
               <span className="text-xs text-white/80 whitespace-nowrap shrink-0">
                 {sectionSearchConfig.label}
               </span>

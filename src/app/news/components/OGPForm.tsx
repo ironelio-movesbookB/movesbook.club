@@ -56,6 +56,8 @@ export type OGPFormInitialValues = {
   /** Exercise OGP: optional main-area value (Machines → Main area list). */
   sportEquipment?: string | null;
   visibility?: OgpVisibilitySettings;
+  /** OGP News edit: current topic (shown in the Topic select when `topicOptions` is set). */
+  topic?: string | null;
   /** Existing OGP preview (title/image/description/url) so Save works without re-fetch. */
   og?: OGPData | null;
 };
@@ -73,6 +75,8 @@ interface OGPFormProps {
       typology?: string | null;
       sportEquipment?: string | null;
       isFavourite?: boolean;
+      /** Set only when `topicOptions` is given (edit mode with Topic select). */
+      topic?: string;
     }
   ) => void;
   onSaveTyped?: (
@@ -92,6 +96,11 @@ interface OGPFormProps {
    * (Only me / club members / members + filters).
    */
   showClubAudienceRadios?: boolean;
+  /**
+   * When set, a "Topic" select is shown at the top of the form (OGP News edit),
+   * and the chosen topic is passed to `onPastedArticle`.
+   */
+  topicOptions?: string[];
 }
 
 function defaultVisibility(showClubAudienceRadios: boolean): OgpVisibilitySettings {
@@ -108,11 +117,16 @@ export default function OGPForm({
   isFavourite = false,
   initialValues = null,
   showClubAudienceRadios = false,
+  topicOptions,
 }: OGPFormProps) {
   const isMusic = variant === 'music';
   const isExercise = variant === 'exercise';
   const [url, setUrl] = useState(() => initialValues?.url ?? '');
   const [description, setDescription] = useState(() => initialValues?.description ?? '');
+  const showTopicSelect = Array.isArray(topicOptions) && topicOptions.length > 0;
+  const [topic, setTopic] = useState(
+    () => initialValues?.topic?.trim() || topicOptions?.[0] || ''
+  );
   const [languageCode, setLanguageCode] = useState<string>(() => initialValues?.languageCode ?? '');
   const [artist, setArtist] = useState(() => initialValues?.artist ?? '');
   const [musicTitle, setMusicTitle] = useState(() => initialValues?.musicTitle ?? '');
@@ -269,6 +283,7 @@ export default function OGPForm({
         typology: typologyToSave,
         sportEquipment: sportEquipmentToSave,
         isFavourite: isMusic ? isFavourite : undefined,
+        ...(showTopicSelect && topic.trim() ? { topic: topic.trim() } : {}),
       });
       setUrl('');
       setDescription('');
@@ -324,6 +339,27 @@ export default function OGPForm({
         description in the list of articles (column &quot;Pasted&quot;). All other entries will
         appear in the column &quot;Typed&quot;.
       </p>
+
+      {showTopicSelect && (
+        <div className="mb-4">
+          <label htmlFor="ogp-form-topic" className="block text-sm font-medium text-gray-700 mb-1">
+            Topic
+          </label>
+          <select
+            id="ogp-form-topic"
+            value={topic}
+            onChange={(e) => setTopic(e.target.value)}
+            className={fieldSelectClass}
+          >
+            {topic && !topicOptions!.includes(topic) && <option value={topic}>{topic}</option>}
+            {topicOptions!.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
 
       {/* URL input */}
       <div className="mb-4">
@@ -516,6 +552,7 @@ export default function OGPForm({
           onChange={setDescription}
           placeholder="Brief description..."
           minHeight="120px"
+          resizable
         />
       </div>
 

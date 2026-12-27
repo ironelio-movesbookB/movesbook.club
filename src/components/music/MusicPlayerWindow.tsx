@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Headphones,
+  Maximize2,
+  Minimize2,
   Music2,
   Pause,
   Play,
@@ -134,6 +136,20 @@ interface MusicPlayerWindowProps {
 
 const noAuthToken = () => null;
 
+/** TikTok posts onPlayerReady once it can be controlled; no answer → it shows "Watch on TikTok". */
+const TIKTOK_READY_TIMEOUT_MS = 8000;
+
+type FullscreenDocument = Document & {
+  webkitFullscreenElement?: Element | null;
+  webkitExitFullscreen?: () => void;
+};
+type FullscreenCapableElement = HTMLElement & { webkitRequestFullscreen?: () => void };
+
+function getFullscreenElement(): Element | null {
+  const doc = document as FullscreenDocument;
+  return doc.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
+}
+
 export default function MusicPlayerWindow({
   tracks,
   initialTrackId,
@@ -153,7 +169,28 @@ export default function MusicPlayerWindow({
   const [enlarged, setEnlarged] = useState(false);
   const trackListRef = useRef<HTMLDivElement>(null);
 
-  const [playerReady, setPlayerReady] = useState(false);
+  /**
+   * True once the embed has said it accepts commands (YouTube onReady/infoDelivery,
+   * TikTok onPlayerReady, Vimeo load). A ref so message handlers and timers never read a stale value.
+   */
+  const playerReadyRef = useRef(false);
+  /** The site refused to play this video here (TikTok "Watch on TikTok" screen, YouTube 101/150). */
+  const [embedUnavailable, setEmbedUnavailable] = useState(false);
+  const playerTimersRef = useRef<number[]>([]);
+  const clearPlayerTimers = useCallback(() => {
+    playerTimersRef.current.forEach((id) => {
+      window.clearTimeout(id);
+      window.clearInterval(id);
+    });
+    playerTimersRef.current = [];
+  }, []);
+
+  /** Box that holds the video; it is what goes full screen. */
+  const videoBoxRef = useRef<HTMLDivElement>(null);
+  const [nativeFullscreen, setNativeFullscreen] = useState(false);
+  /** Fallback where the Fullscreen API is missing (iPhone Safari): the box covers the window. */
+  const [pseudoFullscreen, setPseudoFullscreen] = useState(false);
+  const fullscreenActive = nativeFullscreen || pseudoFullscreen;
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -207,6 +244,24 @@ export default function MusicPlayerWindow({
   const ytPlaylistId = current ? extractYouTubePlaylistId(current.url) : null;
   const tiktokId = current ? extractTikTokVideoId(current.url) : null;
   const vimeoId = current ? extractVimeoVideoId(current.url) : null;
+
+  const embedSrc = (() => {
+    if (!current) return null;
+    if (mediaKind === 'youtube' && ytId) {
+      return youtubeEmbedSrc(ytId, autoplayEmbed);
+    }
+    if (mediaKind === 'tiktok' && tiktokId && /^\d+$/.test(tiktokId)) {
+      return tiktokPlayerSrc(tiktokId, autoplayEmbed);
+    }
+    if (mediaKind === 'vimeo' && vimeoId) {
+      const params = new URLSearchParams({
+        api: '1',
+        ...(autoplayEmbed ? { autoplay: '1' } : {}),
+      });
+      return `https://player.vimeo.com/video/${vimeoId}?${params.toString()}`;
+    }
+    return null;
+  })();
 
   const stopAudio = useCallback(() => {
     const audio = audioRef.current;
@@ -286,14 +341,16 @@ export default function MusicPlayerWindow({
       const next = ((index % playlist.length) + playlist.length) % playlist.length;
       stopAudio();
       sendStop();
+      clearPlayerTimers();
       pendingPlayRef.current = shouldPlay;
-      setPlayerReady(false);
+      playerReadyRef.current = false;
+      setEmbedUnavailable(false);
       setCurrentIndex(next);
       setEmbedKey((k) => k + 1);
       setAutoplayEmbed(shouldPlay);
       setStatus(shouldPlay ? 'playing' : 'stopped');
     },
-    [playlist.length, stopAudio, sendStop]
+    [playlist.length, stopAudio, sendStop, clearPlayerTimers]
   );
 
   // HTML5 audio tracks
@@ -344,16 +401,42 @@ export default function MusicPlayerWindow({
     const onMessage = (event: MessageEvent) => {
       // The playlist player reports through its own callbacks (handlePlaylistStatus).
       if (mediaKindRef.current === 'youtube-playlist') return;
-      const data = event.data;
+      // Only messages from this window's embed: the sponsor banner and other players post too.
+      const iframeWindow = iframeRef.current?.contentWindow;
+      if (!iframeWindow || event.source !== iframeWindow) return;
+
+      let parsed: unknown = event.data;
+      if (typeof parsed === 'string') {
+        try {
+          parsed = JSON.parse(parsed);
+        } catch {
+          return;
+        }
+      }
+      if (!parsed || typeof parsed !== 'object') return;
+      const data = parsed as Record<string, unknown>;
 
       // TikTok player kit
-      if (data && typeof data === 'object' && data['x-tiktok-player'] === true) {
+      if (data['x-tiktok-player'] === true) {
         if (data.type === 'onPlayerReady') {
-          setPlayerReady(true);
+          clearPlayerTimers();
+          playerReadyRef.current = true;
+          setEmbedUnavailable(false);
           if (pendingPlayRef.current) {
             pendingPlayRef.current = false;
             postTikTokCommand(iframeRef.current, 'play');
             setStatus('playing');
+          }
+        }
+        if (data.type === 'onPlayerError') {
+          const code = Number((data.value as { errorCode?: unknown } | undefined)?.errorCode);
+          pendingPlayRef.current = false;
+          if (code === 3002) {
+            // Autoplay blocked by the browser: a click on Play starts it.
+            setStatus('paused');
+          } else {
+            setEmbedUnavailable(true);
+            setStatus('stopped');
           }
         }
         if (data.type === 'onStateChange') {
@@ -372,93 +455,161 @@ export default function MusicPlayerWindow({
         return;
       }
 
-      // YouTube iframe API
-      let ytData = data;
-      if (typeof data === 'string') {
-        try {
-          ytData = JSON.parse(data);
-        } catch {
-          return;
+      // YouTube iframe API (answers once the "listening" handshake reached it)
+      const ytEvent = data.event;
+      if (ytEvent === 'onReady' || ytEvent === 'initialDelivery' || ytEvent === 'infoDelivery') {
+        if (!playerReadyRef.current) {
+          clearPlayerTimers();
+          playerReadyRef.current = true;
+          if (pendingPlayRef.current) {
+            pendingPlayRef.current = false;
+            postYouTubeCommand(iframeRef.current, 'playVideo');
+            setStatus('playing');
+          }
         }
       }
-      if (ytData && typeof ytData === 'object' && ytData.event === 'onReady') {
-        setPlayerReady(true);
-        if (pendingPlayRef.current) {
-          pendingPlayRef.current = false;
-          postYouTubeCommand(iframeRef.current, 'playVideo');
-          setStatus('playing');
-        }
-      }
-      if (ytData && typeof ytData === 'object' && ytData.event === 'infoDelivery') {
-        const playerState = ytData.info?.playerState;
+      if (ytEvent === 'infoDelivery' || ytEvent === 'onStateChange') {
+        const playerState =
+          ytEvent === 'onStateChange'
+            ? data.info
+            : (data.info as { playerState?: unknown } | undefined)?.playerState;
         // 1 playing, 2 paused, 0 ended, 5 cued
         if (playerState === 1) setStatus('playing');
         else if (playerState === 2) setStatus('paused');
         else if (playerState === 0) setStatus('stopped');
       }
+      if (ytEvent === 'onError') {
+        // 100 removed / private, 101 + 150 the owner does not allow embedding.
+        const code = Number(data.info);
+        if (code === 100 || code === 101 || code === 150) {
+          pendingPlayRef.current = false;
+          setEmbedUnavailable(true);
+          setStatus('stopped');
+        }
+      }
     };
 
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [playlist.length, currentIndex, loadTrackAt]);
+  }, [playlist.length, currentIndex, loadTrackAt, clearPlayerTimers]);
 
-  // Notify YouTube iframe we want API events after load
   const handleIframeLoad = useCallback(() => {
     const iframe = iframeRef.current;
     if (!iframe?.contentWindow) return;
+    clearPlayerTimers();
+    playerReadyRef.current = false;
+    const kind = mediaKindRef.current;
 
-    if (mediaKindRef.current === 'youtube') {
-      // Handshake so YouTube starts sending events / accepting commands
-      iframe.contentWindow.postMessage(
-        JSON.stringify({ event: 'listening', id: embedKey }),
-        '*'
-      );
-      setPlayerReady(true);
-      if (pendingPlayRef.current || autoplayEmbed) {
-        // Small delay so the player accepts commands after load
-        window.setTimeout(() => {
-          postYouTubeCommand(iframeRef.current, 'playVideo');
+    if (kind === 'youtube') {
+      // Handshake, repeated like the YouTube IFrame API does until the player answers:
+      // before that YouTube sends no events and drops commands.
+      const listen = () =>
+        iframeRef.current?.contentWindow?.postMessage(
+          JSON.stringify({ event: 'listening', id: embedKey, channel: 'widget' }),
+          '*'
+        );
+      listen();
+      let tries = 0;
+      const timer = window.setInterval(() => {
+        tries += 1;
+        if (playerReadyRef.current || tries > 40) {
+          window.clearInterval(timer);
+          return;
+        }
+        listen();
+      }, 250);
+      playerTimersRef.current.push(timer);
+      // A pending Play is sent when the player answers (message handler).
+    }
+
+    if (kind === 'tiktok') {
+      // TikTok answers with onPlayerReady. Without it the frame shows TikTok's
+      // "Watch this video on TikTok" screen (embedding refused or embed limit) and
+      // cannot be played or paused from here.
+      const timer = window.setTimeout(() => {
+        if (playerReadyRef.current) return;
+        setEmbedUnavailable(true);
+        if (pendingPlayRef.current) {
           pendingPlayRef.current = false;
-          setStatus('playing');
-        }, 300);
-      }
+          setStatus('stopped');
+        }
+      }, TIKTOK_READY_TIMEOUT_MS);
+      playerTimersRef.current.push(timer);
     }
 
-    if (mediaKindRef.current === 'tiktok') {
-      // TikTok emits onPlayerReady; also retry play if we already asked for it
-      if (pendingPlayRef.current || autoplayEmbed) {
-        window.setTimeout(() => {
-          postTikTokCommand(iframeRef.current, 'play');
-        }, 400);
+    if (kind === 'vimeo') {
+      playerReadyRef.current = true;
+      if (pendingPlayRef.current) {
+        pendingPlayRef.current = false;
+        const timer = window.setTimeout(() => postVimeoCommand(iframeRef.current, 'play'), 300);
+        playerTimersRef.current.push(timer);
+        setStatus('playing');
       }
     }
-
-    if (mediaKindRef.current === 'vimeo') {
-      setPlayerReady(true);
-      if (pendingPlayRef.current || autoplayEmbed) {
-        window.setTimeout(() => {
-          postVimeoCommand(iframeRef.current, 'play');
-          pendingPlayRef.current = false;
-          setStatus('playing');
-        }, 300);
-      }
-    }
-  }, [embedKey, autoplayEmbed]);
+  }, [embedKey, clearPlayerTimers]);
 
   useEffect(() => {
     return () => {
       stopAudio();
       sendStop();
+      clearPlayerTimers();
     };
-  }, [stopAudio, sendStop]);
+  }, [stopAudio, sendStop, clearPlayerTimers]);
+
+  // Full screen: follow the browser (Esc, the video's own full-screen button, …).
+  useEffect(() => {
+    const onChange = () => {
+      const el = getFullscreenElement();
+      setNativeFullscreen(Boolean(el) && el === videoBoxRef.current);
+    };
+    document.addEventListener('fullscreenchange', onChange);
+    document.addEventListener('webkitfullscreenchange', onChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onChange);
+      document.removeEventListener('webkitfullscreenchange', onChange);
+    };
+  }, []);
+
+  const toggleFullscreen = useCallback(() => {
+    if (pseudoFullscreen) {
+      setPseudoFullscreen(false);
+      return;
+    }
+    const doc = document as FullscreenDocument;
+    if (getFullscreenElement()) {
+      if (doc.exitFullscreen) void doc.exitFullscreen().catch(() => undefined);
+      else doc.webkitExitFullscreen?.();
+      return;
+    }
+    const box = videoBoxRef.current as FullscreenCapableElement | null;
+    if (!box) return;
+    try {
+      if (box.requestFullscreen) {
+        void box.requestFullscreen().catch(() => setPseudoFullscreen(true));
+      } else if (box.webkitRequestFullscreen) {
+        box.webkitRequestFullscreen();
+      } else {
+        setPseudoFullscreen(true);
+      }
+    } catch {
+      setPseudoFullscreen(true);
+    }
+  }, [pseudoFullscreen]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key !== 'Escape') return;
+      // In real full screen the browser itself leaves full screen on Esc.
+      if (getFullscreenElement()) return;
+      if (pseudoFullscreen) {
+        setPseudoFullscreen(false);
+        return;
+      }
+      onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [onClose, pseudoFullscreen]);
 
   /** Status from the YouTube playlist player (also when a song is clicked in its list). */
   const handlePlaylistStatus = useCallback((next: MoodMusicPlayerStatus) => {
@@ -489,39 +640,32 @@ export default function MusicPlayerWindow({
       return;
     }
 
-    if (mediaKind === 'external') {
-      // No controllable embed — open original in a new tab as fallback
+    if (!embedSrc || embedUnavailable) {
+      // Nothing to control here (unknown link, short TikTok link, or the site refused
+      // to play the video inside another page): open the original in a new tab.
       window.open(current.url, '_blank', 'noopener,noreferrer');
-      setStatus('playing');
       return;
     }
 
-    // Controllable embeds (YouTube / TikTok / Vimeo)
-    pendingPlayRef.current = true;
+    // Controllable embeds (YouTube / TikTok / Vimeo). Never reload the frame here: a
+    // reload restarts the video and the Pause that follows reaches a player still loading.
+    // Send the command now; if the player has not answered yet, again once it does.
+    pendingPlayRef.current = !playerReadyRef.current;
+    sendPlay();
     setStatus('playing');
-
-    if (playerReady && iframeRef.current) {
-      sendPlay();
-      pendingPlayRef.current = false;
-      return;
-    }
-
-    // Player not ready yet: remount with autoplay and play on ready/load
-    setAutoplayEmbed(true);
-    setEmbedKey((k) => k + 1);
-    setPlayerReady(false);
-  }, [current, mediaKind, playerReady, sendPlay]);
+  }, [current, mediaKind, embedSrc, embedUnavailable, sendPlay]);
 
   const handlePause = useCallback(() => {
+    pendingPlayRef.current = false;
     if (mediaKind === 'audio') {
       audioRef.current?.pause();
       setStatus('paused');
       return;
     }
-    pendingPlayRef.current = false;
+    if (mediaKind !== 'youtube-playlist' && (!embedSrc || embedUnavailable)) return;
     sendPause();
     setStatus('paused');
-  }, [mediaKind, sendPause]);
+  }, [mediaKind, embedSrc, embedUnavailable, sendPause]);
 
   const handleStop = useCallback(() => {
     pendingPlayRef.current = false;
@@ -537,12 +681,13 @@ export default function MusicPlayerWindow({
       return;
     }
     sendStop();
+    clearPlayerTimers();
     setAutoplayEmbed(false);
     setStatus('stopped');
     // Remount without autoplay so the preview returns to a stopped frame
+    playerReadyRef.current = false;
     setEmbedKey((k) => k + 1);
-    setPlayerReady(false);
-  }, [mediaKind, stopAudio, sendStop]);
+  }, [mediaKind, stopAudio, sendStop, clearPlayerTimers]);
 
   const handlePrev = useCallback(() => {
     if (playlist.length === 0) return;
@@ -611,25 +756,14 @@ export default function MusicPlayerWindow({
       active: status === 'stopped',
       stopSquare: true,
     },
+    {
+      key: 'fullscreen',
+      label: fullscreenActive ? 'Exit full screen' : 'Full screen',
+      Icon: fullscreenActive ? Minimize2 : Maximize2,
+      onClick: toggleFullscreen,
+      active: fullscreenActive,
+    },
   ];
-
-  const embedSrc = (() => {
-    if (!current) return null;
-    if (mediaKind === 'youtube' && ytId) {
-      return youtubeEmbedSrc(ytId, autoplayEmbed);
-    }
-    if (mediaKind === 'tiktok' && tiktokId && /^\d+$/.test(tiktokId)) {
-      return tiktokPlayerSrc(tiktokId, autoplayEmbed);
-    }
-    if (mediaKind === 'vimeo' && vimeoId) {
-      const params = new URLSearchParams({
-        api: '1',
-        ...(autoplayEmbed ? { autoplay: '1' } : {}),
-      });
-      return `https://player.vimeo.com/video/${vimeoId}?${params.toString()}`;
-    }
-    return null;
-  })();
 
   return (
     <div
@@ -757,6 +891,20 @@ export default function MusicPlayerWindow({
                 </svg>
               </button>
               <h3 className="text-sm font-semibold tracking-wide">My Playlist</h3>
+              <button
+                type="button"
+                onClick={toggleFullscreen}
+                disabled={!current}
+                className="ml-auto flex h-7 w-7 shrink-0 items-center justify-center rounded text-white/85 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-40"
+                aria-label={fullscreenActive ? 'Exit full screen' : 'Full screen'}
+                title={fullscreenActive ? 'Exit full screen' : 'Full screen'}
+              >
+                {fullscreenActive ? (
+                  <Minimize2 className="h-4 w-4" aria-hidden />
+                ) : (
+                  <Maximize2 className="h-4 w-4" aria-hidden />
+                )}
+              </button>
             </div>
 
             {/* Title + player stay fixed; only the song list below scrolls. */}
@@ -785,11 +933,34 @@ export default function MusicPlayerWindow({
                 ) : null}
               </div>
 
+              {embedUnavailable ? (
+                <p className="mb-3 shrink-0 border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
+                  This video cannot be played inside Movesbook: its site only lets it be watched
+                  there. Press Play to open it in a new tab.
+                </p>
+              ) : null}
+
               <div
-                className={`mb-3 aspect-video w-full shrink-0 overflow-hidden rounded-sm border border-white/30 bg-black ${
-                  enlarged ? 'max-h-[50vh]' : 'max-h-[44vh]'
-                }`}
+                ref={videoBoxRef}
+                className={
+                  pseudoFullscreen
+                    ? 'fixed inset-0 z-[80] bg-black'
+                    : `relative mb-3 aspect-video w-full shrink-0 overflow-hidden rounded-sm border border-white/30 bg-black ${
+                        enlarged ? 'max-h-[50vh]' : 'max-h-[44vh]'
+                      }`
+                }
               >
+                {fullscreenActive ? (
+                  <button
+                    type="button"
+                    onClick={toggleFullscreen}
+                    className="absolute right-3 top-3 z-10 flex h-9 w-9 items-center justify-center rounded-full border border-white/60 bg-black/60 text-white transition-colors hover:bg-black/80"
+                    aria-label="Exit full screen"
+                    title="Exit full screen"
+                  >
+                    <Minimize2 className="h-4 w-4" aria-hidden />
+                  </button>
+                ) : null}
                 {mediaKind === 'youtube-playlist' && ytPlaylistId ? (
                   <div className="flex h-full w-full">
                     <MoodMusicPlayer

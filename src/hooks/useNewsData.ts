@@ -95,6 +95,8 @@ export interface UseNewsDataResult {
       isFavourite?: boolean;
       /** Events Archive: event-specific fields. */
       event?: EventDetails | null;
+      /** OGP News full edit: move to another topic. */
+      topic?: string;
     }
   ) => Promise<void>;
   /** Save or merge an OGP News group. Throws with `exists` on 409 when confirmExisting is false. */
@@ -760,6 +762,7 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
         sportEquipment?: string | null;
         isFavourite?: boolean;
         event?: EventDetails | null;
+        topic?: string;
       }
     ) => {
       if (!effectiveUserId) return;
@@ -793,6 +796,7 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
           visibilityCountries: vis?.countries ?? [],
           visibilityLanguages: vis?.languages ?? [],
           visibilitySports: vis?.sports ?? [],
+          ...(data.topic?.trim() ? { topic: data.topic.trim() } : {}),
           ...(data.event ?? {}),
         }),
       });
@@ -820,6 +824,7 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
                 registrationType: data.registrationType ?? null,
                 isFavourite: data.isFavourite ?? false,
                 languageCode: data.languageCode ?? undefined,
+                ...(data.topic?.trim() ? { topic: data.topic.trim() } : {}),
                 ...(data.event ? { event: data.event } : {}),
                 visibility: {
                   userTypes: vis?.userTypes ?? [],

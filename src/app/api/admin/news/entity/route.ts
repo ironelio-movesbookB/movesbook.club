@@ -31,6 +31,8 @@ export type EntityNewsItem =
       method: string | null;
       briefDesc: string | null;
       internetLink: string | null;
+      /** Country of the user who posted it (null when unknown). */
+      creatorCountry: string | null;
     }
   | {
       kind: 'ogp' | 'ogp-group';
@@ -45,6 +47,8 @@ export type EntityNewsItem =
       customDescription: string | null;
       memberCount?: number;
       expiresAt: string | null;
+      /** Country of the user who posted it (null when unknown). */
+      creatorCountry: string | null;
     };
 
 const ENTITY_TYPES: EntityType[] = ['club', 'team', 'coach', 'group'];
@@ -61,6 +65,7 @@ const newsSelect = {
   method: true,
   briefDesc: true,
   internetLink: true,
+  userId: true,
   category: { select: { categoryName: true } },
 } satisfies Prisma.NewsSelect;
 
@@ -74,10 +79,22 @@ type NewsRow = {
   method: string | null;
   briefDesc: string | null;
   internetLink: string | null;
+  userId: string | null;
   category: { categoryName: string } | null;
 };
 
-function mapNews(n: NewsRow): EntityNewsItem {
+/** News has no user relation: map poster ids → country in one query. */
+async function loadNewsCountries(rows: NewsRow[]): Promise<Map<string, string | null>> {
+  const ids = Array.from(new Set(rows.map((n) => n.userId).filter((id): id is string => Boolean(id))));
+  if (ids.length === 0) return new Map();
+  const users = await prisma.user.findMany({
+    where: { id: { in: ids } },
+    select: { id: true, country: true },
+  });
+  return new Map(users.map((u) => [u.id, u.country ?? null] as const));
+}
+
+function mapNews(n: NewsRow, countryByUserId: Map<string, string | null>): EntityNewsItem {
   return {
     kind: 'news',
     id: n.id,
@@ -89,6 +106,7 @@ function mapNews(n: NewsRow): EntityNewsItem {
     method: n.method,
     briefDesc: n.briefDesc,
     internetLink: n.internetLink,
+    creatorCountry: n.userId ? (countryByUserId.get(n.userId) ?? null) : null,
   };
 }
 
@@ -103,7 +121,7 @@ const ogpSelect = {
   customDescription: true,
   expiresAt: true,
   deletedAt: true,
-  user: { select: { username: true } },
+  user: { select: { username: true, country: true } },
 } satisfies Prisma.OgpArticleSelect;
 
 type OgpRow = {
@@ -116,7 +134,7 @@ type OgpRow = {
   description: string | null;
   customDescription: string | null;
   expiresAt: Date | null;
-  user: { username: string } | null;
+  user: { username: string; country: string | null } | null;
 };
 
 function mapOgp(a: OgpRow): EntityNewsItem {
@@ -132,6 +150,7 @@ function mapOgp(a: OgpRow): EntityNewsItem {
     description: a.description,
     customDescription: a.customDescription,
     expiresAt: a.expiresAt?.toISOString() ?? null,
+    creatorCountry: a.user?.country ?? null,
   };
 }
 
@@ -144,7 +163,7 @@ const groupSelect = {
   customDescription: true,
   expiresAt: true,
   deletedAt: true,
-  user: { select: { username: true } },
+  user: { select: { username: true, country: true } },
   items: {
     orderBy: [{ sortOrder: 'asc' }, { addedAt: 'asc' }],
     take: 1,
@@ -165,7 +184,7 @@ type GroupRow = {
   coverImage: string | null;
   customDescription: string | null;
   expiresAt: Date | null;
-  user: { username: string } | null;
+  user: { username: string; country: string | null } | null;
   items: {
     ogpArticle: {
       title: string | null;
@@ -193,6 +212,7 @@ function mapGroup(g: GroupRow): EntityNewsItem {
     customDescription: g.customDescription ?? first?.customDescription ?? null,
     memberCount: g._count.items,
     expiresAt: g.expiresAt?.toISOString() ?? null,
+    creatorCountry: g.user?.country ?? null,
   };
 }
 
@@ -228,8 +248,9 @@ async function loadClubFeed(clubId: string, feed: FeedType): Promise<EntityNewsI
       : Promise.resolve([]),
   ]);
 
+  const newsCountries = await loadNewsCountries(newsShares.map((r) => r.news));
   return [
-    ...newsShares.map((r) => mapNews(r.news)),
+    ...newsShares.map((r) => mapNews(r.news, newsCountries)),
     ...ogpShares.map((r) => mapOgp(r.ogpArticle)),
     ...groupShares.map((r) => mapGroup(r.ogpNewsGroup)),
   ];
@@ -267,7 +288,12 @@ async function loadUserFeed(userId: string, feed: FeedType): Promise<EntityNewsI
       : Promise.resolve([]),
   ]);
 
-  return [...news.map(mapNews), ...ogp.map(mapOgp), ...groups.map(mapGroup)];
+  const newsCountries = await loadNewsCountries(news);
+  return [
+    ...news.map((n) => mapNews(n, newsCountries)),
+    ...ogp.map(mapOgp),
+    ...groups.map(mapGroup),
+  ];
 }
 
 export async function GET(request: NextRequest) {

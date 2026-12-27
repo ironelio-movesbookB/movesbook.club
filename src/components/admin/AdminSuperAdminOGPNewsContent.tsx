@@ -8,7 +8,8 @@ import NewsTopicBar, { type NewsTopic, ALL_TOPICS, ALL_USER_SECTORS, ALL_SUPER_A
 import NewTopicModal from '@/app/news/components/NewTopicModal';
 import NewsTopicSortModal from '@/app/news/components/NewsTopicSortModal';
 import OGPForm from '@/app/news/components/OGPForm';
-import NewsArticlesList from '@/app/news/components/NewsArticlesList';
+import NewsArticlesList, { type ArticlePasted } from '@/app/news/components/NewsArticlesList';
+import { defaultSettings } from '@/app/news/components/NewsSettingModal';
 import { ADMIN_OGP_EXPAND_EVENT } from '@/lib/adminOgpExpand';
 import { resolveIsSuperAdminFromStorage } from '@/lib/panelSession';
 
@@ -57,6 +58,7 @@ export default function AdminSuperAdminOGPNewsContent({
     removePastedArticle,
     updatePastedArticleSettings,
     updatePastedArticleTopic,
+    updatePastedArticle,
     saveOgpNewsGroup,
     removeOgpNewsGroup,
     updateOgpNewsGroup,
@@ -150,6 +152,8 @@ export default function AdminSuperAdminOGPNewsContent({
   }, [router]);
 
   const [showOgpForm, setShowOgpForm] = useState(false);
+  /** OGP News being edited (pencil) — the Add article form opens prefilled with all its fields. */
+  const [editingArticle, setEditingArticle] = useState<ArticlePasted | null>(null);
   const [showNewTopicModal, setShowNewTopicModal] = useState(false);
   const [showTopicSortModal, setShowTopicSortModal] = useState(false);
   const [topicModalEditing, setTopicModalEditing] = useState<string | null>(null);
@@ -257,8 +261,33 @@ export default function AdminSuperAdminOGPNewsContent({
     [updatePastedArticleTopic]
   );
 
+  const closeOgpForm = useCallback(() => {
+    setShowOgpForm(false);
+    setEditingArticle(null);
+  }, []);
+
+  const handleEditPasted = useCallback((article: ArticlePasted) => {
+    setEditingArticle(article);
+    setShowOgpForm(true);
+  }, []);
+
+  /** Real topics for the edit form's Topic select (no "All" pseudo-topics). */
+  const editTopicOptions = useMemo(
+    () => topics.filter((t) => t !== ALL_TOPICS && t !== ALL_USER_SECTORS && t !== ALL_SUPER_ADMIN),
+    [topics]
+  );
+
   const handlePastedArticle = useCallback(
     async (data: Parameters<Parameters<typeof OGPForm>[0]['onPastedArticle']>[0]) => {
+      if (editingArticle) {
+        try {
+          await updatePastedArticle(editingArticle.id, data);
+          closeOgpForm();
+        } catch (e) {
+          console.error(e);
+        }
+        return;
+      }
       try {
         const targetTopic =
           activeTopic === ALL_TOPICS || activeTopic === ALL_USER_SECTORS || activeTopic === ALL_SUPER_ADMIN
@@ -272,7 +301,7 @@ export default function AdminSuperAdminOGPNewsContent({
         console.error(e);
       }
     },
-    [activeTopic, addPastedArticle]
+    [activeTopic, addPastedArticle, editingArticle, updatePastedArticle, closeOgpForm]
   );
 
   const handleSaveOgpNewsGroup = useCallback(
@@ -424,7 +453,7 @@ export default function AdminSuperAdminOGPNewsContent({
           {showOgpForm && (
             <div
               className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
-              onClick={() => setShowOgpForm(false)}
+              onClick={closeOgpForm}
               role="dialog"
               aria-modal="true"
               aria-labelledby="ogp-modal-title"
@@ -432,15 +461,15 @@ export default function AdminSuperAdminOGPNewsContent({
               <div
                 className="bg-white rounded-xl shadow-xl max-w-3xl w-full max-h-[90vh] overflow-y-auto"
                 onClick={(e) => e.stopPropagation()}
-                onKeyDown={(e) => e.key === 'Escape' && setShowOgpForm(false)}
+                onKeyDown={(e) => e.key === 'Escape' && closeOgpForm()}
               >
-                <div className="flex justify-between items-center p-4 border-b border-gray-200 sticky top-0 bg-white rounded-t-xl">
+                <div className="flex justify-between items-center p-4 border-b border-gray-200 sticky top-0 z-10 bg-white rounded-t-xl">
                   <h2 id="ogp-modal-title" className="text-lg font-semibold text-gray-900">
-                    Add article
+                    {editingArticle ? 'Edit article' : 'Add article'}
                   </h2>
                   <button
                     type="button"
-                    onClick={() => setShowOgpForm(false)}
+                    onClick={closeOgpForm}
                     className="p-1 rounded-lg text-gray-500 hover:bg-gray-100 hover:text-gray-700 transition-colors"
                     aria-label="Close"
                   >
@@ -449,9 +478,30 @@ export default function AdminSuperAdminOGPNewsContent({
                 </div>
                 <div className="p-6">
                   <OGPForm
+                    key={editingArticle?.id ?? 'new-news'}
+                    initialValues={
+                      editingArticle
+                        ? {
+                            url: editingArticle.url,
+                            description: editingArticle.customDescription ?? '',
+                            languageCode: editingArticle.languageCode ?? '',
+                            topic: editingArticle.topic ?? null,
+                            visibility: editingArticle.visibility ?? defaultSettings,
+                            og: {
+                              title: editingArticle.title,
+                              image: editingArticle.image,
+                              description: editingArticle.description,
+                              url: editingArticle.url,
+                              siteName: editingArticle.siteName,
+                              type: editingArticle.type,
+                            },
+                          }
+                        : null
+                    }
+                    topicOptions={editingArticle ? editTopicOptions : undefined}
                     onPastedArticle={handlePastedArticle}
-                    onSaveTyped={handleSaveTyped}
-                    onCancel={() => setShowOgpForm(false)}
+                    onSaveTyped={editingArticle ? undefined : handleSaveTyped}
+                    onCancel={closeOgpForm}
                   />
                 </div>
               </div>
@@ -470,7 +520,15 @@ export default function AdminSuperAdminOGPNewsContent({
             currentUserCountry={viewAsUsername ? viewAsUserCountry : null}
             onUpdatePastedSettings={handleUpdatePastedSettings}
             onUpdatePastedTopic={handleUpdatePastedTopic}
-            onAddClick={viewAsUsername ? undefined : () => setShowOgpForm((prev) => !prev)}
+            onEditPasted={viewAsUsername ? undefined : handleEditPasted}
+            onAddClick={
+              viewAsUsername
+                ? undefined
+                : () => {
+                    setEditingArticle(null);
+                    setShowOgpForm((prev) => !prev);
+                  }
+            }
             addButtonDisabled={
               activeTopic === ALL_TOPICS || activeTopic === ALL_USER_SECTORS || activeTopic === ALL_SUPER_ADMIN
             }

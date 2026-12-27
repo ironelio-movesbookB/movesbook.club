@@ -9,6 +9,11 @@ import {
   type LegendKey,
   type ListRow,
 } from '@/components/search/NetworkSearchListClient';
+import SharedNewsItemPreviewModal, {
+  previewPayloadFromFeedItem,
+  type SharedNewsPreviewPayload,
+} from '@/components/news/SharedNewsItemPreviewModal';
+import { formatCountry } from '@/components/news/NewsFeedMetaLine';
 
 type EntityType = 'coach' | 'team' | 'club';
 type FeedType = 'global' | 'news' | 'ogp';
@@ -43,6 +48,7 @@ type EntityNewsItem =
       method: string | null;
       briefDesc: string | null;
       internetLink: string | null;
+      creatorCountry?: string | null;
     }
   | {
       kind: 'ogp' | 'ogp-group';
@@ -57,6 +63,7 @@ type EntityNewsItem =
       customDescription: string | null;
       memberCount?: number;
       expiresAt: string | null;
+      creatorCountry?: string | null;
     };
 
 function isEntityType(v: string | null): v is EntityType {
@@ -274,6 +281,8 @@ function EntityNewsView({
   const [ownerUsername, setOwnerUsername] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  /** Item shown in the preview popup (same popup as the OGP News / Global News cards). */
+  const [preview, setPreview] = useState<SharedNewsPreviewPayload | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -378,16 +387,22 @@ function EntityNewsView({
         ) : (
           <ul className="space-y-3">
             {items.map((item) => (
-              <EntityNewsCard key={`${item.kind}-${item.id}`} item={item} />
+              <EntityNewsCard
+                key={`${item.kind}-${item.id}`}
+                item={item}
+                onPreview={() => setPreview(previewPayloadFromFeedItem(item))}
+              />
             ))}
           </ul>
         )}
       </div>
+
+      <SharedNewsItemPreviewModal item={preview} onClose={() => setPreview(null)} />
     </div>
   );
 }
 
-function EntityNewsCard({ item }: { item: EntityNewsItem }) {
+function EntityNewsCard({ item, onPreview }: { item: EntityNewsItem; onPreview: () => void }) {
   const src = newsImageSrc(item);
   const title = item.title?.trim() || (item.kind === 'news' ? 'Untitled news' : item.url || 'OGP News');
   const summary =
@@ -401,6 +416,7 @@ function EntityNewsCard({ item }: { item: EntityNewsItem }) {
         ? `/news/group/${item.id}`
         : item.url;
   const external = item.kind === 'ogp';
+  const country = item.creatorCountry?.trim() ? formatCountry(item.creatorCountry.trim()) : null;
 
   return (
     <li className="flex gap-4 rounded-xl border border-gray-200 bg-white p-4 shadow-sm transition-shadow hover:shadow-md">
@@ -416,6 +432,19 @@ function EntityNewsCard({ item }: { item: EntityNewsItem }) {
       </div>
 
       <div className="min-w-0 flex-1">
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={onPreview}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              onPreview();
+            }
+          }}
+          className="-m-1 cursor-pointer rounded-lg p-1 transition-colors hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500"
+          aria-label={`Preview ${title}`}
+        >
         <div className="mb-1 flex flex-wrap items-center gap-2">
           <span
             className={`rounded px-2 py-0.5 text-xs font-semibold uppercase tracking-wide ${
@@ -449,7 +478,11 @@ function EntityNewsCard({ item }: { item: EntityNewsItem }) {
         {summary ? <p className="mt-1 line-clamp-2 text-sm text-gray-600">{summary}</p> : null}
         <p className="mt-1 text-xs text-gray-500">
           Posted by {(item.kind === 'news' ? item.author : item.creatorUsername) || '—'}
+          {country ? (
+            <span className="ml-3 font-medium text-red-600">Country {country}</span>
+          ) : null}
         </p>
+        </div>
 
         {viewHref ? (
           <div className="mt-3">

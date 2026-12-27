@@ -3,7 +3,8 @@
 import React, { useRef, useState, useEffect, useCallback } from 'react';
 import { 
   Bold, Italic, Underline, AlignLeft, AlignCenter, AlignRight, AlignJustify,
-  List, ListOrdered, Link, Image as ImageIcon, Code, Quote, Undo, Redo, Type
+  List, ListOrdered, Link, Image as ImageIcon, Code, Quote, Undo, Redo, Type,
+  ChevronsUpDown
 } from 'lucide-react';
 
 interface RichTextEditorProps {
@@ -14,7 +15,18 @@ interface RichTextEditorProps {
   language?: string;
   /** Bump to force re-sync from `value` (e.g. after auto-translate). */
   revision?: number;
+  /**
+   * Show a drag handle at the bottom-right corner to stretch the text frame up/down.
+   * Until the user drags it, the frame grows with its content up to AUTO_MAX_HEIGHT_PX
+   * and then scrolls; after a drag, it keeps the chosen height.
+   */
+  resizable?: boolean;
 }
+
+/** Resizable editors stop auto-growing at this height (then scroll) until resized by hand. */
+const AUTO_MAX_HEIGHT_PX = 320;
+/** Keyboard step for the resize handle (Arrow Up / Arrow Down). */
+const RESIZE_STEP_PX = 40;
 
 function parseMinHeightPx(minHeight: string): number {
   const n = parseInt(minHeight, 10);
@@ -28,19 +40,70 @@ export default function RichTextEditor({
   minHeight = '150px',
   language = 'English',
   revision = 0,
+  resizable = false,
 }: RichTextEditorProps) {
   const editorRef = useRef<HTMLDivElement>(null);
   const [isFocused, setIsFocused] = useState(false);
   const lastAppliedValueRef = useRef<string>('');
   const lastAppliedRevisionRef = useRef(0);
   const minHeightPx = parseMinHeightPx(minHeight);
+  /** Height chosen with the resize handle (null = automatic). */
+  const manualHeightRef = useRef<number | null>(null);
+  const dragRef = useRef<{ startY: number; startHeight: number } | null>(null);
 
   const adjustHeight = useCallback(() => {
     const el = editorRef.current;
     if (!el) return;
+    if (resizable && manualHeightRef.current != null) {
+      el.style.height = `${manualHeightRef.current}px`;
+      return;
+    }
     el.style.height = 'auto';
-    el.style.height = `${Math.max(minHeightPx, el.scrollHeight)}px`;
-  }, [minHeightPx]);
+    const grown = Math.max(minHeightPx, el.scrollHeight);
+    el.style.height = `${resizable ? Math.min(grown, Math.max(minHeightPx, AUTO_MAX_HEIGHT_PX)) : grown}px`;
+  }, [minHeightPx, resizable]);
+
+  const setManualHeight = useCallback(
+    (height: number) => {
+      const el = editorRef.current;
+      if (!el) return;
+      const next = Math.max(minHeightPx, Math.round(height));
+      manualHeightRef.current = next;
+      el.style.height = `${next}px`;
+    },
+    [minHeightPx]
+  );
+
+  const handleResizePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const el = editorRef.current;
+    if (!el) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragRef.current = { startY: e.clientY, startHeight: el.getBoundingClientRect().height };
+  };
+
+  const handleResizePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const drag = dragRef.current;
+    if (!drag) return;
+    setManualHeight(drag.startHeight + (e.clientY - drag.startY));
+  };
+
+  const handleResizePointerEnd = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (!dragRef.current) return;
+    dragRef.current = null;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+  };
+
+  const handleResizeKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    const el = editorRef.current;
+    if (!el) return;
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    e.preventDefault();
+    const current = el.getBoundingClientRect().height;
+    setManualHeight(current + (e.key === 'ArrowDown' ? RESIZE_STEP_PX : -RESIZE_STEP_PX));
+  };
 
   useEffect(() => {
     if (!editorRef.current) return;
@@ -250,21 +313,42 @@ export default function RichTextEditor({
         </button>
       </div>
 
-      <div
-        ref={editorRef}
-        contentEditable
-        onInput={handleInput}
-        onFocus={() => setIsFocused(true)}
-        onBlur={() => {
-          setIsFocused(false);
-          handleInput();
-        }}
-        className={`p-4 outline-none overflow-visible ${isFocused ? 'ring-2 ring-blue-500' : ''}`}
-        style={{ minHeight }}
-        data-placeholder={placeholder}
-        suppressContentEditableWarning
-        aria-label={language}
-      />
+      <div className={resizable ? 'relative' : undefined}>
+        <div
+          ref={editorRef}
+          contentEditable
+          onInput={handleInput}
+          onFocus={() => setIsFocused(true)}
+          onBlur={() => {
+            setIsFocused(false);
+            handleInput();
+          }}
+          className={`p-4 outline-none ${resizable ? 'overflow-y-auto pb-7' : 'overflow-visible'} ${isFocused ? 'ring-2 ring-blue-500' : ''}`}
+          style={{ minHeight }}
+          data-placeholder={placeholder}
+          suppressContentEditableWarning
+          aria-label={language}
+        />
+        {resizable && (
+          <button
+            type="button"
+            onPointerDown={handleResizePointerDown}
+            onPointerMove={handleResizePointerMove}
+            onPointerUp={handleResizePointerEnd}
+            onPointerCancel={handleResizePointerEnd}
+            onKeyDown={handleResizeKeyDown}
+            onDoubleClick={() => {
+              manualHeightRef.current = null;
+              adjustHeight();
+            }}
+            className="absolute bottom-1 right-1 flex h-6 w-6 cursor-ns-resize touch-none items-center justify-center rounded border border-gray-300 bg-white/90 text-gray-500 shadow-sm hover:bg-gray-100 hover:text-gray-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+            title="Drag up or down to resize (double-click to reset)"
+            aria-label="Resize text area (drag, or use Arrow Up / Arrow Down)"
+          >
+            <ChevronsUpDown className="h-4 w-4" />
+          </button>
+        )}
+      </div>
 
       <style jsx>{`
         [contentEditable]:empty:before {

@@ -77,6 +77,43 @@ function isArticleVisible(article: any, ctx: VisibilityCtx): boolean {
   return true;
 }
 
+/**
+ * From / To date filter on News.date. Dates come as "YYYY-MM-DD"; the To date
+ * includes the whole day. Returns null when no valid date is given.
+ */
+function parseArchiveDateRange(
+  fromDate: string | null,
+  toDate: string | null,
+): { gte?: Date; lte?: Date } | null {
+  const range: { gte?: Date; lte?: Date } = {};
+  if (fromDate) {
+    const from = new Date(`${fromDate}T00:00:00.000Z`);
+    if (!Number.isNaN(from.getTime())) range.gte = from;
+  }
+  if (toDate) {
+    const to = new Date(`${toDate}T23:59:59.999Z`);
+    if (!Number.isNaN(to.getTime())) range.lte = to;
+  }
+  return range.gte || range.lte ? range : null;
+}
+
+/** Distinct, non-empty News sections, sorted. */
+async function listNewsSections(): Promise<string[]> {
+  try {
+    const rows = await prisma.news.findMany({
+      where: { section: { not: null } },
+      distinct: ['section'],
+      select: { section: true },
+    });
+    return rows
+      .map((r) => r.section?.trim() ?? '')
+      .filter(Boolean)
+      .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  } catch {
+    return [];
+  }
+}
+
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
@@ -88,6 +125,12 @@ export async function GET(request: NextRequest) {
     const userIdsRaw        = searchParams.get('userIds');
     const writerUsername    = searchParams.get('writerUsername');
     const writerUsernamesRaw = searchParams.get('writerUsernames');
+    // Same archive filters as the admin News Archive (/news-by-movesbook/indexall).
+    const section           = searchParams.get('section');
+    const documentType      = searchParams.get('documentType');
+    const method            = searchParams.get('method');
+    const fromDate          = searchParams.get('fromDate');
+    const toDate            = searchParams.get('toDate');
     const page              = parseInt(searchParams.get('page')  || '1');
     const limit             = parseInt(searchParams.get('limit') || '10');
     const skip              = (page - 1) * limit;
@@ -135,6 +178,20 @@ export async function GET(request: NextRequest) {
 
     if (categoryId) {
       where.newsCategoryId = categoryId;
+    }
+
+    if (section) {
+      where.section = { contains: section };
+    }
+    if (documentType) {
+      where.documentType = documentType;
+    }
+    if (method) {
+      where.method = method;
+    }
+    const dateRange = parseArchiveDateRange(fromDate, toDate);
+    if (dateRange) {
+      where.date = dateRange;
     }
 
     if (languageId) {
@@ -258,6 +315,10 @@ export async function GET(request: NextRequest) {
         image:              item.image,
         createdAt:          item.createdAt.toISOString(),
         mode:               item.mode || null,
+        section:            item.section || null,
+        documentType:       item.documentType || null,
+        method:             item.method || null,
+        date:               item.date.toISOString(),
         internetLinkEditor: item.internetLinkEditor || null,
         inLastNews:         item.inLastNews  || 'N',
         feturedNews:        item.feturedNews || 'N',
@@ -299,6 +360,8 @@ export async function GET(request: NextRequest) {
         totalPages: Math.ceil(total / limit),
       },
       movesbookUserIds,
+      // Section options for the archive filter (all sections in use, not only this page).
+      sections: await listNewsSections(),
     });
   } catch (error: any) {
     console.error('Error fetching news:', error);

@@ -17,6 +17,7 @@ import NewsSettingModal, { type OgpVisibilitySettings, defaultSettings } from '.
 import OgpShareModal from './OgpShareModal';
 import CreateOgpNewsGroupModal from './CreateOgpNewsGroupModal';
 import { useLanguage } from '@/contexts/LanguageContext';
+import { useProfileLanguage, allowedFilterLanguageCodes } from '@/hooks/useProfileLanguage';
 import { getOgpGroupShareUrl } from '@/lib/ogpGroupShareUrl';
 import { matchesOgpAudience } from '@/lib/ogpAudienceMatch';
 import OgpRichDescription, {
@@ -44,6 +45,7 @@ import { TOP_STORIES_COUNT } from '@/lib/news/headlines';
 import { EVENTS_API_BASE, type EventDetails } from '@/constants/events.constants';
 import EventMedia from '@/components/events/EventMedia';
 import EventDetailsList from '@/components/events/EventDetailsList';
+import YouTubePlaylistCountBadge from '@/components/music/YouTubePlaylistCountBadge';
 import { languageCodesInclude } from '@/lib/ogpLanguageCodes';
 
 type MusicLibraryNavKey = 'recent' | 'playlist' | 'songs' | 'albums' | 'favourites';
@@ -646,11 +648,22 @@ export default function NewsArticlesList({
   ogpAudienceScope,
 }: NewsArticlesListProps) {
   const { t } = useLanguage();
+  /** Personal profile language (site language as fallback) — limits the language filter. */
+  const profileLanguage = useProfileLanguage();
   const isMusic = apiBase === '/api/music';
   const isExercise = apiBase === '/api/exercises';
   const isEvents = apiBase === EVENTS_API_BASE;
-  /** Music / Events: the pencil opens the parent's full edit form. */
-  const usesFullEdit = isMusic || isEvents;
+  /**
+   * Music / Events / OGP News: the pencil opens the parent's full edit form
+   * (when the parent passes `onEditPasted`; otherwise the Change topic modal).
+   */
+  const usesFullEdit = isMusic || isEvents || apiBase === '/api/news';
+  const fullEditTitle = isEvents
+    ? 'Edit event (creator only)'
+    : isMusic
+      ? 'Edit music (creator only)'
+      : 'Edit article (creator only)';
+  const fullEditAriaLabel = isEvents ? 'Edit event' : isMusic ? 'Edit music' : 'Edit article';
   const ogpLabel = isMusic ? 'OGP Music' : isExercise ? 'OGP Exercises' : isEvents ? 'Events' : 'OGP News';
   const singleLabel = isMusic ? 'Single Music' : isExercise ? 'Single Exercise' : isEvents ? 'Single Events' : 'Single News';
   const groupsLabel = isMusic ? 'Music Folders' : isExercise ? 'Groups of Exercises' : isEvents ? 'Groups of Events' : 'Groups of News';
@@ -736,7 +749,17 @@ export default function NewsArticlesList({
   );
 
   const sortedTopics = useMemo(() => [...topicsList].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' })), [topicsList]);
-  const sortedLanguages = useMemo(() => [...ALL_LANGUAGES].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })), []);
+  /**
+   * Language filter options. Super admin: every language. All other users: only
+   * their profile language and English (just English when the profile language is English).
+   */
+  const sortedLanguages = useMemo(() => {
+    const all = [...ALL_LANGUAGES].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+    if (isSuperAdmin) return all;
+    return allowedFilterLanguageCodes(profileLanguage)
+      .map((code) => all.find((l) => l.code === code))
+      .filter((l): l is (typeof all)[number] => Boolean(l));
+  }, [isSuperAdmin, profileLanguage]);
   const [search, setSearch] = useState('');
   const [highlightMatches, setHighlightMatches] = useState(false);
   const [postedByFilter, setPostedByFilter] = useState<PostedByFilter>('none');
@@ -780,6 +803,12 @@ export default function NewsArticlesList({
   const selectedMusicalGenre = activeMusicalGenre ?? ALL_MUSICAL_GENRES;
   const [selectedSport, setSelectedSport] = useState('');
   const [selectedLanguage, setSelectedLanguage] = useState('');
+  /** Clear a language choice that is no longer offered (e.g. profile language changed). */
+  useEffect(() => {
+    if (selectedLanguage && !sortedLanguages.some((l) => l.code === selectedLanguage)) {
+      setSelectedLanguage('');
+    }
+  }, [sortedLanguages, selectedLanguage]);
   const [currentPage, setCurrentPage] = useState(1);
   const [rowsPerPage, setRowsPerPage] = useState(5);
   /** OGP Exercises: 6 / 3 / 2 / 1 cards per row display mode. */
@@ -1645,6 +1674,9 @@ export default function NewsArticlesList({
       }
       if (postedByFilter === 'me' && canFilterByMyOgNews) {
         groups = groups.filter(canEditAsCreator);
+      } else if (postedByFilter === 'movesbook') {
+        // Same rule as single OGPs: groups created by a Super Admin account.
+        groups = groups.filter((a) => a.createdBySuperAdmin === true);
       } else if (postedByFilter === 'clubGlobalNews') {
         groups = groups.filter((a) => a.inClubGlobalNews === true);
       }
@@ -2149,7 +2181,7 @@ export default function NewsArticlesList({
           editTitle={
             canEdit
               ? usesFullEdit && onEditPasted && !a.isOgpGroup
-                ? (isEvents ? 'Edit event (creator only)' : 'Edit music (creator only)')
+                ? fullEditTitle
                 : a.isOgpGroup
                   ? 'Change group topic (creator only)'
                   : 'Change topic (creator only)'
@@ -3327,6 +3359,7 @@ export default function NewsArticlesList({
                               }
                               unoptimized
                             />
+                            {isMusic ? <YouTubePlaylistCountBadge url={a.url} /> : null}
                           </span>
                         </a>
                       )
@@ -3730,7 +3763,7 @@ export default function NewsArticlesList({
                         title={
                           canEditAsCreator(a)
                             ? usesFullEdit && onEditPasted && !a.isOgpGroup
-                              ? (isEvents ? 'Edit event (creator only)' : 'Edit music (creator only)')
+                              ? fullEditTitle
                               : a.isOgpGroup
                                 ? 'Change group topic (creator only)'
                                 : 'Change topic (creator only)'
@@ -3738,7 +3771,7 @@ export default function NewsArticlesList({
                         }
                         aria-label={
                           usesFullEdit && onEditPasted && !a.isOgpGroup
-                            ? 'Edit music'
+                            ? fullEditAriaLabel
                             : 'Change topic'
                         }
                       >
