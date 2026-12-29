@@ -9,6 +9,7 @@ import {
   type ChatAudience,
 } from '@/lib/chat/chatAudience';
 import { clubBelongingWhere } from '@/lib/chat/clubBelonging';
+import { loadClubStaffPeers } from '@/lib/chat/clubStaffPeers';
 import { userBelongsToClub } from '@/lib/chat/userBelongsToClub';
 import { DEFAULT_CLUB_MEMBER_NAME_VISIBILITY } from '@/lib/chat/clubMemberNameVisibility';
 import {
@@ -17,10 +18,11 @@ import {
   resolveClubMemberPublicName,
 } from '@/lib/chat/loadClubMemberNameVisibility';
 import {
-  DEFAULT_MOVESBOOK_USER_NAME_VISIBILITY,
-  resolveMovesbookUserPublicName,
-} from '@/lib/chat/movesbookUserNameVisibility';
-import { loadMovesbookUserNameVisibilityMap } from '@/lib/chat/loadMovesbookUserNameVisibility';
+  loadChatPrivacyMap,
+  publicPresence,
+  resolveChatPeerName,
+} from '@/lib/chat/loadChatPrivacy';
+import { resolveMovesbookUserPublicName } from '@/lib/chat/movesbookUserNameVisibility';
 
 async function loadMyClubAdminIds(myId: string, clubId?: string | null): Promise<Set<string>> {
   const clubs = await prisma.club.findMany({
@@ -33,29 +35,13 @@ async function loadMyClubAdminIds(myId: string, clubId?: string | null): Promise
   return new Set(clubs.map((c) => c.adminId).filter((id) => id && id !== myId));
 }
 
-/** Fellow ClubStaff userIds on clubs `myId` belongs to. */
+/** Staff and active coach userIds on clubs `myId` belongs to. */
 async function loadMyFellowClubStaffIds(
   myId: string,
   clubId?: string | null
 ): Promise<Set<string>> {
-  const clubs = await prisma.club.findMany({
-    where: {
-      ...clubBelongingWhere(myId),
-      ...(clubId ? { id: clubId } : {}),
-    },
-    select: { id: true },
-  });
-  const clubIds = clubs.map((c) => c.id);
-  if (clubIds.length === 0) return new Set();
-
-  const staff = await prisma.clubStaff.findMany({
-    where: {
-      clubId: { in: clubIds },
-      userId: { not: myId },
-    },
-    select: { userId: true },
-  });
-  return new Set(staff.map((s) => s.userId));
+  const { typeLabelByUserId } = await loadClubStaffPeers(myId, clubId);
+  return new Set(typeLabelByUserId.keys());
 }
 
 /** Club members (not staff, not admin) on clubs `myId` belongs to. */
@@ -103,7 +89,9 @@ async function assertParticipantMatchesAudience(
   participantId: string,
   clubId?: string | null
 ): Promise<{ ok: true } | { ok: false; error: string; status: number }> {
-  const audienceWhere = buildChatAudienceWhere(audience, myId, clubId);
+  const clubStaffIds =
+    audience === 'club-staff' ? await loadMyFellowClubStaffIds(myId, clubId) : undefined;
+  const audienceWhere = buildChatAudienceWhere(audience, myId, clubId, clubStaffIds);
   if (!audienceWhere) {
     return { ok: false, error: 'This chat type is not available yet', status: 400 };
   }
@@ -191,6 +179,7 @@ export async function GET(request: NextRequest) {
             username: true,
             telegramAccount: true,
             lastSeenAt: true,
+            image: true,
             superAdminId: true,
             userType: true,
           },
@@ -202,6 +191,7 @@ export async function GET(request: NextRequest) {
             username: true,
             telegramAccount: true,
             lastSeenAt: true,
+            image: true,
             superAdminId: true,
             userType: true,
           },
@@ -214,8 +204,6 @@ export async function GET(request: NextRequest) {
       },
       orderBy: { updatedAt: 'desc' },
     });
-
-    const ONLINE_THRESHOLD_MS = 2 * 60 * 1000; // 2 minutes
 
     const filtered = conversations.filter((c) => {
       const other = c.user1Id === myId ? c.user2 : c.user1;
@@ -238,12 +226,9 @@ export async function GET(request: NextRequest) {
           )
         : null;
 
-    const movesbookVisibilityMap =
-      audience === 'movesbook-user'
-        ? await loadMovesbookUserNameVisibilityMap(
-            filtered.map((c) => (c.user1Id === myId ? c.user2.id : c.user1.id))
-          )
-        : null;
+    const privacyMap = await loadChatPrivacyMap(
+      filtered.map((c) => (c.user1Id === myId ? c.user2.id : c.user1.id))
+    );
 
     const list = await Promise.all(
       filtered.map(async (c) => {
@@ -259,8 +244,7 @@ export async function GET(request: NextRequest) {
           },
         });
 
-        const isOnline =
-          other.lastSeenAt != null && Date.now() - other.lastSeenAt.getTime() < ONLINE_THRESHOLD_MS;
+        const privacy = privacyMap.get(other.id);
 
         let displayName = other.name;
         if (audience === 'club-member' && visibilityCtx && visibilityMap) {
@@ -272,14 +256,14 @@ export async function GET(request: NextRequest) {
             visibility,
             ctx: visibilityCtx,
           }).name;
-        } else if (audience === 'movesbook-user' && movesbookVisibilityMap) {
-          const visibility =
-            movesbookVisibilityMap.get(other.id) ?? DEFAULT_MOVESBOOK_USER_NAME_VISIBILITY;
+        } else if (audience === 'movesbook-user') {
           displayName = resolveMovesbookUserPublicName({
             viewerId: myId,
             target: other,
-            visibility,
+            visibility: privacy?.showName ? 'visible' : 'hidden',
           }).name;
+        } else if (!audience) {
+          displayName = (await resolveChatPeerName(myId, other, privacy)).name;
         }
 
         return {
@@ -288,8 +272,8 @@ export async function GET(request: NextRequest) {
             id: other.id,
             name: displayName,
             telegramAccount: other.telegramAccount,
-            lastSeenAt: other.lastSeenAt?.toISOString() ?? null,
-            isOnline,
+            image: privacy?.showPhoto ? other.image : null,
+            ...publicPresence(other.lastSeenAt, privacy),
           },
           lastMessage: last
             ? { content: last.content, createdAt: last.createdAt, isOwn: last.senderId === myId }
@@ -358,24 +342,25 @@ export async function POST(request: NextRequest) {
     let conv = await prisma.chatConversation.findUnique({
       where: { user1Id_user2Id: { user1Id: id1, user2Id: id2 } },
       include: {
-        user1: { select: { id: true, name: true, telegramAccount: true } },
-        user2: { select: { id: true, name: true, telegramAccount: true } },
+        user1: { select: { id: true, name: true, username: true, telegramAccount: true } },
+        user2: { select: { id: true, name: true, username: true, telegramAccount: true } },
       },
     });
     if (!conv) {
       conv = await prisma.chatConversation.create({
         data: { user1Id: id1, user2Id: id2 },
         include: {
-          user1: { select: { id: true, name: true, telegramAccount: true } },
-          user2: { select: { id: true, name: true, telegramAccount: true } },
+          user1: { select: { id: true, name: true, username: true, telegramAccount: true } },
+          user2: { select: { id: true, name: true, username: true, telegramAccount: true } },
         },
       });
     }
 
     const other = conv.user1Id === myId ? conv.user2 : conv.user1;
+    const { name } = await resolveChatPeerName(myId, other);
     return NextResponse.json({
       id: conv.id,
-      otherUser: { id: other.id, name: other.name, telegramAccount: other.telegramAccount },
+      otherUser: { id: other.id, name, telegramAccount: other.telegramAccount },
     });
   } catch (error) {
     console.error('Chat conversations POST:', error);

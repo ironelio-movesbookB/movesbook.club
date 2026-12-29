@@ -4,6 +4,18 @@ import { prisma } from '@/lib/prisma';
 import { verifyToken } from '@/lib/auth';
 import { resolveMessageDatabaseUserId } from '@/lib/messages/resolveMessageUserId';
 import { buildChatAudienceWhere, isChatAudience } from '@/lib/chat/chatAudience';
+import { loadClubStaffPeers } from '@/lib/chat/clubStaffPeers';
+import {
+  loadClubMemberIds,
+  loadOwnedClubMemberIds,
+  MAX_INVITABLE_USERS_LISTED,
+} from '@/lib/chat/chatInvitees';
+import {
+  hiddenFromUsersWhere,
+  loadChatPrivacyMap,
+  publicPresence,
+  wholeNameVisibleWhere,
+} from '@/lib/chat/loadChatPrivacy';
 import { userBelongsToClub } from '@/lib/chat/userBelongsToClub';
 import { DEFAULT_CLUB_MEMBER_NAME_VISIBILITY } from '@/lib/chat/clubMemberNameVisibility';
 import {
@@ -11,17 +23,20 @@ import {
   loadClubMemberNameVisibilityMap,
   resolveClubMemberPublicName,
 } from '@/lib/chat/loadClubMemberNameVisibility';
-import {
-  DEFAULT_MOVESBOOK_USER_NAME_VISIBILITY,
-  resolveMovesbookUserPublicName,
-} from '@/lib/chat/movesbookUserNameVisibility';
-import { loadMovesbookUserNameVisibilityMap } from '@/lib/chat/loadMovesbookUserNameVisibility';
+import { resolveMovesbookUserPublicName } from '@/lib/chat/movesbookUserNameVisibility';
 
 export const dynamic = 'force-dynamic';
 
 /** GET - List users who have a Telegram account (for starting a chat). Excludes current user.
+ *  Exceptions, returned with canChat=false so they can be invited:
+ *    - a club owner listing one club's staff or members gets everyone in that list;
+ *    - "Share invite" of a club channel (forInvite=1) lists all members, for anyone in the club;
+ *    - the list of Movesbook users also includes some without Telegram (moreToInvite=true
+ *      when there are others, to be found by searching).
+ *  People who chose "Hide my profile from the list of users" are left out of the Movesbook users.
  *  Query params:
  *    search - filter by telegramAccount / username (and name when visibility allows), case-insensitive.
+ *    forInvite - 1 with audience=club-member and clubId: people to invite to the club channel.
  *    audience - movesbook-staff | club-admin | club-staff | club-member | movesbook-user | …
  */
 export async function GET(request: NextRequest) {
@@ -44,7 +59,21 @@ export async function GET(request: NextRequest) {
     const audienceRaw = request.nextUrl.searchParams.get('audience')?.trim() ?? '';
     const audience = isChatAudience(audienceRaw) ? audienceRaw : null;
     const clubId = request.nextUrl.searchParams.get('clubId')?.trim() || null;
-    const audienceWhere = audience ? buildChatAudienceWhere(audience, myId, clubId) : null;
+    const staffPeers = audience === 'club-staff' ? await loadClubStaffPeers(myId, clubId) : null;
+    const listAllStaff = Boolean(staffPeers?.isOwner && clubId);
+    const forInvite = request.nextUrl.searchParams.get('forInvite') === '1';
+    /** Set when members without Telegram are listed too. Club access is checked below. */
+    const listedMemberIds =
+      audience === 'club-member' && clubId
+        ? forInvite
+          ? await loadClubMemberIds(clubId)
+          : await loadOwnedClubMemberIds(myId, clubId)
+        : null;
+    /** Movesbook users list (or no chat type): the person's own chat settings decide. */
+    const usesUserSettings = audience === 'movesbook-user' || !audience;
+    const audienceWhere = audience
+      ? buildChatAudienceWhere(audience, myId, clubId, staffPeers?.typeLabelByUserId.keys())
+      : null;
 
     if (audience && !audienceWhere) {
       return NextResponse.json({ users: [] });
@@ -63,19 +92,23 @@ export async function GET(request: NextRequest) {
 
     const whereClause: Prisma.UserWhereInput = {
       id: { not: myId },
-      telegramAccount: { not: null },
+      ...(listAllStaff || listedMemberIds ? {} : { telegramAccount: { not: null } }),
       ...(audienceWhere ?? {}),
+      // Movesbook Staff accounts stay reachable whatever they chose.
+      ...(usesUserSettings
+        ? { AND: [{ OR: [hiddenFromUsersWhere(false), { superAdminId: { not: null } }] }] }
+        : {}),
     };
 
     if (searchNorm.length > 0) {
       // Club-member: username / Telegram are always searchable; name match is gated later.
-      if (audience === 'club-member') {
+      if (audience === 'club-member' || audience === 'club-staff') {
         whereClause.OR = [
           { telegramAccount: { contains: searchNorm } },
           { username: { contains: searchNorm } },
           { name: { contains: searchNorm } },
         ];
-      } else if (audience === 'movesbook-user') {
+      } else if (usesUserSettings) {
         // For movesbook-user, username / Telegram are always searchable; name match is gated by target's setting.
         whereClause.OR = [
           { telegramAccount: { contains: searchNorm } },
@@ -90,11 +123,46 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    const users = await prisma.user.findMany({
+    const userSelect = {
+      id: true,
+      name: true,
+      username: true,
+      telegramAccount: true,
+      lastSeenAt: true,
+      image: true,
+    } satisfies Prisma.UserSelect;
+    let users = await prisma.user.findMany({
       where: whereClause,
-      select: { id: true, name: true, username: true, telegramAccount: true, lastSeenAt: true },
+      select: userSelect,
       orderBy: { name: 'asc' },
     });
+    if (listedMemberIds) users = users.filter((u) => listedMemberIds.has(u.id));
+
+    let moreToInvite = false;
+    if (audience === 'movesbook-user') {
+      const invitable = await prisma.user.findMany({
+        where: {
+          ...audienceWhere,
+          id: { not: myId },
+          telegramAccount: null,
+          AND: [hiddenFromUsersWhere(false)],
+          ...(searchNorm
+            ? {
+                OR: [
+                  { username: { contains: searchNorm } },
+                  // Name matches only for people who display their whole name.
+                  { AND: [{ name: { contains: searchNorm } }, wholeNameVisibleWhere] },
+                ],
+              }
+            : {}),
+        },
+        select: userSelect,
+        orderBy: { username: 'asc' },
+        take: MAX_INVITABLE_USERS_LISTED + 1,
+      });
+      moreToInvite = invitable.length > MAX_INVITABLE_USERS_LISTED;
+      users = [...users, ...invitable.slice(0, MAX_INVITABLE_USERS_LISTED)];
+    }
 
     const visibilityCtx =
       audience === 'club-member'
@@ -105,10 +173,7 @@ export async function GET(request: NextRequest) {
         ? await loadClubMemberNameVisibilityMap(users.map((u) => u.id))
         : null;
 
-    const movesbookVisibilityMap =
-      audience === 'movesbook-user'
-        ? await loadMovesbookUserNameVisibilityMap(users.map((u) => u.id))
-        : null;
+    const privacyMap = await loadChatPrivacyMap(users.map((u) => u.id));
 
     let orderedUsers = users;
 
@@ -136,7 +201,7 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    if (audience === 'movesbook-user' && movesbookVisibilityMap) {
+    if (usesUserSettings) {
       orderedUsers = users.filter((u) => {
         if (searchNorm.length === 0) return true;
         const q = searchNorm.toLowerCase();
@@ -148,14 +213,7 @@ export async function GET(request: NextRequest) {
         // Name-only match: only if viewer may see this target's whole name
         const name = u.name.toLowerCase();
         if (!name.includes(q)) return false;
-        const visibility =
-          movesbookVisibilityMap.get(u.id) ?? DEFAULT_MOVESBOOK_USER_NAME_VISIBILITY;
-        const resolved = resolveMovesbookUserPublicName({
-          viewerId: myId,
-          target: u,
-          visibility,
-        });
-        return !resolved.nameHidden;
+        return Boolean(privacyMap.get(u.id)?.showName);
       });
     }
 
@@ -181,7 +239,6 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    const ONLINE_THRESHOLD_MS = 2 * 60 * 1000; // 2 minutes
     const usersWithPresence = orderedUsers.map((u) => {
       let name = u.name;
       let nameHidden = false;
@@ -196,13 +253,11 @@ export async function GET(request: NextRequest) {
         });
         name = resolved.name;
         nameHidden = resolved.nameHidden;
-      } else if (audience === 'movesbook-user' && movesbookVisibilityMap) {
-        const visibility =
-          movesbookVisibilityMap.get(u.id) ?? DEFAULT_MOVESBOOK_USER_NAME_VISIBILITY;
+      } else if (usesUserSettings) {
         const resolved = resolveMovesbookUserPublicName({
           viewerId: myId,
           target: u,
-          visibility,
+          visibility: privacyMap.get(u.id)?.showName ? 'visible' : 'hidden',
         });
         name = resolved.name;
         nameHidden = resolved.nameHidden;
@@ -213,13 +268,33 @@ export async function GET(request: NextRequest) {
         username: u.username,
         telegramAccount: u.telegramAccount,
         nameHidden,
-        lastSeenAt: u.lastSeenAt?.toISOString() ?? null,
-        isOnline:
-          u.lastSeenAt != null && Date.now() - u.lastSeenAt.getTime() < ONLINE_THRESHOLD_MS,
+        staffTypeLabel: staffPeers?.typeLabelByUserId.get(u.id) ?? null,
+        canChat: Boolean(u.telegramAccount),
+        image: privacyMap.get(u.id)?.showPhoto ? u.image : null,
+        ...publicPresence(u.lastSeenAt, privacyMap.get(u.id)),
       };
     });
 
-    return NextResponse.json({ users: usersWithPresence });
+    const q = searchNorm.toLowerCase();
+    const coachesWithoutAccount = (listAllStaff ? staffPeers?.coachesWithoutAccount ?? [] : [])
+      .filter((c) => !q || `${c.name} ${c.email}`.toLowerCase().includes(q))
+      .map((c) => ({
+        id: c.id,
+        name: c.name,
+        username: '',
+        telegramAccount: null,
+        nameHidden: false,
+        staffTypeLabel: 'Coach',
+        canChat: false,
+        image: null,
+        lastSeenAt: null,
+        isOnline: false,
+      }));
+
+    return NextResponse.json({
+      users: [...usersWithPresence, ...coachesWithoutAccount],
+      moreToInvite,
+    });
   } catch (error) {
     console.error('Chat users GET:', error);
     return NextResponse.json({ error: 'Failed to load users' }, { status: 500 });

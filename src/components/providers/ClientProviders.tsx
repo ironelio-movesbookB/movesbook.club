@@ -6,6 +6,7 @@ import { SettingsProvider } from '@/contexts/SettingsContext';
 import { PcuAlertProvider } from '@/contexts/PcuAlertContext';
 import { getCurrentTheme } from '@/lib/theme';
 import MemberNotePopupHost from '@/components/club/memberProfile/MemberNotePopupHost';
+import ChannelInviteHost from '@/components/chat/ChannelInviteHost';
 import SubscriptionExpiryHost from '@/components/subscriptions/SubscriptionExpiryHost';
 
 export function ClientProviders({ children }: { children: React.ReactNode }) {
@@ -18,6 +19,7 @@ export function ClientProviders({ children }: { children: React.ReactNode }) {
             {children}
             <MemberNotePopupHost />
             <SubscriptionExpiryHost />
+            <ChannelInviteHost />
           </PcuAlertProvider>
         </SettingsProvider>
       </LanguageProvider>

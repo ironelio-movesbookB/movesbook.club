@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { verifyToken } from '@/lib/auth';
 import { resolveMessageDatabaseUserId } from '@/lib/messages/resolveMessageUserId';
+import { MAX_CHAT_CONTENT_BYTES } from '@/lib/chat/messageContent';
 import { parseReplyMeta, userCanSeeBroadcastRow } from '@/lib/chat/broadcastVisibility';
 
 export const dynamic = 'force-dynamic';
@@ -56,8 +57,11 @@ export async function POST(request: NextRequest) {
     if (!isMediaDataUrl && content.length > 4000) {
       return NextResponse.json({ error: 'Message is too long' }, { status: 400 });
     }
-    if (isImage && content.length > 6_000_000) {
-      return NextResponse.json({ error: 'Image is too large' }, { status: 400 });
+    if (isImage && Buffer.byteLength(content) > MAX_CHAT_CONTENT_BYTES) {
+      return NextResponse.json(
+        { error: 'Image is too large. Try a smaller one.' },
+        { status: 413 }
+      );
     }
     if (isAudio && content.length > 60_000) {
       return NextResponse.json(
@@ -159,8 +163,11 @@ export async function PATCH(request: NextRequest) {
     if (!isMediaDataUrl && content.length > 4000) {
       return NextResponse.json({ error: 'Message is too long' }, { status: 400 });
     }
-    if (isImage && content.length > 6_000_000) {
-      return NextResponse.json({ error: 'Image is too large' }, { status: 400 });
+    if (isImage && Buffer.byteLength(content) > MAX_CHAT_CONTENT_BYTES) {
+      return NextResponse.json(
+        { error: 'Image is too large. Try a smaller one.' },
+        { status: 413 }
+      );
     }
     if (isAudio && content.length > 60_000) {
       return NextResponse.json(

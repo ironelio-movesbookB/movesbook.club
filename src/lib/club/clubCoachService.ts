@@ -310,6 +310,21 @@ export async function listClubCoaches(ws: CoachWorkspace, status: ClubCoachStatu
   return rowsToCoaches(ws, rows);
 }
 
+/** Active coaches of several clubs, with the Movesbook account they are linked to (if any). */
+export async function listActiveCoachAccounts(clubIds: string[]) {
+  if (clubIds.length === 0) return [];
+  await ensureTable();
+  return prisma.$queryRawUnsafe<
+    { id: string; user_id: string | null; first_name: string; surname: string; email: string | null }[]
+  >(
+    `SELECT id, user_id, first_name, surname, email FROM \`${TABLE}\`
+     WHERE workspace_kind = 'club' AND status = 'active'
+       AND workspace_id IN (${clubIds.map(() => '?').join(', ')})
+     ORDER BY surname, first_name`,
+    ...clubIds,
+  );
+}
+
 export async function listLinkedCoachIds(userId: string) {
   await ensureTable();
   const rows = await prisma.$queryRaw<{ id: string }[]>`

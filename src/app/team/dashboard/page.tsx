@@ -12,6 +12,13 @@ import AddMemberModal from '@/components/AddMemberModal';
 import AdminPasswordConfirmModal from '@/components/club/AdminPasswordConfirmModal';
 import CreateEntityModal from '@/components/entity/CreateEntityModal';
 import RightSidebar from '@/components/dashboard/RightSidebar';
+import ChatPeerInfoSidebar from '@/components/chat/ChatPeerInfoSidebar';
+import {
+  DashboardChatBar,
+  DashboardChatDialogs,
+  DashboardChatView,
+  useDashboardChat,
+} from '@/components/chat/DashboardChat';
 import DisplayOptionsToolbar from '@/app/my-page/components/DisplayOptionsToolbar';
 import ManagedEntityDashboardBanner from '@/components/dashboard/ManagedEntityDashboardBanner';
 import ChangeBannerModal, { type BannerAlignment } from '@/components/athlete/ChangeBannerModal';
@@ -83,6 +90,29 @@ function TeamDashboardContent() {
   const [showWorkoutSection, setShowWorkoutSection] = useState(false);
   const [showStaffFeedbacks, setShowStaffFeedbacks] = useState(false);
   const [showClubStaffMessages, setShowClubStaffMessages] = useState(false);
+  const chat = useDashboardChat({ setShowRightSidebar });
+  const { close: closeChat } = chat;
+
+  // Opening anything else in the central column leaves the chat.
+  useEffect(() => {
+    closeChat();
+  }, [
+    activeTab,
+    selectedTeamId,
+    memberInfoPanel,
+    showStaffFeedbacks,
+    showClubStaffMessages,
+    showWorkoutSection,
+    closeChat,
+  ]);
+
+  const handleChatPanelClick = () => {
+    closeMemberInfoPanel();
+    setShowStaffFeedbacks(false);
+    setShowClubStaffMessages(false);
+    setShowWorkoutSection(false);
+    void chat.start();
+  };
   /** My Team tab visible only after opening a team from the sidebar (hidden on My Page). */
   const [myEntityTabVisible, setMyEntityTabVisible] = useState(false);
 
@@ -114,6 +144,7 @@ function TeamDashboardContent() {
   });
 
   const handleMyPageTabClick = useCallback(() => {
+    closeChat();
     if (user && !isTeamAccountUserType(user.userType)) {
       router.push(getDashboardPathForUserType(user.userType));
       return;
@@ -121,10 +152,11 @@ function TeamDashboardContent() {
     clearEntityCompanyLoginSession();
     hideMyEntityTab();
     setActiveTab('my-page');
-  }, [hideMyEntityTab, router, setActiveTab, user]);
+  }, [closeChat, hideMyEntityTab, router, setActiveTab, user]);
 
   const handleTabChange = useCallback(
     (tab: 'my-page' | 'my-entity') => {
+      closeChat();
       if (tab === 'my-page') {
         clearEntityCompanyLoginSession();
         hideMyEntityTab();
@@ -132,11 +164,12 @@ function TeamDashboardContent() {
       writeClubWorkspaceTab(tab);
       setActiveTab(tab);
     },
-    [hideMyEntityTab, setActiveTab],
+    [closeChat, hideMyEntityTab, setActiveTab],
   );
 
   const handleTeamSelectWithTab = useCallback(
     (teamId: string) => {
+      closeChat();
       showMyEntityTab();
       writeClubWorkspaceTab('my-entity');
       setActiveTab('my-entity');
@@ -146,7 +179,7 @@ function TeamDashboardContent() {
       }
       handleTeamSelect(teamId);
     },
-    [showMyEntityTab, handleTeamSelect, setActiveTab],
+    [closeChat, showMyEntityTab, handleTeamSelect, setActiveTab],
   );
 
   // Reset workout section when switching to my-page; hide My Team tab on My Page
@@ -314,6 +347,7 @@ function TeamDashboardContent() {
           )}
 
           <div className="flex-1 min-w-0 flex flex-col px-4">
+            <DashboardChatBar onOpen={handleChatPanelClick} />
             <SharingNotifications
               scope={
                 activeTab === 'my-entity' && selectedTeamId
@@ -321,7 +355,9 @@ function TeamDashboardContent() {
                   : { type: 'mypage' }
               }
             />
-            {memberInfoPanel && user?.id ? (
+            {chat.audience ? (
+              <DashboardChatView chat={chat} />
+            ) : memberInfoPanel && user?.id ? (
               <MemberInfoMyPageCenter
                 panel={memberInfoPanel}
                 userId={user.id}
@@ -403,18 +439,25 @@ function TeamDashboardContent() {
             )}
           </div>
 
-          {showRightSidebar && (
-            <RightSidebar
-              onAddMember={() => setShowAddMemberModal(true)}
-              workoutPlanLabel="Team Workout Plan"
-              context={activeTab === 'my-page' ? 'my-page' : 'my-club'}
-              activeTab={activeTab}
-              athleteMyPageRightSidebar={activeTab === 'my-page'}
-              athleteMyClubRightSidebar={activeTab === 'my-entity'}
-              clubId={selectedTeamId}
-              orgKind="team"
-            />
-          )}
+          {showRightSidebar &&
+            (chat.peerId ? (
+              <div className="w-80 flex-shrink-0 print:hidden">
+                <div className="flex h-full min-h-0 flex-col overflow-y-auto rounded-lg border bg-white shadow-sm">
+                  <ChatPeerInfoSidebar userId={chat.peerId} onClose={() => chat.selectPeer(null)} />
+                </div>
+              </div>
+            ) : (
+              <RightSidebar
+                onAddMember={() => setShowAddMemberModal(true)}
+                workoutPlanLabel="Team Workout Plan"
+                context={activeTab === 'my-page' ? 'my-page' : 'my-club'}
+                activeTab={activeTab}
+                athleteMyPageRightSidebar={activeTab === 'my-page'}
+                athleteMyClubRightSidebar={activeTab === 'my-entity'}
+                clubId={selectedTeamId}
+                orgKind="team"
+              />
+            ))}
           
           <AddMemberModal
             isOpen={showAddMemberModal}
@@ -476,6 +519,8 @@ function TeamDashboardContent() {
         currentBannerVideoPath={bannerProfile?.profileBannerVideo}
         t={t}
       />
+
+      <DashboardChatDialogs chat={chat} userType={user.userType} />
 
       <SimpleFooter />
     </div>

@@ -24,6 +24,7 @@ import {
   ShieldPlus,
   Copy,
   Forward,
+  ListChecks,
   Pin,
   Mic,
   Square,
@@ -42,6 +43,8 @@ import {
   parseAudioContent,
   parseImageContent,
 } from '@/lib/chat/messageContent';
+import { ForwardSelectionBar, ForwardTick, useForwardMessages } from './forwardMessages';
+import ChatAudioPlayer from './ChatAudioPlayer';
 import { chatDayKey, chatDayLabel } from '@/lib/chat/chatDayLabel';
 import { useChatVoiceRecording } from '@/hooks/useChatVoiceRecording';
 
@@ -418,9 +421,7 @@ export default function AdminChatExperience({
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [pinnedId, setPinnedId] = useState<string | null>(null);
   const [hiddenIds, setHiddenIds] = useState<Set<string>>(() => new Set());
-  const [forwardingMessage, setForwardingMessage] = useState<BroadcastMessage | null>(null);
   const [conversations, setConversations] = useState<ConversationOption[]>([]);
-  const [forwarding, setForwarding] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<BroadcastMessage | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [pendingImage, setPendingImage] = useState<string | null>(null);
@@ -1153,9 +1154,10 @@ export default function AdminChatExperience({
   const handleMessageContextMenu = (e: React.MouseEvent, msg: BroadcastMessage) => {
     e.preventDefault();
     e.stopPropagation();
+    if (forward.selecting) return;
     const pad = 8;
     const menuW = 200;
-    const menuH = 220;
+    const menuH = 230;
     const x = Math.min(e.clientX, window.innerWidth - menuW - pad);
     const y = Math.min(e.clientY, window.innerHeight - menuH - pad);
     setContextMenu({ x: Math.max(pad, x), y: Math.max(pad, y), message: msg });
@@ -1192,11 +1194,21 @@ export default function AdminChatExperience({
     savePinnedId(next, clubId);
   };
 
-  const handleContextForward = async () => {
+  const handleContextForward = () => {
     if (!contextMenu) return;
     const msg = contextMenu.message;
     setContextMenu(null);
-    setForwardingMessage(msg);
+    void openForwardDialog([msg]);
+  };
+
+  const handleSelectToForward = () => {
+    if (!contextMenu) return;
+    forward.startSelecting(contextMenu.message.id);
+    setContextMenu(null);
+  };
+
+  const openForwardDialog = async (msgs: BroadcastMessage[]) => {
+    forward.openDialog(msgs);
     try {
       const res = await fetch('/api/chat/conversations', { headers: getAuthHeaders() });
       if (res.ok) {
@@ -1214,27 +1226,6 @@ export default function AdminChatExperience({
       }
     } catch {
       setConversations([]);
-    }
-  };
-
-  const handleForwardTo = async (targetConversationId: string) => {
-    if (!forwardingMessage || forwarding) return;
-    setForwarding(true);
-    try {
-      const sender = forwardingMessage.senderName || ownerName || defaultSenderName;
-      const content = isImageContent(forwardingMessage.content)
-        ? forwardingMessage.content
-        : `Forwarded from ${sender}: ${forwardingMessage.content}`;
-      const res = await fetch(`/api/chat/conversations/${targetConversationId}/messages`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
-        body: JSON.stringify({ content }),
-      });
-      if (res.ok) setForwardingMessage(null);
-    } catch {
-      /* ignore */
-    } finally {
-      setForwarding(false);
     }
   };
 
@@ -1294,6 +1285,17 @@ export default function AdminChatExperience({
     }
     return true;
   });
+
+  const forward = useForwardMessages({
+    messages: filteredHistory,
+    getAuthHeaders,
+    fallbackSenderName: ownerName || defaultSenderName,
+  });
+  const { reset: resetForward } = forward;
+
+  useEffect(() => {
+    resetForward();
+  }, [mode, mainView, resetForward]);
 
   const pinnedMessage = pinnedId
     ? filteredHistory.find((m) => m.id === pinnedId) ?? null
@@ -2340,6 +2342,11 @@ export default function AdminChatExperience({
                           ) : null}
                           <div
                             data-message-id={m.id}
+                            className={`flex ${forward.rowClass(m.id)}`}
+                            {...forward.rowProps(m.id)}
+                          >
+                          {forward.selecting && <ForwardTick checked={forward.isSelected(m.id)} />}
+                          <div
                             onContextMenu={(e) => handleMessageContextMenu(e, m)}
                             className={`ml-auto max-w-[85%] cursor-context-menu rounded-lg bg-[#dcf8c6] px-3 py-2 text-sm text-[#222] shadow-sm ${
                               highlightMessageId === m.id || pinnedId === m.id
@@ -2361,6 +2368,7 @@ export default function AdminChatExperience({
                                       alt="Broadcast"
                                       className="max-h-56 max-w-full rounded object-contain"
                                     />
+                                    <ChatAudioPlayer content={m.content} />
                                     {image.caption ? (
                                       <div className="mt-2 whitespace-pre-wrap break-words">
                                         {image.caption}
@@ -2372,15 +2380,12 @@ export default function AdminChatExperience({
                               const audio = parseAudioContent(m.content);
                               if (audio) {
                                 return (
-                                  <audio
-                                    controls
-                                    preload="metadata"
-                                    src={audio.src}
-                                    className="mt-0.5 max-w-full"
-                                    style={{ width: '240px' }}
-                                  >
-                                    Your browser does not support audio playback.
-                                  </audio>
+                                  <>
+                                    <ChatAudioPlayer content={m.content} />
+                                    {audio.caption ? (
+                                      <div className="mt-2 whitespace-pre-wrap break-words">{audio.caption}</div>
+                                    ) : null}
+                                  </>
                                 );
                               }
                               return (
@@ -2391,6 +2396,7 @@ export default function AdminChatExperience({
                               {pinnedId === m.id && <Pin className="h-3 w-3 text-amber-600" />}
                               <span>{new Date(m.createdAt).toLocaleString()}</span>
                             </div>
+                          </div>
                           </div>
                         </div>
                       );
@@ -2411,7 +2417,19 @@ export default function AdminChatExperience({
             </div>
 
             {/* Broadcast composer */}
-            <div className="relative shrink-0 border-t border-[#cfcfcf] bg-white px-2 py-1.5" ref={composerMenuRef}>
+            {forward.selecting && (
+              <ForwardSelectionBar
+                count={forward.selected.length}
+                onCancel={forward.stopSelecting}
+                onForward={() => void openForwardDialog(forward.selected)}
+              />
+            )}
+            <div
+              className={`relative shrink-0 border-t border-[#cfcfcf] bg-white px-2 py-1.5 ${
+                forward.selecting ? 'hidden' : ''
+              }`}
+              ref={composerMenuRef}
+            >
               {pendingImage && (
                 <div className="mb-2 flex items-center gap-2 px-1">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -2713,11 +2731,20 @@ export default function AdminChatExperience({
           </button>
           <button
             type="button"
-            onClick={() => void handleContextForward()}
+            onClick={handleContextForward}
             className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-[14px] hover:bg-white/10"
           >
             <Forward className="h-4 w-4 shrink-0 opacity-90" />
             Forward
+          </button>
+          <button
+            type="button"
+            onClick={handleSelectToForward}
+            disabled={isRecording}
+            className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-[14px] hover:bg-white/10 disabled:opacity-50"
+          >
+            <ListChecks className="h-4 w-4 shrink-0 opacity-90" />
+            Select to forward
           </button>
           <button
             type="button"
@@ -2781,10 +2808,10 @@ export default function AdminChatExperience({
         </div>
       )}
 
-      {forwardingMessage && (
+      {forward.dialogOpen && (
         <div
           className="fixed inset-0 z-[85] flex items-center justify-center bg-black/45 p-4"
-          onClick={() => !forwarding && setForwardingMessage(null)}
+          onClick={forward.closeDialog}
         >
           <div
             className="w-full max-w-sm rounded-md border border-[#ccc] bg-white p-4 shadow-xl"
@@ -2792,8 +2819,15 @@ export default function AdminChatExperience({
           >
             <h3 className="mb-2 text-base font-semibold text-gray-900">Forward message</h3>
             <p className="mb-3 truncate text-sm text-gray-600">
-              {previewText(forwardingMessage.content, 100)}
+              {forward.pending.length === 1
+              ? previewText(forward.pending[0].content, 100)
+              : `${forward.pending.length} messages`}
             </p>
+            {forward.error && (
+              <p className="mb-2 mt-1 text-sm text-red-600" role="alert">
+                {forward.error}
+              </p>
+            )}
             <div className="mb-3 max-h-56 overflow-y-auto rounded border border-[#e5e5e5]">
               {conversations.length === 0 ? (
                 <p className="px-3 py-4 text-center text-sm text-gray-500">No conversations found</p>
@@ -2802,9 +2836,9 @@ export default function AdminChatExperience({
                   <button
                     key={c.id}
                     type="button"
-                    disabled={forwarding}
+                    disabled={forward.forwarding}
                     className="flex w-full items-center px-3 py-2.5 text-left text-sm hover:bg-gray-50 disabled:opacity-50"
-                    onClick={() => void handleForwardTo(c.id)}
+                    onClick={() => void forward.forwardTo(c.id)}
                   >
                     {c.otherUser.name}
                   </button>
@@ -2813,9 +2847,9 @@ export default function AdminChatExperience({
             </div>
             <button
               type="button"
-              disabled={forwarding}
+              disabled={forward.forwarding}
               className="rounded border border-[#ccc] px-3 py-1.5 text-sm hover:bg-gray-50 disabled:opacity-50"
-              onClick={() => setForwardingMessage(null)}
+              onClick={forward.closeDialog}
             >
               Cancel
             </button>

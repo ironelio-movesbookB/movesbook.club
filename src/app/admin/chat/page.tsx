@@ -149,6 +149,7 @@ export default function AdminChatPage() {
   if (needsTelegram) {
     return (
       <TelegramJoinModal
+        showInvites={false}
         telegramAccount={telegramAccount}
         isLoading={isSavingTelegram}
         onTelegramAccountChange={setTelegramAccount}

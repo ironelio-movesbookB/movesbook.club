@@ -8,6 +8,7 @@ import {
   DoorOpen,
   Eye,
   Forward,
+  ListChecks,
   ImagePlus,
   MessageSquare,
   Pencil,
@@ -23,10 +24,17 @@ import {
 } from 'lucide-react';
 import {
   buildImageContent,
+  isAudioContent,
   isImageContent,
   messagePreview,
+  parseAudioContent,
   parseImageContent,
 } from '@/lib/chat/messageContent';
+import { compressChatImage } from '@/lib/chat/compressChatImage';
+import { ForwardSelectionBar, ForwardTick, useForwardMessages } from './forwardMessages';
+import ChatAudioPlayer from './ChatAudioPlayer';
+import ShareInviteModal from './ShareInviteModal';
+import { useAutoGrowTextarea } from '@/hooks/useAutoGrowTextarea';
 
 export type ChannelBroadcastMessage = {
   id: string;
@@ -272,6 +280,7 @@ export default function MovesbookChannel({
   const [showInvite, setShowInvite] = useState(false);
   const [replyOpen, setReplyOpen] = useState(false);
   const [replyText, setReplyText] = useState('');
+  const replyInputRef = useAutoGrowTextarea(replyText);
   const [replyToId, setReplyToId] = useState<string | null>(null);
   const [pendingImage, setPendingImage] = useState<string | null>(null);
   const [sendingReply, setSendingReply] = useState(false);
@@ -289,9 +298,7 @@ export default function MovesbookChannel({
   const [savingEdit, setSavingEdit] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<ChannelBroadcastMessage | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const [forwardingMessage, setForwardingMessage] = useState<ChannelBroadcastMessage | null>(null);
   const [conversations, setConversations] = useState<ConversationOption[]>([]);
-  const [forwarding, setForwarding] = useState(false);
   const [highlightMessageId, setHighlightMessageId] = useState<string | null>(null);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const highlightClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -300,15 +307,6 @@ export default function MovesbookChannel({
   const endRef = useRef<HTMLDivElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
-
-  const inviteUrl =
-    typeof window !== 'undefined'
-      ? clubId
-        ? `${window.location.origin}/register?invite=club-${clubId}`
-        : `${window.location.origin}/register?invite=movesbook-channel`
-      : clubId
-        ? 'https://movesbook.app/register?invite=club'
-        : 'https://movesbook.app/register?invite=movesbook-channel';
 
   const loadMessages = useCallback(async () => {
     setLoading(true);
@@ -489,9 +487,10 @@ export default function MovesbookChannel({
   const handleMessageContextMenu = (e: React.MouseEvent, msg: ChannelBroadcastMessage) => {
     e.preventDefault();
     e.stopPropagation();
+    if (forward.selecting) return;
     const pad = 8;
     const menuW = 200;
-    const menuH = msg.isOwn ? 280 : 240;
+    const menuH = msg.isOwn ? 320 : 280;
     const x = Math.min(e.clientX, window.innerWidth - menuW - pad);
     const y = Math.min(e.clientY, window.innerHeight - menuH - pad);
     setContextMenu({ x: Math.max(pad, x), y: Math.max(pad, y), message: msg });
@@ -546,11 +545,21 @@ export default function MovesbookChannel({
     setContextMenu(null);
   };
 
-  const handleContextForward = async () => {
+  const handleContextForward = () => {
     if (!contextMenu) return;
     const msg = contextMenu.message;
     setContextMenu(null);
-    setForwardingMessage(msg);
+    void openForwardDialog([msg]);
+  };
+
+  const handleSelectToForward = () => {
+    if (!contextMenu) return;
+    forward.startSelecting(contextMenu.message.id);
+    setContextMenu(null);
+  };
+
+  const openForwardDialog = async (msgs: ChannelBroadcastMessage[]) => {
+    forward.openDialog(msgs);
     try {
       const res = await fetch('/api/chat/conversations', { headers: getAuthHeaders() });
       if (res.ok) {
@@ -566,26 +575,6 @@ export default function MovesbookChannel({
       }
     } catch {
       setConversations([]);
-    }
-  };
-
-  const handleForwardTo = async (conversationId: string) => {
-    if (!forwardingMessage || forwarding) return;
-    setForwarding(true);
-    try {
-      const content = isImageContent(forwardingMessage.content)
-        ? forwardingMessage.content
-        : `Forwarded from ${forwardingMessage.senderName}: ${forwardingMessage.content}`;
-      const res = await fetch(`/api/chat/conversations/${conversationId}/messages`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
-        body: JSON.stringify({ content }),
-      });
-      if (res.ok) setForwardingMessage(null);
-    } catch {
-      /* ignore */
-    } finally {
-      setForwarding(false);
     }
   };
 
@@ -693,8 +682,13 @@ export default function MovesbookChannel({
         setReplyError('Failed to read image.');
         return;
       }
-      setPendingImage(dataUrl);
-      setReplyError(null);
+      // Shrink large images so the stored message fits in one MySQL packet.
+      compressChatImage(dataUrl)
+        .then((image) => {
+          setPendingImage(image);
+          setReplyError(null);
+        })
+        .catch(() => setReplyError('Could not use this image. Try a smaller one.'));
     };
     reader.onerror = () => setReplyError('Failed to read image.');
     reader.readAsDataURL(file);
@@ -763,6 +757,9 @@ export default function MovesbookChannel({
     (searchOpen && searchQuery.trim()
       ? messages.filter((m) => {
           const q = searchQuery.trim().toLowerCase();
+          if (isAudioContent(m.content)) {
+            return messagePreview(m.content).toLowerCase().includes(q);
+          }
           if (isImageContent(m.content)) {
             return messagePreview(m.content).toLowerCase().includes(q) || '[image]'.includes(q);
           }
@@ -770,6 +767,8 @@ export default function MovesbookChannel({
         })
       : messages
     ).filter((m) => !hiddenIds.has(m.id));
+
+  const forward = useForwardMessages({ messages: filtered, getAuthHeaders });
 
   const handleMessagesScroll = useCallback(() => {
     const el = messagesContainerRef.current;
@@ -793,39 +792,12 @@ export default function MovesbookChannel({
   const pinnedMessage = pinnedId ? messages.find((m) => m.id === pinnedId && !hiddenIds.has(m.id)) : null;
 
   const inviteModal = showInvite ? (
-    <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/45 p-4"
-      onClick={() => setShowInvite(false)}
-    >
-      <div
-        className="w-full max-w-md rounded-md border border-[#ccc] bg-white p-4 shadow-xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h3 className="mb-2 text-base font-semibold">Share invite</h3>
-        <input
-          readOnly
-          value={inviteUrl}
-          className="mb-3 w-full rounded border border-[#ccc] px-3 py-2 text-sm"
-          onFocus={(e) => e.target.select()}
-        />
-        <div className="flex justify-end gap-2">
-          <button
-            type="button"
-            className="rounded bg-[#8b1a1a] px-3 py-1.5 text-sm text-white hover:bg-[#6e1414]"
-            onClick={() => void navigator.clipboard?.writeText(inviteUrl)}
-          >
-            Copy link
-          </button>
-          <button
-            type="button"
-            className="rounded border border-[#ccc] px-3 py-1.5 text-sm hover:bg-gray-50"
-            onClick={() => setShowInvite(false)}
-          >
-            Close
-          </button>
-        </div>
-      </div>
-    </div>
+    <ShareInviteModal
+      channelName={channelName}
+      clubId={clubId}
+      getAuthHeaders={getAuthHeaders}
+      onClose={() => setShowInvite(false)}
+    />
   ) : null;
 
   const leaveConfirmModal = leaveConfirmOpen ? (
@@ -880,7 +852,7 @@ export default function MovesbookChannel({
               onSelect();
             }
           }}
-          className={`flex w-full shrink-0 cursor-pointer items-start gap-2.5 border-b border-[#15202b] px-3 py-2.5 text-left transition ${
+          className={`flex w-full shrink-0 cursor-pointer items-start gap-2.5 border-b border-[#15202b] py-2.5 pl-3 pr-11 text-left transition ${
             selected ? 'bg-[#252d38]' : 'bg-[#1a2332] hover:bg-[#222b38]'
           }`}
         >
@@ -1004,9 +976,11 @@ export default function MovesbookChannel({
                   <div
                     key={msg.id}
                     data-message-id={msg.id}
-                    className={`flex flex-col gap-1 ${msg.isOwn ? 'items-end' : 'items-start'}`}
+                    className={`flex flex-col gap-1 ${msg.isOwn ? 'items-end' : 'items-start'} ${forward.rowClass(msg.id)}`}
                     onContextMenu={(e) => handleMessageContextMenu(e, msg)}
+                    {...forward.rowProps(msg.id)}
                   >
+                    {forward.selecting && <ForwardTick checked={forward.isSelected(msg.id)} />}
                     {!msg.isOwn && (
                       <div className="flex items-center gap-2 px-0.5">
                         <span className="flex h-[22px] w-[22px] items-center justify-center rounded-full bg-[#5b8def] text-[10px] font-semibold text-white">
@@ -1056,10 +1030,22 @@ export default function MovesbookChannel({
                                 alt="Shared media"
                                 className="max-h-64 max-w-full rounded-lg object-contain"
                               />
+                              <ChatAudioPlayer content={msg.content} />
                               {image.caption ? (
                                 <p className="mt-2 whitespace-pre-wrap break-words text-[14px] leading-snug text-gray-900">
                                   {image.caption}
                                 </p>
+                              ) : null}
+                            </>
+                          );
+                        }
+                        const audio = parseAudioContent(msg.content);
+                        if (audio) {
+                          return (
+                            <>
+                              <ChatAudioPlayer content={msg.content} />
+                              {audio.caption ? (
+                                <p className="mt-2 whitespace-pre-wrap break-words text-[14px] leading-snug">{audio.caption}</p>
                               ) : null}
                             </>
                           );
@@ -1084,17 +1070,28 @@ export default function MovesbookChannel({
                 <div
                   key={msg.id}
                   data-message-id={msg.id}
-                  className="flex flex-col items-start gap-1"
+                  className={`flex flex-col items-start gap-1 ${forward.rowClass(msg.id)}`}
                   onContextMenu={(e) => handleMessageContextMenu(e, msg)}
+                  {...forward.rowProps(msg.id)}
                 >
+                  {forward.selecting && <ForwardTick checked={forward.isSelected(msg.id)} />}
                   <div className="flex items-center gap-2 px-0.5">
                     <ChannelAvatar size={22} photoUrl={channelPhoto} />
                     <span className="text-[13px] font-medium text-[#2e7d32]">{msg.senderName}</span>
                   </div>
-                  <button
-                    type="button"
+                  {/* div, not button: audio controls cannot be nested inside a <button> */}
+                  <div
+                    role="button"
+                    tabIndex={forward.selecting ? -1 : 0}
                     onClick={() => openReply(msg.id)}
-                    className={`max-w-[92%] rounded-2xl rounded-tl-md bg-white px-3.5 py-2.5 text-left shadow-sm transition ring-offset-1 ${
+                    onKeyDown={(e) => {
+                      if (e.target !== e.currentTarget) return;
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        openReply(msg.id);
+                      }
+                    }}
+                    className={`max-w-[92%] cursor-pointer rounded-2xl rounded-tl-md bg-white px-3.5 py-2.5 text-left shadow-sm transition ring-offset-1 ${
                       selectedForReply ? 'ring-2 ring-[#8ab4d9]' : 'hover:bg-gray-50'
                     } ${pinnedId === msg.id ? 'ring-2 ring-amber-400' : ''} ${
                       isHighlighted ? 'ring-2 ring-[#3390ec]' : ''
@@ -1113,8 +1110,20 @@ export default function MovesbookChannel({
                                 alt="Shared media"
                                 className="max-h-64 max-w-full rounded-lg object-contain"
                               />
+                              <ChatAudioPlayer content={msg.content} />
                               {image.caption ? (
                                 <p className="mt-2 whitespace-pre-wrap break-words">{image.caption}</p>
+                              ) : null}
+                            </>
+                          );
+                        }
+                        const audio = parseAudioContent(msg.content);
+                        if (audio) {
+                          return (
+                            <>
+                              <ChatAudioPlayer content={msg.content} />
+                              {audio.caption ? (
+                                <p className="mt-2 whitespace-pre-wrap break-words text-[14px] leading-snug">{audio.caption}</p>
                               ) : null}
                             </>
                           );
@@ -1135,7 +1144,7 @@ export default function MovesbookChannel({
                         <span>{formatTime(msg.createdAt)}</span>
                       </span>
                     </div>
-                  </button>
+                  </div>
                 </div>
               );
             })}
@@ -1155,7 +1164,18 @@ export default function MovesbookChannel({
       )}
       </div>
 
-      <div className="relative shrink-0 border-t border-gray-300 bg-[#dcdcdc] px-3 py-2.5">
+      {forward.selecting && (
+        <ForwardSelectionBar
+          count={forward.selected.length}
+          onCancel={forward.stopSelecting}
+          onForward={() => void openForwardDialog(forward.selected)}
+        />
+      )}
+      <div
+        className={`relative shrink-0 border-t border-gray-300 bg-[#dcdcdc] px-3 py-2.5 ${
+          forward.selecting ? 'hidden' : ''
+        }`}
+      >
         {replyOpen && (
           <div className="mb-2 rounded-lg bg-white px-3 py-2 shadow-sm ring-1 ring-gray-200">
             {replyTarget ? (
@@ -1220,7 +1240,9 @@ export default function MovesbookChannel({
               >
                 <ImagePlus className="h-5 w-5" />
               </button>
-              <input
+              <textarea
+                ref={replyInputRef}
+                rows={1}
                 value={replyText}
                 onChange={(e) => setReplyText(e.target.value)}
                 onPaste={handleReplyPaste}
@@ -1233,7 +1255,7 @@ export default function MovesbookChannel({
                 placeholder={
                   pendingImage ? 'Add a caption…' : 'Reply… (or paste / attach an image)'
                 }
-                className="min-w-0 flex-1 border-0 bg-transparent text-sm outline-none"
+                className="max-h-28 min-w-0 flex-1 resize-none border-0 bg-transparent text-sm outline-none"
                 autoFocus
                 disabled={sendingReply || !replyTarget}
               />
@@ -1358,11 +1380,19 @@ export default function MovesbookChannel({
           </button>
           <button
             type="button"
-            onClick={() => void handleContextForward()}
+            onClick={handleContextForward}
             className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-[14px] hover:bg-white/10"
           >
             <Forward className="h-4 w-4 shrink-0 opacity-90" />
             Forward
+          </button>
+          <button
+            type="button"
+            onClick={handleSelectToForward}
+            className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-[14px] hover:bg-white/10"
+          >
+            <ListChecks className="h-4 w-4 shrink-0 opacity-90" />
+            Select to forward
           </button>
           <button
             type="button"
@@ -1372,7 +1402,9 @@ export default function MovesbookChannel({
             <Pin className="h-4 w-4 shrink-0 opacity-90" />
             {pinnedId === contextMenu.message.id ? 'Unpin' : 'Pin'}
           </button>
-          {contextMenu.message.isOwn && !isImageContent(contextMenu.message.content) && (
+          {contextMenu.message.isOwn &&
+            !isImageContent(contextMenu.message.content) &&
+            !isAudioContent(contextMenu.message.content) && (
             <button
               type="button"
               onClick={handleContextEdit}
@@ -1475,10 +1507,10 @@ export default function MovesbookChannel({
         </div>
       )}
 
-      {forwardingMessage && (
+      {forward.dialogOpen && (
         <div
           className="fixed inset-0 z-[85] flex items-center justify-center bg-black/45 p-4"
-          onClick={() => !forwarding && setForwardingMessage(null)}
+          onClick={forward.closeDialog}
         >
           <div
             className="flex max-h-[70vh] w-full max-w-sm flex-col overflow-hidden rounded-xl bg-white shadow-xl"
@@ -1487,8 +1519,15 @@ export default function MovesbookChannel({
             <div className="border-b border-gray-200 p-4">
               <h3 className="font-semibold text-gray-900">Forward to</h3>
               <p className="mt-0.5 truncate text-sm text-gray-500">
-                {messagePreview(forwardingMessage.content, 60)}
+                {forward.pending.length === 1
+                ? messagePreview(forward.pending[0].content, 60)
+                : `${forward.pending.length} messages`}
               </p>
+              {forward.error && (
+                <p className="mb-2 mt-1 text-sm text-red-600" role="alert">
+                  {forward.error}
+                </p>
+              )}
             </div>
             <div className="flex-1 overflow-y-auto p-2">
               {conversations.length === 0 ? (
@@ -1500,8 +1539,8 @@ export default function MovesbookChannel({
                   <button
                     key={c.id}
                     type="button"
-                    disabled={forwarding}
-                    onClick={() => void handleForwardTo(c.id)}
+                    disabled={forward.forwarding}
+                    onClick={() => void forward.forwardTo(c.id)}
                     className="flex w-full items-center gap-3 rounded-lg p-3 text-left hover:bg-gray-50 disabled:opacity-50"
                   >
                     <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-green-500 font-semibold text-white">
@@ -1516,7 +1555,8 @@ export default function MovesbookChannel({
               <button
                 type="button"
                 className="w-full rounded-lg py-2 text-sm text-gray-600 hover:bg-gray-100"
-                onClick={() => setForwardingMessage(null)}
+                disabled={forward.forwarding}
+                onClick={forward.closeDialog}
               >
                 Cancel
               </button>

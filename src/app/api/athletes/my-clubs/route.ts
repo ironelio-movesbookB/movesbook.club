@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { verifyToken } from '@/lib/auth';
+import { loadChatPrivacyMap, publicPresence } from '@/lib/chat/loadChatPrivacy';
 
 export const dynamic = 'force-dynamic';
-
-const ONLINE_THRESHOLD_MS = 2 * 60 * 1000;
 
 const clubAdminSelect = {
   id: true,
@@ -24,17 +23,14 @@ function mapClubAdmin(admin: {
   lastSeenAt: Date | null;
 } | null) {
   if (!admin) return null;
-  const adminLastSeen = admin.lastSeenAt ?? null;
   return {
     id: admin.id,
     name: admin.name,
     username: admin.username,
     email: admin.email,
     telegramAccount: admin.telegramAccount,
-    lastSeenAt: adminLastSeen?.toISOString() ?? null,
-    isOnline:
-      adminLastSeen != null &&
-      Date.now() - adminLastSeen.getTime() < ONLINE_THRESHOLD_MS,
+    // Chat setting "Don't display my status online" is applied in GET below.
+    ...publicPresence(admin.lastSeenAt, undefined),
   };
 }
 
@@ -140,6 +136,13 @@ export async function GET(request: NextRequest) {
     const clubs = Array.from(byClubId.values())
       .sort((a, b) => b.joinedAt.getTime() - a.joinedAt.getTime())
       .map(({ viaStaff: _viaStaff, ...club }) => club);
+
+    const privacyMap = await loadChatPrivacyMap(clubs.flatMap((c) => (c.admin ? [c.admin.id] : [])));
+    for (const { admin } of clubs) {
+      if (admin && privacyMap.get(admin.id)?.hideOnline) {
+        Object.assign(admin, publicPresence(null, undefined));
+      }
+    }
 
     return NextResponse.json({ clubs });
   } catch (error: unknown) {
