@@ -82,6 +82,8 @@ import ClubStaffMessagesPanel from '@/components/messages/ClubStaffMessagesPanel
 import ChatPanel from '@/components/chat/ChatPanel';
 import ChatPeerInfoSidebar from '@/components/chat/ChatPeerInfoSidebar';
 import ChatAudienceSelectModal from '@/components/chat/ChatAudienceSelectModal';
+import ChannelInviteNotice from '@/components/chat/ChannelInviteNotice';
+import { answerChannelInvites } from '@/lib/chat/channelInvitesClient';
 import type { ChatAudience } from '@/lib/chat/chatAudience';
 import PersonalSettingsPanel from '@/components/settings/PersonalSettingsPanel';
 import {
@@ -455,6 +457,7 @@ function ClubWorkspaceShellInner({ children }: { children: React.ReactNode }) {
         const data = await response.json();
         if (data.success) {
           setUserTelegramAccount(data.telegramAccount || formattedAccount);
+          void answerChannelInvites();
           setShowJoinModal(false);
           setTelegramAccount('');
           setShowChatAudienceModal(true);
@@ -1300,7 +1303,6 @@ function ClubWorkspaceShellInner({ children }: { children: React.ReactNode }) {
                   key={chatAudience}
                   embedded
                   chatAudience={chatAudience}
-                  userType={user.userType}
                   onPeerInfoSelect={setChatPeerInfoUserId}
                   onClose={() => {
                     setChatPeerInfoUserId(null);
@@ -1398,6 +1400,7 @@ function ClubWorkspaceShellInner({ children }: { children: React.ReactNode }) {
               </h2>
 
               <div className="mb-6">
+                <ChannelInviteNotice />
                 <p className="mb-4 text-sm text-gray-600">
                   Let them confirm inside Movesbook chat page UI
                 </p>

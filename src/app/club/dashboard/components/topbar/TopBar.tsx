@@ -7,6 +7,7 @@ import { Settings, Menu, MessageSquare, User } from "lucide-react";
 import useTopBarSettings from "./hooks/useTopBarSettings";
 import { useChatUnreadCount } from "@/hooks/useChatUnreadCount";
 import ChatUnreadBadge from "@/components/chat/ChatUnreadBadge";
+import ChatPrivacySettingsButton from "@/components/chat/ChatPrivacySettingsButton";
 import ClubAdminMenuDropdown from "@/components/club/topbar/ClubAdminMenuDropdown";
 import { writeClubWorkspaceTab } from "@/lib/club/clubWorkspaceTab";
 import { useClubWorkspace } from "@/contexts/ClubWorkspaceContext";
@@ -167,6 +168,7 @@ export default function TopBar({ onChatPanelClick }: TopBarProps) {
                         Chat panel
                         <ChatUnreadBadge count={unreadCount} />
                     </button>
+                    <ChatPrivacySettingsButton className="flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-sm border border-gray-300 bg-white text-gray-500 hover:bg-gray-100 hover:text-gray-700" />
 
                     <button
                         type="button"

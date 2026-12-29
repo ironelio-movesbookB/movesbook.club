@@ -1,29 +1,15 @@
 /**
  * Movesbook-user chat: whether a viewer may see a target user's whole display name.
- * Search by username / Telegram ID still works regardless of this setting.
+ * Set by "Display the whole name" in the chat settings (see chatPrivacySettings.ts).
  */
 
 export const MOVESBOOK_USER_NAME_VISIBILITY_VALUES = ['hidden', 'visible'] as const;
 
 export type MovesbookUserNameVisibility = (typeof MOVESBOOK_USER_NAME_VISIBILITY_VALUES)[number];
 
-export const DEFAULT_MOVESBOOK_USER_NAME_VISIBILITY: MovesbookUserNameVisibility = 'hidden';
+export const DEFAULT_MOVESBOOK_USER_NAME_VISIBILITY: MovesbookUserNameVisibility = 'visible';
 
 export const MOVESBOOK_USER_NAME_VISIBILITY_KEY = 'movesbookUserNameVisibility';
-
-export const MOVESBOOK_USER_NAME_VISIBILITY_OPTIONS: {
-  value: MovesbookUserNameVisibility;
-  label: string;
-}[] = [
-  {
-    value: 'hidden',
-    label: 'Hide my whole name to all',
-  },
-  {
-    value: 'visible',
-    label: 'Put my whole name visible to all',
-  },
-];
 
 export function isMovesbookUserNameVisibility(
   value: unknown

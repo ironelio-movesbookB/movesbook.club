@@ -1,6 +1,7 @@
 'use client';
 
 import { ExternalLink } from 'lucide-react';
+import ChannelInviteNotice from './ChannelInviteNotice';
 
 type TelegramJoinModalProps = {
   telegramAccount: string;
@@ -8,6 +9,8 @@ type TelegramJoinModalProps = {
   onTelegramAccountChange: (value: string) => void;
   onCancel: () => void;
   onConfirm: () => void;
+  /** Show the invites waiting for the logged-in user. Off in the admin panel. */
+  showInvites?: boolean;
 };
 
 /**
@@ -20,6 +23,7 @@ export default function TelegramJoinModal({
   onTelegramAccountChange,
   onCancel,
   onConfirm,
+  showInvites = true,
 }: TelegramJoinModalProps) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50">
@@ -30,6 +34,7 @@ export default function TelegramJoinModal({
           </h2>
 
           <div className="mb-6">
+            {showInvites ? <ChannelInviteNotice /> : null}
             <p className="mb-4 text-sm text-gray-600">
               Let them confirm inside Movesbook chat page UI
             </p>

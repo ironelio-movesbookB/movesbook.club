@@ -4,7 +4,8 @@ import { prisma } from '@/lib/prisma';
 import { verifyToken } from '@/lib/auth';
 import { sendTelegramMessage } from '@/lib/telegram';
 import { resolveMessageDatabaseUserId } from '@/lib/messages/resolveMessageUserId';
-import { messagePreview } from '@/lib/chat/messageContent';
+import { resolveChatPeerName } from '@/lib/chat/loadChatPrivacy';
+import { MAX_CHAT_CONTENT_BYTES, messagePreview } from '@/lib/chat/messageContent';
 
 /** GET - List messages for a conversation (current user must be participant). */
 export async function GET(
@@ -43,6 +44,12 @@ export async function GET(
       data: readData as Prisma.ChatConversationUpdateInput,
     });
 
+    const other = await prisma.user.findUnique({
+      where: { id: conv.user1Id === myId ? conv.user2Id : conv.user1Id },
+      select: { id: true, name: true, username: true, telegramAccount: true },
+    });
+    const otherName = other ? (await resolveChatPeerName(myId, other)).name : '';
+
     const messages = await prisma.chatMessage.findMany({
       where: { conversationId },
       include: { sender: { select: { id: true, name: true } } },
@@ -52,7 +59,7 @@ export async function GET(
     const list = messages.map((m) => ({
       id: m.id,
       senderId: m.senderId,
-      senderName: m.sender.name,
+      senderName: m.senderId === myId ? m.sender.name : otherName,
       content: m.content,
       createdAt: m.createdAt,
       isOwn: m.senderId === myId,
@@ -92,19 +99,18 @@ export async function POST(
     if (!content) {
       return NextResponse.json({ error: 'Content required' }, { status: 400 });
     }
-    // MySQL TEXT ≈ 64KB; keep voice/image payloads within a safe bound.
-    if (isMediaDataUrl && content.length > 60_000) {
+    if (Buffer.byteLength(content) > MAX_CHAT_CONTENT_BYTES) {
       return NextResponse.json(
-        { error: 'Media message is too large. Try a shorter voice note.' },
-        { status: 400 }
+        { error: 'Message is too large. Try a smaller image or a shorter voice note.' },
+        { status: 413 }
       );
     }
 
     const conv = await prisma.chatConversation.findUnique({
       where: { id: conversationId },
       include: {
-        user1: { select: { id: true, name: true, telegramChatId: true } },
-        user2: { select: { id: true, name: true, telegramChatId: true } },
+        user1: { select: { id: true, telegramChatId: true } },
+        user2: { select: { id: true, telegramChatId: true } },
       },
     });
     if (!conv || (conv.user1Id !== myId && conv.user2Id !== myId)) {
@@ -113,15 +119,18 @@ export async function POST(
 
     const msg = await prisma.chatMessage.create({
       data: { conversationId, senderId: myId, content },
-      include: { sender: { select: { id: true, name: true } } },
+      include: {
+        sender: { select: { id: true, name: true, username: true, telegramAccount: true } },
+      },
     });
 
     const other = conv.user1Id === myId ? conv.user2 : conv.user1;
     if (other.telegramChatId) {
       const preview = messagePreview(content, 200);
+      const { name: senderName } = await resolveChatPeerName(other.id, msg.sender);
       const sent = await sendTelegramMessage(
         other.telegramChatId,
-        `${msg.sender.name}: ${preview}`
+        `${senderName}: ${preview}`
       );
       if (sent?.messageId) {
         await prisma.chatMessage.update({

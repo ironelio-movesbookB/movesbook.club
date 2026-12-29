@@ -945,7 +945,7 @@ model ChatMessage {
   id              String           @id @default(cuid())
   conversationId  String
   senderId        String
-  content         String           @db.Text
+  content         String           @db.LongText
   telegramMessageId String?        // id from Telegram when sent/received via bot
   createdAt       DateTime        @default(now())
   conversation    ChatConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
@@ -974,6 +974,22 @@ model ChatBroadcastMessage {
   @@index([mode])
   @@index([clubId])
   @@map("chat_broadcast_messages")
+}
+
+/// "Share invite" of a chat channel, shown to the invited user at login and when opening the chat.
+model ChannelInvite {
+  id          String    @id @default(cuid())
+  inviterId   String
+  inviteeId   String
+  /// Empty = platform Movesbook Channel. Set = Club Channel for that club.
+  clubId      String    @default("")
+  createdAt   DateTime  @default(now())
+  /// Accepted or declined. Null = still to be shown.
+  respondedAt DateTime?
+
+  @@unique([inviteeId, inviterId, clubId])
+  @@index([inviterId, createdAt])
+  @@map("channel_invites")
 }
 
 /// User-owned threads: REVIEW (private) and SUPPORT (community feed)

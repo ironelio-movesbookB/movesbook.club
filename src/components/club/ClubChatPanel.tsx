@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import AdminChatExperience from '@/components/chat/AdminChatExperience';
 import TelegramJoinModal from '@/components/chat/TelegramJoinModal';
+import { answerChannelInvites } from '@/lib/chat/channelInvitesClient';
 
 /**
  * Club Channel broadcast UI (same as superadmin Movesbook Channel,
@@ -113,6 +114,7 @@ export default function ClubChatPanel({
         return;
       }
 
+      void answerChannelInvites();
       setTelegramAccount('');
       setNeedsTelegram(false);
     } catch (error) {

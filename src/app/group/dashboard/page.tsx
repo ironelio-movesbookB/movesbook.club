@@ -35,6 +35,13 @@ import AddMemberModal from '@/components/AddMemberModal';
 import AdminPasswordConfirmModal from '@/components/club/AdminPasswordConfirmModal';
 import CreateEntityModal from '@/components/entity/CreateEntityModal';
 import RightSidebar from '@/components/dashboard/RightSidebar';
+import ChatPeerInfoSidebar from '@/components/chat/ChatPeerInfoSidebar';
+import {
+  DashboardChatBar,
+  DashboardChatDialogs,
+  DashboardChatView,
+  useDashboardChat,
+} from '@/components/chat/DashboardChat';
 import DisplayOptionsToolbar from '@/app/my-page/components/DisplayOptionsToolbar';
 import ManagedEntityDashboardBanner from '@/components/dashboard/ManagedEntityDashboardBanner';
 import ChangeBannerModal, { type BannerAlignment } from '@/components/athlete/ChangeBannerModal';
@@ -106,6 +113,29 @@ function GroupDashboardContent() {
   const [showWorkoutSection, setShowWorkoutSection] = useState(false);
   const [showStaffFeedbacks, setShowStaffFeedbacks] = useState(false);
   const [showClubStaffMessages, setShowClubStaffMessages] = useState(false);
+  const chat = useDashboardChat({ setShowRightSidebar });
+  const { close: closeChat } = chat;
+
+  // Opening anything else in the central column leaves the chat.
+  useEffect(() => {
+    closeChat();
+  }, [
+    activeTab,
+    selectedGroupId,
+    memberInfoPanel,
+    showStaffFeedbacks,
+    showClubStaffMessages,
+    showWorkoutSection,
+    closeChat,
+  ]);
+
+  const handleChatPanelClick = () => {
+    closeMemberInfoPanel();
+    setShowStaffFeedbacks(false);
+    setShowClubStaffMessages(false);
+    setShowWorkoutSection(false);
+    void chat.start();
+  };
   /** My Group tab visible only after opening a group from the sidebar (hidden on My Page). */
   const [myEntityTabVisible, setMyEntityTabVisible] = useState(false);
 
@@ -153,6 +183,7 @@ function GroupDashboardContent() {
   });
 
   const handleMyPageTabClick = useCallback(() => {
+    closeChat();
     if (user && !isGroupAccountUserType(user.userType)) {
       router.push(getDashboardPathForUserType(user.userType));
       return;
@@ -160,17 +191,18 @@ function GroupDashboardContent() {
     clearEntityCompanyLoginSession();
     hideMyEntityTab();
     setActiveTab('my-page');
-  }, [hideMyEntityTab, router, user]);
+  }, [closeChat, hideMyEntityTab, router, user]);
 
   const handleTabChange = useCallback(
     (tab: 'my-page' | 'my-entity') => {
+      closeChat();
       if (tab === 'my-page') {
         clearEntityCompanyLoginSession();
         hideMyEntityTab();
       }
       setActiveTab(tab);
     },
-    [hideMyEntityTab],
+    [closeChat, hideMyEntityTab],
   );
 
   const formCreatedGroups = useMemo(
@@ -244,6 +276,7 @@ function GroupDashboardContent() {
   }
 
   const handleGroupSelect = (groupId: string) => {
+    closeChat();
     localStorage.setItem('selectedGroup', groupId);
     setSelectedGroupId(groupId);
     setMyEntityTabVisible(true);
@@ -381,6 +414,7 @@ function GroupDashboardContent() {
           )}
 
           <div className="flex-1 min-w-0 flex flex-col px-4">
+            <DashboardChatBar onOpen={handleChatPanelClick} />
             <SharingNotifications
               scope={
                 activeTab === 'my-entity' && selectedGroupId
@@ -388,7 +422,9 @@ function GroupDashboardContent() {
                   : { type: 'mypage' }
               }
             />
-            {memberInfoPanel && user?.id ? (
+            {chat.audience ? (
+              <DashboardChatView chat={chat} />
+            ) : memberInfoPanel && user?.id ? (
               <MemberInfoMyPageCenter
                 panel={memberInfoPanel}
                 userId={user.id}
@@ -518,13 +554,20 @@ function GroupDashboardContent() {
             )}
           </div>
 
-          {showRightSidebar && (
-            <RightSidebar 
-              context="my-club" 
-              activeTab={activeTab}
-              onAddMember={() => setShowAddMemberModal(true)}
-            />
-          )}
+          {showRightSidebar &&
+            (chat.peerId ? (
+              <div className="w-80 flex-shrink-0 print:hidden">
+                <div className="flex h-full min-h-0 flex-col overflow-y-auto rounded-lg border bg-white shadow-sm">
+                  <ChatPeerInfoSidebar userId={chat.peerId} onClose={() => chat.selectPeer(null)} />
+                </div>
+              </div>
+            ) : (
+              <RightSidebar 
+                context="my-club" 
+                activeTab={activeTab}
+                onAddMember={() => setShowAddMemberModal(true)}
+              />
+            ))}
         </div>
       </div>
       
@@ -589,6 +632,8 @@ function GroupDashboardContent() {
         currentBannerVideoPath={bannerProfile?.profileBannerVideo}
         t={t}
       />
+
+      <DashboardChatDialogs chat={chat} userType={user.userType} />
 
       <SimpleFooter />
     </div>

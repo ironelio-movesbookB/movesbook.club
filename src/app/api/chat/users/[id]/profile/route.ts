@@ -4,11 +4,14 @@ import { verifyToken } from '@/lib/auth';
 import { resolveMessageDatabaseUserId } from '@/lib/messages/resolveMessageUserId';
 import { calcAge } from '@/lib/club/memberProfileDefaults';
 import { formatSportLabel } from '@/lib/profileSports';
+import {
+  loadChatPrivacyMap,
+  publicPresence,
+  resolveChatPeerName,
+} from '@/lib/chat/loadChatPrivacy';
 import { flagEmojiFromCountryName } from '@/lib/admin/countryFlag';
 
 export const dynamic = 'force-dynamic';
-
-const ONLINE_THRESHOLD_MS = 2 * 60 * 1000;
 
 /**
  * GET - Public-ish chat peer profile from users_new (for the chat User Info sidebar).
@@ -64,22 +67,23 @@ export async function GET(
     }
 
     const birthIso = user.birthdate ? user.birthdate.toISOString().slice(0, 10) : null;
-    const isOnline =
-      user.lastSeenAt != null && Date.now() - user.lastSeenAt.getTime() < ONLINE_THRESHOLD_MS;
+    const privacy = (await loadChatPrivacyMap([user.id])).get(user.id);
+    const { name, nameHidden } = await resolveChatPeerName(myId, user, privacy);
     const sports = user.mainSports.map((s) => formatSportLabel(s.sport));
-    const fullName =
-      [user.firstName, user.surname].filter((p) => p && String(p).trim()).join(' ').trim() ||
-      user.name;
+    const fullName = nameHidden
+      ? name
+      : [user.firstName, user.surname].filter((p) => p && String(p).trim()).join(' ').trim() ||
+        user.name;
 
     return NextResponse.json({
       id: user.id,
-      name: user.name,
+      name,
       fullName,
-      firstName: user.firstName,
-      surname: user.surname,
+      firstName: nameHidden ? null : user.firstName,
+      surname: nameHidden ? null : user.surname,
       username: user.username,
       telegramAccount: user.telegramAccount,
-      image: user.image,
+      image: myId === user.id || privacy?.showPhoto ? user.image : null,
       country: user.country,
       countryFlag: flagEmojiFromCountryName(user.country),
       gender: user.gender,
@@ -88,8 +92,7 @@ export async function GET(
       userType: user.userType,
       youtubeChannelUrl: user.youtubeChannelUrl,
       sports,
-      lastSeenAt: user.lastSeenAt?.toISOString() ?? null,
-      isOnline,
+      ...publicPresence(user.lastSeenAt, privacy),
     });
   } catch (error) {
     console.error('Chat peer profile GET:', error);

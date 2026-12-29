@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { MessageSquare, Send, Search, Menu, UserPlus, X, Trash2, Settings, ChevronDown, Reply, Copy, Forward, Pin, Mic, Square } from 'lucide-react';
+import { MessageSquare, Send, Search, Menu, UserPlus, X, Trash2, Settings, ChevronDown, Reply, Copy, Forward, Pin, Mic, Square, ListChecks } from 'lucide-react';
 import ChatSettingsModal, {
   loadChatTheme,
   saveChatTheme,
@@ -17,8 +17,7 @@ import MovesbookChannel, {
 import type { ChatAudience } from '@/lib/chat/chatAudience';
 import { notifyChatUnreadCountChanged } from '@/lib/chat/chatUnreadEvents';
 import {
-  buildAudioContent,
-  buildImageContent,
+  buildMediaContent,
   isAudioContent,
   isImageContent,
   messagePreview,
@@ -26,7 +25,11 @@ import {
   parseImageContent,
   parseReplyQuote,
 } from '@/lib/chat/messageContent';
-import { isClubAccountUserType } from '@/utils/dashboardRouting';
+import { ForwardSelectionBar, ForwardTick, useForwardMessages } from './forwardMessages';
+import { compressChatImage } from '@/lib/chat/compressChatImage';
+import ChatAudioPlayer from './ChatAudioPlayer';
+import { useAutoGrowTextarea } from '@/hooks/useAutoGrowTextarea';
+import { fetchChatClubs, type ChatClub } from '@/lib/chat/chatClubs';
 
 const PIN_KEY_PREFIX = 'chatPanelPinned:';
 /** Keep voice data URLs under MySQL TEXT (~64KB) after base64 overhead. */
@@ -108,6 +111,7 @@ export type ConversationItem = {
     id: string;
     name: string;
     telegramAccount: string | null;
+    image?: string | null;
     lastSeenAt: string | null;
     isOnline: boolean;
   };
@@ -123,22 +127,14 @@ export type ChatUser = {
   telegramAccount: string | null;
   /** True when whole name is hidden by the peer's club-member visibility setting. */
   nameHidden?: boolean;
+  /** club-staff audience: Coadmin, Operator, Collaborator, Coach, ... */
+  staffTypeLabel?: string | null;
+  /** False for people listed so they can be invited: no Telegram ID or no Movesbook account. */
+  canChat?: boolean;
+  /** Null when the person turned off "Display the photo". */
+  image?: string | null;
   lastSeenAt: string | null;
   isOnline: boolean;
-};
-
-type MemberClubForAdminChat = {
-  id: string;
-  name: string;
-  adminId: string | null;
-  admin: {
-    id: string;
-    name: string;
-    username: string;
-    telegramAccount: string | null;
-    lastSeenAt: string | null;
-    isOnline: boolean;
-  } | null;
 };
 
 type MessageItem = {
@@ -170,16 +166,29 @@ type ChatPanelProps = {
    */
   clubId?: string | null;
   /**
-   * Current user type — club owner accounts (CLUB / CLUB_TRAINER) pick from owned clubs
-   * for club-staff / club-member audiences.
-   */
-  userType?: string | null;
-  /**
    * When the chat header name is clicked, open User Info for this peer in the dashboard right sidebar.
    * Pass null when leaving a 1:1 conversation (channel selected / chat closed).
    */
   onPeerInfoSelect?: (userId: string | null) => void;
+  /** Start on the broadcast channel, e.g. after accepting an invite to it. */
+  openChannel?: boolean;
 };
+
+/** Contents of a round avatar: the photo, or the first letter of the name. */
+function PersonPhoto({ name, image }: { name: string; image?: string | null }) {
+  const [failedImage, setFailedImage] = useState<string | null>(null);
+  if (!image || image === failedImage) return <>{name.replace(/^@/, '').charAt(0).toUpperCase()}</>;
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={image}
+      alt=""
+      loading="lazy"
+      onError={() => setFailedImage(image)}
+      className="h-full w-full rounded-full object-cover"
+    />
+  );
+}
 
 type SelectedPeer = {
   id: string;
@@ -202,27 +211,37 @@ export default function ChatPanel({
   showMovesbookChannel = true,
   chatAudience = null,
   clubId = null,
-  userType = null,
   onPeerInfoSelect,
+  openChannel = false,
 }: ChatPanelProps) {
   const getAuthHeaders = getAuthHeadersProp ?? defaultGetAuthHeaders;
   const effectiveAudience: ChatAudience | null =
     chatAudience ?? (clubId ? 'club-member' : null);
   const channelTitle = clubId ? 'Club Channel' : 'Movesbook channel';
-  const usesOwnedClubs = isClubAccountUserType(String(userType ?? ''));
 
   const [selectedConversationId, setSelectedConversationId] = useState<string | null>(null);
   const [selectedOtherUser, setSelectedOtherUser] = useState<SelectedPeer | null>(null);
   const [channelSelected, setChannelSelected] = useState(false);
   const [channelLeft, setChannelLeft] = useState(false);
   const [message, setMessage] = useState('');
+  const messageInputRef = useAutoGrowTextarea(message);
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
   const [users, setUsers] = useState<ChatUser[]>([]);
-  const [memberClubs, setMemberClubs] = useState<MemberClubForAdminChat[]>([]);
+  /** More Movesbook users without Telegram exist than are listed. */
+  const [moreToInvite, setMoreToInvite] = useState(false);
+  const [memberClubs, setMemberClubs] = useState<ChatClub[]>([]);
   const [loadingMemberClubs, setLoadingMemberClubs] = useState(false);
   /** Selected club for club-staff / club-member two-step start-chat flow. */
-  const [audienceClubPick, setAudienceClubPick] = useState<{ id: string; name: string } | null>(null);
+  const [audienceClubPick, setAudienceClubPick] = useState<{
+    id: string;
+    name: string;
+    owned: boolean;
+  } | null>(null);
   const [loadingAudienceUsers, setLoadingAudienceUsers] = useState(false);
+  /** "Send invite to chat" progress, by user id. */
+  const [inviteState, setInviteState] = useState<
+    Record<string, { status: 'sending' | 'sent' | 'error'; error?: string }>
+  >({});
   const [messages, setMessages] = useState<MessageItem[]>([]);
   const [loadingConversations, setLoadingConversations] = useState(true);
   const [loadingMessages, setLoadingMessages] = useState(false);
@@ -232,6 +251,9 @@ export default function ChatPanel({
   const isClubAdminAudience = effectiveAudience === 'club-admin';
   const isClubStaffAudience = effectiveAudience === 'club-staff';
   const isClubMemberAudience = effectiveAudience === 'club-member';
+  /** Movesbook users are found by typing a username, also without opening the user list. */
+  const searchesUsers =
+    effectiveAudience === 'movesbook-user' && !showUserList && searchQuery.trim() !== '';
   /** Two-step pick-club flow when no clubId prop is already scoped (e.g. Club Chat). */
   const needsAudienceClubPick =
     (isClubStaffAudience || isClubMemberAudience) && !clubId;
@@ -241,6 +263,7 @@ export default function ChatPanel({
   const [deleting, setDeleting] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<MessageItem | null>(null);
   const [pendingImage, setPendingImage] = useState<string | null>(null);
+  const [pendingAudio, setPendingAudio] = useState<string | null>(null);
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [voiceError, setVoiceError] = useState<string | null>(null);
@@ -248,8 +271,6 @@ export default function ChatPanel({
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; message: MessageItem } | null>(null);
   const [replyingTo, setReplyingTo] = useState<MessageItem | null>(null);
-  const [forwardingMessage, setForwardingMessage] = useState<MessageItem | null>(null);
-  const [forwarding, setForwarding] = useState(false);
   const [pinnedId, setPinnedId] = useState<string | null>(null);
   const [highlightMessageId, setHighlightMessageId] = useState<string | null>(null);
   const messagesScrollRef = useRef<HTMLDivElement>(null);
@@ -307,13 +328,13 @@ export default function ChatPanel({
 
   // Reset selection when switching clubs
   useEffect(() => {
-    setChannelSelected(false);
+    setChannelSelected(openChannel);
     setSelectedConversationId(null);
     setSelectedOtherUser(null);
     setReplyingTo(null);
     setDeleteTarget(null);
     setChannelLeft(showMovesbookChannel ? loadChannelLeft(clubId) : false);
-  }, [clubId, showMovesbookChannel]);
+  }, [clubId, showMovesbookChannel, openChannel]);
 
   const selectChannel = () => {
     setChannelSelected(true);
@@ -367,6 +388,7 @@ export default function ChatPanel({
       if (res.ok) {
         const data = await res.json();
         setUsers(data.users || []);
+        setMoreToInvite(Boolean(data.moreToInvite));
       }
     } catch (e) {
       console.error('Load users:', e);
@@ -376,38 +398,15 @@ export default function ChatPanel({
   const loadMemberClubs = useCallback(async () => {
     setLoadingMemberClubs(true);
     try {
-      // Club owner accounts: clubs they administer. Everyone else: clubs they belong to.
-      const endpoint = usesOwnedClubs ? '/api/clubs/my-clubs' : '/api/athletes/my-clubs';
-      const res = await fetch(endpoint, { headers: getAuthHeaders() });
-      if (res.ok) {
-        const data = await res.json();
-        const raw = (data.clubs || []) as Array<{
-          id: string;
-          name: string;
-          adminId?: string | null;
-          admin?: MemberClubForAdminChat['admin'];
-          hasClubProfile?: boolean;
-        }>;
-        // Same rule as the sidebar's My Companies: hide auto-created placeholder clubs.
-        const visible = usesOwnedClubs ? raw.filter((c) => c.hasClubProfile) : raw;
-        setMemberClubs(
-          visible.map((c) => ({
-            id: c.id,
-            name: c.name,
-            adminId: c.adminId ?? null,
-            admin: c.admin ?? null,
-          }))
-        );
-      } else {
-        setMemberClubs([]);
-      }
+      const clubs = await fetchChatClubs(getAuthHeaders());
+      setMemberClubs(isClubAdminAudience ? clubs.filter((c) => !c.owned) : clubs);
     } catch (e) {
       console.error('Load member clubs:', e);
       setMemberClubs([]);
     } finally {
       setLoadingMemberClubs(false);
     }
-  }, [getAuthHeaders, usesOwnedClubs]);
+  }, [getAuthHeaders, isClubAdminAudience]);
 
   useEffect(() => {
     loadConversations();
@@ -450,12 +449,12 @@ export default function ChatPanel({
 
   // Debounced user search when user list is visible (non club-picker audiences)
   useEffect(() => {
-    if (!showUserList || isClubAdminAudience || needsAudienceClubPick) return;
+    if ((!showUserList && !searchesUsers) || isClubAdminAudience || needsAudienceClubPick) return;
     const t = setTimeout(() => {
       loadUsers(searchQuery);
     }, 300);
     return () => clearTimeout(t);
-  }, [showUserList, searchQuery, loadUsers, isClubAdminAudience, needsAudienceClubPick]);
+  }, [showUserList, searchesUsers, searchQuery, loadUsers, isClubAdminAudience, needsAudienceClubPick]);
 
   // Reset audience club pick when closing the start-chat list or leaving pick flow
   useEffect(() => {
@@ -484,6 +483,9 @@ export default function ChatPanel({
       );
     });
   })();
+
+  /** Found users without a conversation yet; the others are listed above them. */
+  const newChatUsers = users.filter((u) => !conversations.some((c) => c.otherUser.id === u.id));
 
   const filteredConversations = (() => {
     const q = searchQuery.trim().toLowerCase().replace(/^@+/, '');
@@ -530,6 +532,13 @@ export default function ChatPanel({
     [getAuthHeaders, loadConversations]
   );
 
+  const forward = useForwardMessages({
+    messages,
+    getAuthHeaders,
+    onForwarded: () => void loadConversations(),
+  });
+  const { reset: resetForward } = forward;
+
   useEffect(() => {
     if (selectedConversationId) {
       loadMessages(selectedConversationId);
@@ -538,11 +547,11 @@ export default function ChatPanel({
     }
     setReplyingTo(null);
     setContextMenu(null);
-    setForwardingMessage(null);
+    resetForward();
     setDeleteTarget(null);
     setPinnedId(loadPinnedId(selectedConversationId));
     setHighlightMessageId(null);
-  }, [selectedConversationId, loadMessages]);
+  }, [selectedConversationId, loadMessages, resetForward]);
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -641,7 +650,8 @@ export default function ChatPanel({
         setSelectedConversationId(data.id);
         setSelectedOtherUser({
           id: data.otherUser.id,
-          name: data.otherUser.name,
+          // Keep the name of the list just clicked, which follows this chat type's rules.
+          name: otherUser.name || data.otherUser.name,
           telegramAccount: data.otherUser.telegramAccount ?? null,
           lastSeenAt: data.otherUser.lastSeenAt ?? null,
           isOnline: data.otherUser.isOnline ?? false,
@@ -657,7 +667,7 @@ export default function ChatPanel({
     }
   };
 
-  const handleStartChatWithClubAdmin = async (club: MemberClubForAdminChat) => {
+  const handleStartChatWithClubAdmin = async (club: ChatClub) => {
     const adminId = club.admin?.id ?? club.adminId;
     if (!adminId || !club.admin) return;
     if (!club.admin.telegramAccount) return;
@@ -667,15 +677,113 @@ export default function ChatPanel({
     );
   };
 
-  const handlePickAudienceClub = (club: MemberClubForAdminChat) => {
+  const handlePickAudienceClub = (club: ChatClub) => {
     setSearchQuery('');
     setUsers([]);
-    setAudienceClubPick({ id: club.id, name: club.name?.trim() || 'Club' });
+    setAudienceClubPick({ id: club.id, name: club.name?.trim() || 'Club', owned: club.owned });
   };
 
   const handleStartChatWithAudienceUser = async (u: ChatUser) => {
     await handleStartChat(u, { clubId: audienceClubPick?.id ?? clubId });
   };
+
+  const handleSendChatInvite = async (u: ChatUser) => {
+    const inviteClubId = audienceClubPick?.id ?? clubId;
+    setInviteState((prev) => ({ ...prev, [u.id]: { status: 'sending' } }));
+    let error = 'Failed to send invite';
+    try {
+      const res = await fetch('/api/chat/invite', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+        body: JSON.stringify({
+          userId: u.id,
+          audience: effectiveAudience,
+          ...(inviteClubId ? { clubId: inviteClubId } : {}),
+        }),
+      });
+      if (res.ok) {
+        setInviteState((prev) => ({ ...prev, [u.id]: { status: 'sent' } }));
+        return;
+      }
+      error = (await res.json().catch(() => null))?.error || error;
+    } catch (e) {
+      console.error('Send chat invite:', e);
+    }
+    setInviteState((prev) => ({ ...prev, [u.id]: { status: 'error', error } }));
+  };
+
+  /** A person in any start-chat list; those who cannot chat yet get "Send invite to chat". */
+  const renderUserRow = (u: ChatUser) => (
+    <div key={u.id} className="flex flex-wrap items-center">
+      <button
+        type="button"
+        disabled={u.canChat === false}
+        onClick={() => handleStartChatWithAudienceUser(u)}
+        className="flex min-w-[11rem] flex-1 items-center gap-3 p-3 rounded-lg hover:bg-gray-50 text-left disabled:cursor-not-allowed disabled:opacity-60"
+      >
+        <div className="relative flex-shrink-0">
+          <div
+            className={`w-10 h-10 rounded-full text-white flex items-center justify-center font-semibold ${
+              isClubStaffAudience
+                ? 'bg-indigo-500'
+                : isClubMemberAudience
+                  ? 'bg-emerald-500'
+                  : 'bg-green-500'
+            }`}
+          >
+            <PersonPhoto name={u.name} image={u.image} />
+          </div>
+          <span
+            className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-white ${
+              u.isOnline ? 'bg-green-500' : 'bg-gray-400'
+            }`}
+            title={u.isOnline ? 'Online' : 'Offline'}
+          />
+        </div>
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2">
+            <p className="font-medium text-gray-900 truncate">{u.name}</p>
+            {u.staffTypeLabel ? (
+              <span className="shrink-0 rounded bg-indigo-50 px-1.5 py-0.5 text-[11px] font-medium text-indigo-700">
+                {u.staffTypeLabel}
+              </span>
+            ) : null}
+          </div>
+          <p className="text-xs text-gray-500 truncate">
+            {u.nameHidden
+              ? u.username
+                ? `@${u.username.replace(/^@+/, '')}`
+                : u.telegramAccount
+              : u.telegramAccount || u.username}
+          </p>
+          {u.canChat === false ? (
+            <p className="text-xs text-amber-700">
+              {u.username ? 'No Telegram ID yet' : 'No Movesbook account linked'}
+            </p>
+          ) : null}
+        </div>
+      </button>
+      {u.canChat === false && u.username ? (
+        <div className="ml-auto px-3 pb-2 text-right">
+          <button
+            type="button"
+            disabled={['sending', 'sent'].includes(inviteState[u.id]?.status ?? '')}
+            onClick={() => void handleSendChatInvite(u)}
+            className="rounded bg-red-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {inviteState[u.id]?.status === 'sending'
+              ? 'Sending…'
+              : inviteState[u.id]?.status === 'sent'
+                ? 'Invite sent'
+                : 'Send invite to chat'}
+          </button>
+          {inviteState[u.id]?.error ? (
+            <p className="mt-1 text-xs text-red-600">{inviteState[u.id]?.error}</p>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
 
   const sendContent = useCallback(
     async (content: string) => {
@@ -691,6 +799,8 @@ export default function ChatPanel({
         loadConversations();
         return true;
       }
+      const err = await res.json().catch(() => null);
+      setVoiceError(err?.error || 'Could not send message.');
       return false;
     },
     [selectedConversationId, sending, getAuthHeaders, loadConversations]
@@ -706,35 +816,25 @@ export default function ChatPanel({
   );
 
   const handleSendMessage = async () => {
-    const textContent = message.trim();
-    if (pendingImage) {
-      if (!selectedConversationId || sending) return;
-      setSending(true);
-      try {
-        const contentToSend = buildContentWithReply(
-          buildImageContent(pendingImage, textContent)
-        );
-        await sendContent(contentToSend);
-        setPendingImage(null);
-        setMessage('');
-        setReplyingTo(null);
-      } catch (e) {
-        console.error('Send image:', e);
-      } finally {
-        setSending(false);
-      }
-      return;
-    }
-    if (!textContent || !selectedConversationId || sending) return;
+    const content = buildMediaContent({
+      image: pendingImage,
+      audio: pendingAudio,
+      caption: message,
+    });
+    if (!content || !selectedConversationId || sending) return;
 
     setSending(true);
+    setVoiceError(null);
     try {
-      const contentToSend = buildContentWithReply(textContent);
-      await sendContent(contentToSend);
+      // Keep the draft if sending fails, so nothing is lost.
+      if (!(await sendContent(buildContentWithReply(content)))) return;
+      setPendingImage(null);
+      setPendingAudio(null);
       setMessage('');
       setReplyingTo(null);
     } catch (e) {
       console.error('Send message:', e);
+      setVoiceError('Could not send message.');
     } finally {
       setSending(false);
     }
@@ -796,7 +896,12 @@ export default function ChatPanel({
           const dataUrl = typeof reader.result === 'string' ? reader.result : '';
           if (dataUrl.startsWith('data:image/')) {
             // Keep as pending so the user can add a caption, then Send posts both.
-            setPendingImage(dataUrl);
+            compressChatImage(dataUrl)
+              .then((image) => {
+                setPendingImage(image);
+                setVoiceError(null);
+              })
+              .catch(() => setVoiceError('Could not use this image. Try a smaller one.'));
           }
         };
         reader.readAsDataURL(file);
@@ -827,6 +932,9 @@ export default function ChatPanel({
       reader.readAsDataURL(blob);
     });
 
+  // Read when recording stops; the recorder callback would otherwise see stale state.
+  const hasDraftRef = useRef(false);
+
   const finishVoiceRecording = useCallback(
     async (blob: Blob) => {
       if (!blob.size) {
@@ -839,13 +947,17 @@ export default function ChatPanel({
           setVoiceError('Voice message is too long. Keep it under ~45 seconds.');
           return;
         }
+        // With a picture or text in the draft, attach the voice note so all post together.
+        if (hasDraftRef.current) {
+          setPendingAudio(dataUrl);
+          return;
+        }
         if (!selectedConversationId || sending) return;
         setSending(true);
         setVoiceError(null);
         try {
-          const contentToSend = buildContentWithReply(buildAudioContent(dataUrl));
-          await sendContent(contentToSend);
-          setReplyingTo(null);
+          if (await sendContent(buildContentWithReply(dataUrl))) setReplyingTo(null);
+          else setPendingAudio(dataUrl);
         } finally {
           setSending(false);
         }
@@ -891,7 +1003,7 @@ export default function ChatPanel({
   }, [stopRecordingTracks]);
 
   const startVoiceRecording = useCallback(async () => {
-    if (!selectedConversationId || sending || isRecording || pendingImage) return;
+    if (!selectedConversationId || sending || isRecording || pendingAudio) return;
     setVoiceError(null);
     if (typeof window === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
       setVoiceError('Voice messages are not supported in this browser.');
@@ -954,7 +1066,7 @@ export default function ChatPanel({
     selectedConversationId,
     sending,
     isRecording,
-    pendingImage,
+    pendingAudio,
     stopRecordingTracks,
     finishVoiceRecording,
   ]);
@@ -978,8 +1090,9 @@ export default function ChatPanel({
     return `${m}:${String(s).padStart(2, '0')}`;
   };
 
-  const canSendText = Boolean(message.trim() || pendingImage);
-  const showVoiceButton = !canSendText && !isRecording;
+  const hasDraft = Boolean(message.trim() || pendingImage);
+  hasDraftRef.current = hasDraft;
+  const canSend = hasDraft || Boolean(pendingAudio);
 
   const handleKeyPress = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -991,7 +1104,13 @@ export default function ChatPanel({
   const handleMessageContextMenu = (e: React.MouseEvent, msg: MessageItem) => {
     e.preventDefault();
     e.stopPropagation();
-    setContextMenu({ x: e.clientX, y: e.clientY, message: msg });
+    if (forward.selecting) return;
+    // Keep the whole menu on screen when opened near the right or bottom edge.
+    setContextMenu({
+      x: Math.max(0, Math.min(e.clientX, window.innerWidth - 210)),
+      y: Math.max(0, Math.min(e.clientY, window.innerHeight - 270)),
+      message: msg,
+    });
   };
 
   const handleReply = () => {
@@ -1012,7 +1131,10 @@ export default function ChatPanel({
         const blob = await res.blob();
         await navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })]);
       } else {
-        await navigator.clipboard.writeText(msg.content);
+        const audio = parseAudioContent(msg.content);
+        await navigator.clipboard.writeText(
+          audio ? audio.caption || messagePreview(msg.content) : msg.content
+        );
       }
     } catch {
       await navigator.clipboard.writeText(image?.caption || msg.content);
@@ -1021,35 +1143,15 @@ export default function ChatPanel({
 
   const handleForwardClick = () => {
     if (contextMenu) {
-      setForwardingMessage(contextMenu.message);
+      forward.openDialog([contextMenu.message]);
       setContextMenu(null);
     }
   };
 
-  const handleForwardToConversation = async (targetConversationId: string) => {
-    if (!forwardingMessage || forwarding) return;
-    setForwarding(true);
-    try {
-      const content = isImageContent(forwardingMessage.content)
-        ? forwardingMessage.content
-        : `Forwarded from ${forwardingMessage.senderName}: ${forwardingMessage.content}`;
-      const res = await fetch(`/api/chat/conversations/${targetConversationId}/messages`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
-        body: JSON.stringify({ content }),
-      });
-      if (res.ok) {
-        setForwardingMessage(null);
-        if (targetConversationId === selectedConversationId) {
-          const data = await res.json();
-          setMessages((prev) => [...prev, data]);
-        }
-        loadConversations();
-      }
-    } catch (e) {
-      console.error('Forward message:', e);
-    } finally {
-      setForwarding(false);
+  const handleSelectToForward = () => {
+    if (contextMenu) {
+      forward.startSelecting(contextMenu.message.id);
+      setContextMenu(null);
     }
   };
 
@@ -1116,6 +1218,7 @@ export default function ChatPanel({
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <div className="flex min-h-0 min-w-0 flex-1">
       <div className="w-80 bg-white border-r border-gray-200 flex flex-col min-h-0 flex-shrink-0">
+        <div className="relative shrink-0">
         {showMovesbookChannel && !channelLeft && (
           <MovesbookChannel
             variant="header"
@@ -1129,7 +1232,7 @@ export default function ChatPanel({
           <button
             type="button"
             onClick={() => rejoinMovesbookChannel(clubId)}
-            className="flex w-full shrink-0 items-center gap-2.5 border-b border-[#15202b] bg-[#1a2332] px-3 py-2.5 text-left transition hover:bg-[#222b38]"
+            className="flex w-full shrink-0 items-center gap-2.5 border-b border-[#15202b] bg-[#1a2332] py-2.5 pl-3 pr-11 text-left transition hover:bg-[#222b38]"
           >
             <ChannelAvatar size={36} className="shadow-sm" alt={channelTitle} />
             <span className="min-w-0 flex-1">
@@ -1142,6 +1245,21 @@ export default function ChatPanel({
             </span>
           </button>
         )}
+        {showMovesbookChannel && embedded && onClose && (
+          <button
+            type="button"
+            onClick={() => {
+              onPeerInfoSelect?.(null);
+              onClose();
+            }}
+            className="absolute right-2 top-2 rounded-md p-1 text-gray-300 transition-colors hover:bg-white/10 hover:text-white"
+            title="Close chat"
+            aria-label="Close chat"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        )}
+        </div>
 
         <div className="p-3 border-b border-gray-200 flex-shrink-0">
           <div className="flex items-center gap-2">
@@ -1159,7 +1277,9 @@ export default function ChatPanel({
                         ? 'Search username'
                         : effectiveAudience === 'club-member'
                           ? 'Search username'
-                          : 'Search'
+                          : effectiveAudience === 'movesbook-user'
+                            ? 'Type a username'
+                            : 'Search'
                 }
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
@@ -1212,9 +1332,7 @@ export default function ChatPanel({
                   <p className="text-sm text-gray-500 p-2">
                     {searchQuery.trim()
                       ? 'No matching clubs.'
-                      : usesOwnedClubs
-                        ? 'You have not created any clubs yet.'
-                        : 'You do not belong to any clubs yet.'}
+                      : 'You do not own or belong to any clubs yet.'}
                   </p>
                 ) : (
                   filteredMemberClubs.map((club) => {
@@ -1273,12 +1391,8 @@ export default function ChatPanel({
               <div className="p-2">
                 <p className="px-2 pb-2 text-xs text-gray-500">
                   {isClubStaffAudience
-                    ? usesOwnedClubs
-                      ? 'Select a club you own to see its staff'
-                      : 'Select a club to see its staff'
-                    : usesOwnedClubs
-                      ? 'Select a club you own to see its members'
-                      : 'Select a club to see its members'}
+                    ? 'Select a club to see its staff'
+                    : 'Select a club to see its members'}
                 </p>
                 {loadingMemberClubs ? (
                   <p className="text-sm text-gray-500 p-2">Loading clubs…</p>
@@ -1286,9 +1400,7 @@ export default function ChatPanel({
                   <p className="text-sm text-gray-500 p-2">
                     {searchQuery.trim()
                       ? 'No matching clubs.'
-                      : usesOwnedClubs
-                        ? 'You have not created any clubs yet.'
-                        : 'You do not belong to any clubs yet.'}
+                      : 'You do not own or belong to any clubs yet.'}
                   </p>
                 ) : (
                   filteredMemberClubs.map((club) => (
@@ -1313,11 +1425,11 @@ export default function ChatPanel({
                         </p>
                         <p className="text-xs text-gray-500 truncate">
                           {isClubStaffAudience
-                            ? usesOwnedClubs
-                              ? 'View staff of this club'
+                            ? club.owned
+                              ? 'View staff of your club'
                               : 'View club staff'
-                            : usesOwnedClubs
-                              ? 'View members of this club'
+                            : club.owned
+                              ? 'View members of your club'
                               : 'View club members'}
                         </p>
                       </div>
@@ -1352,82 +1464,31 @@ export default function ChatPanel({
                         ? 'No matching staff.'
                         : 'No matching members.'
                       : isClubStaffAudience
-                        ? 'No other staff with Telegram in this club yet.'
-                        : 'No other members with Telegram in this club yet.'}
+                        ? audienceClubPick.owned
+                          ? 'No staff in this club yet.'
+                          : 'No other staff with Telegram in this club yet.'
+                        : audienceClubPick.owned
+                          ? 'No members in this club yet.'
+                          : 'No other members with Telegram in this club yet.'}
                   </p>
                 ) : (
-                  users.map((u) => (
-                    <button
-                      key={u.id}
-                      type="button"
-                      onClick={() => handleStartChatWithAudienceUser(u)}
-                      className="w-full flex items-center gap-3 p-3 rounded-lg hover:bg-gray-50 text-left"
-                    >
-                      <div className="relative flex-shrink-0">
-                        <div
-                          className={`w-10 h-10 rounded-full text-white flex items-center justify-center font-semibold ${
-                            isClubStaffAudience ? 'bg-indigo-500' : 'bg-emerald-500'
-                          }`}
-                        >
-                          {u.name.charAt(0).toUpperCase()}
-                        </div>
-                        <span
-                          className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-white ${
-                            u.isOnline ? 'bg-green-500' : 'bg-gray-400'
-                          }`}
-                          title={u.isOnline ? 'Online' : 'Offline'}
-                        />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="font-medium text-gray-900 truncate">{u.name}</p>
-                        <p className="text-xs text-gray-500 truncate">
-                          {u.nameHidden
-                            ? u.username
-                              ? `@${u.username.replace(/^@+/, '')}`
-                              : u.telegramAccount
-                            : u.telegramAccount || u.username}
-                        </p>
-                      </div>
-                    </button>
-                  ))
+                  users.map(renderUserRow)
                 )}
               </div>
             ) : (
               <div className="p-2">
                 {users.length === 0 ? (
-                  <p className="text-sm text-gray-500 p-2">No users with Telegram yet.</p>
+                  <p className="text-sm text-gray-500 p-2">
+                    {searchQuery.trim() ? 'No matching users.' : 'No users to show yet.'}
+                  </p>
                 ) : (
-                  users.map((u) => (
-                    <button
-                      key={u.id}
-                      type="button"
-                      onClick={() => handleStartChat(u)}
-                      className="w-full flex items-center gap-3 p-3 rounded-lg hover:bg-gray-50 text-left"
-                    >
-                      <div className="relative flex-shrink-0">
-                        <div className="w-10 h-10 rounded-full bg-green-500 text-white flex items-center justify-center font-semibold">
-                          {u.name.charAt(0).toUpperCase()}
-                        </div>
-                        <span
-                          className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-white ${
-                            u.isOnline ? 'bg-green-500' : 'bg-gray-400'
-                          }`}
-                          title={u.isOnline ? 'Online' : 'Offline'}
-                        />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="font-medium text-gray-900 truncate">{u.name}</p>
-                        <p className="text-xs text-gray-500 truncate">
-                          {u.nameHidden
-                            ? u.username
-                              ? `@${u.username.replace(/^@+/, '')}`
-                              : u.telegramAccount
-                            : u.telegramAccount || u.username}
-                        </p>
-                      </div>
-                    </button>
-                  ))
+                  users.map(renderUserRow)
                 )}
+                {moreToInvite ? (
+                  <p className="p-2 text-xs text-gray-500">
+                    Not everyone is shown. Search by username to find other people to invite.
+                  </p>
+                ) : null}
               </div>
             )
           ) : (
@@ -1459,7 +1520,7 @@ export default function ChatPanel({
                     <div className="flex items-start gap-3">
                       <div className="relative flex-shrink-0">
                         <div className="w-12 h-12 rounded-full bg-green-500 text-white flex items-center justify-center font-semibold">
-                          {c.otherUser.name.charAt(0).toUpperCase()}
+                          <PersonPhoto name={c.otherUser.name} image={c.otherUser.image} />
                         </div>
                         <span
                           className={`absolute bottom-0 right-0 w-3.5 h-3.5 rounded-full border-2 border-white ${
@@ -1502,6 +1563,16 @@ export default function ChatPanel({
                   </button>
                 ))
               )}
+              {searchesUsers ? (
+                <div className="border-t border-gray-200 p-2">
+                  <p className="px-2 py-1 text-xs font-semibold text-gray-500">Movesbook users</p>
+                  {newChatUsers.length === 0 ? (
+                    <p className="p-2 text-sm text-gray-500">No matching users.</p>
+                  ) : (
+                    newChatUsers.map(renderUserRow)
+                  )}
+                </div>
+              ) : null}
             </>
           )}
         </div>
@@ -1620,7 +1691,7 @@ export default function ChatPanel({
                       const textBody = image
                         ? image.caption
                         : audio
-                          ? ''
+                          ? audio.caption
                           : replyQuote
                             ? replyQuote.body
                             : msg.content;
@@ -1631,8 +1702,10 @@ export default function ChatPanel({
                         <div
                           key={msg.id}
                           data-message-id={msg.id}
-                          className={`flex ${msg.isOwn ? 'justify-end' : 'justify-start'}`}
+                          className={`flex ${msg.isOwn ? 'justify-end' : 'justify-start'} ${forward.rowClass(msg.id)}`}
+                          {...forward.rowProps(msg.id)}
                         >
+                          {forward.selecting && <ForwardTick checked={forward.isSelected(msg.id)} />}
                           <div
                             onContextMenu={(e) => handleMessageContextMenu(e, msg)}
                             className={`max-w-xs lg:max-w-md px-4 py-2 rounded-lg ${
@@ -1668,19 +1741,9 @@ export default function ChatPanel({
                                 className="max-w-full max-h-48 rounded object-contain"
                               />
                             ) : null}
-                            {audio ? (
-                              <audio
-                                controls
-                                preload="metadata"
-                                src={audio.src}
-                                className="mt-0.5 max-w-full"
-                                style={{ width: '240px' }}
-                              >
-                                Your browser does not support audio playback.
-                              </audio>
-                            ) : null}
+                            <ChatAudioPlayer content={msg.content} />
                             {textBody ? (
-                              <p className={`text-sm whitespace-pre-wrap break-words ${image ? 'mt-2' : ''}`}>
+                              <p className={`text-sm whitespace-pre-wrap break-words ${image || audio ? 'mt-2' : ''}`}>
                                 {linkify(textBody, msg.isOwn).map((part, i) => (
                                   <span key={i}>{part}</span>
                                 ))}
@@ -1716,7 +1779,17 @@ export default function ChatPanel({
               )}
             </div>
 
-            <div className="p-4 border-t border-gray-200 bg-gray-50 flex-shrink-0">
+            {forward.selecting && (
+              <ForwardSelectionBar
+                count={forward.selected.length}
+                onCancel={forward.stopSelecting}
+                onForward={() => forward.openDialog(forward.selected)}
+              />
+            )}
+            {/* Hidden rather than removed while selecting, so the draft is kept. */}
+            <div
+              className={`p-4 border-t border-gray-200 bg-gray-50 flex-shrink-0 ${forward.selecting ? 'hidden' : ''}`}
+            >
               {replyingTo && (
                 <div className="mb-2 flex items-center gap-2 px-3 py-2 rounded-lg bg-gray-200/80 text-gray-700 text-sm">
                   <Reply className="w-4 h-4 flex-shrink-0 text-gray-500" />
@@ -1756,6 +1829,19 @@ export default function ChatPanel({
                   </button>
                 </div>
               )}
+              {pendingAudio && (
+                <div className="mb-2 flex items-center gap-2">
+                  <ChatAudioPlayer content={pendingAudio} />
+                  <span className="text-sm text-gray-600">Voice note ready</span>
+                  <button
+                    type="button"
+                    onClick={() => setPendingAudio(null)}
+                    className="text-sm text-gray-500 hover:text-gray-700"
+                  >
+                    Remove
+                  </button>
+                </div>
+              )}
               {voiceError && (
                 <p className="mb-2 text-sm text-red-600" role="alert">
                   {voiceError}
@@ -1784,16 +1870,17 @@ export default function ChatPanel({
                     onClick={stopAndSendVoiceRecording}
                     disabled={sending || recordingSeconds < 1}
                     className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors font-medium flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
-                    title="Send voice message"
+                    title={hasDraft ? 'Attach voice note' : 'Send voice message'}
                   >
                     <Square className="w-4 h-4 fill-current" />
-                    Send
+                    {hasDraft ? 'Attach' : 'Send'}
                   </button>
                 </div>
               ) : (
                 <div className="flex items-center gap-2">
-                  <input
-                    type="text"
+                  <textarea
+                    ref={messageInputRef}
+                    rows={1}
                     value={message}
                     onChange={(e) => {
                       setMessage(e.target.value);
@@ -1801,10 +1888,10 @@ export default function ChatPanel({
                     }}
                     onKeyDown={handleKeyPress}
                     onPaste={handlePaste}
-                    placeholder={pendingImage ? 'Add a caption…' : 'Message (paste image to send)'}
-                    className="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    placeholder={pendingImage || pendingAudio ? 'Add a caption…' : 'Message (paste image to send)'}
+                    className="max-h-32 min-w-0 flex-1 resize-none px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
-                  {showVoiceButton ? (
+                  {!pendingAudio && (
                     <button
                       type="button"
                       onClick={() => void startVoiceRecording()}
@@ -1815,11 +1902,12 @@ export default function ChatPanel({
                     >
                       <Mic className="w-5 h-5" />
                     </button>
-                  ) : (
+                  )}
+                  {canSend && (
                     <button
                       type="button"
                       onClick={handleSendMessage}
-                      disabled={sending || !canSendText}
+                      disabled={sending}
                       className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors font-medium flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       <Send className="w-4 h-4" />
@@ -1884,6 +1972,15 @@ export default function ChatPanel({
           </button>
           <button
             type="button"
+            onClick={handleSelectToForward}
+            disabled={isRecording}
+            className="w-full flex items-center gap-3 px-4 py-2.5 text-left hover:bg-gray-700 transition-colors disabled:opacity-50"
+          >
+            <ListChecks className="w-4 h-4 flex-shrink-0" />
+            Select to forward
+          </button>
+          <button
+            type="button"
             onClick={handleContextPin}
             className="w-full flex items-center gap-3 px-4 py-2.5 text-left hover:bg-gray-700 transition-colors"
           >
@@ -1938,10 +2035,10 @@ export default function ChatPanel({
         </div>
       )}
 
-      {forwardingMessage && (
+      {forward.dialogOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-          onClick={() => !forwarding && setForwardingMessage(null)}
+          onClick={forward.closeDialog}
         >
           <div
             className="bg-white rounded-xl shadow-xl max-w-sm w-full max-h-[70vh] flex flex-col overflow-hidden"
@@ -1950,9 +2047,15 @@ export default function ChatPanel({
             <div className="p-4 border-b border-gray-200">
               <h3 className="font-semibold text-gray-900">Forward to</h3>
               <p className="text-sm text-gray-500 mt-0.5">
-                {messagePreview(forwardingMessage.content, 40)}
-                {forwardingMessage.content.length > 40 ? '…' : ''}
+                {forward.pending.length === 1
+                  ? messagePreview(forward.pending[0].content, 40)
+                  : `${forward.pending.length} messages`}
               </p>
+              {forward.error && (
+                <p className="mt-1 text-sm text-red-600" role="alert">
+                  {forward.error}
+                </p>
+              )}
             </div>
             <div className="flex-1 overflow-y-auto p-2">
               {conversations
@@ -1961,12 +2064,12 @@ export default function ChatPanel({
                   <button
                     key={c.id}
                     type="button"
-                    onClick={() => handleForwardToConversation(c.id)}
-                    disabled={forwarding}
+                    onClick={() => void forward.forwardTo(c.id)}
+                    disabled={forward.forwarding}
                     className="w-full flex items-center gap-3 p-3 rounded-lg hover:bg-gray-50 text-left disabled:opacity-50"
                   >
                     <div className="w-10 h-10 rounded-full bg-green-500 text-white flex items-center justify-center font-semibold flex-shrink-0">
-                      {c.otherUser.name.charAt(0).toUpperCase()}
+                      <PersonPhoto name={c.otherUser.name} image={c.otherUser.image} />
                     </div>
                     <span className="font-medium text-gray-900 truncate">{c.otherUser.name}</span>
                   </button>
@@ -1978,8 +2081,9 @@ export default function ChatPanel({
             <div className="p-2 border-t border-gray-200">
               <button
                 type="button"
-                onClick={() => setForwardingMessage(null)}
-                className="w-full py-2 text-sm text-gray-600 hover:bg-gray-100 rounded-lg"
+                onClick={forward.closeDialog}
+                disabled={forward.forwarding}
+                className="disabled:opacity-50 w-full py-2 text-sm text-gray-600 hover:bg-gray-100 rounded-lg"
               >
                 Cancel
               </button>

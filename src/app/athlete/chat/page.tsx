@@ -1,14 +1,15 @@
 'use client';
 
-import { useEffect } from 'react';
-import { useRouter } from 'next/navigation';
+import { Suspense, useEffect } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/hooks/useAuth';
 import ModernNavbar from '@/components/ModernNavbar';
 import SimpleFooter from '@/components/SimpleFooter';
 import ChatPanel from '@/components/chat/ChatPanel';
 
-export default function ChatPage() {
+function ChatPageContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { user, loading } = useAuth();
 
   useEffect(() => {
@@ -28,12 +29,23 @@ export default function ChatPage() {
       </div>
 
       <div className="flex-1 flex min-h-0 overflow-hidden">
-        <ChatPanel />
+        <ChatPanel
+          clubId={searchParams?.get('clubId') || null}
+          openChannel={searchParams?.get('channel') === '1'}
+        />
       </div>
 
       <div className="print:hidden flex-shrink-0">
         <SimpleFooter />
       </div>
     </div>
+  );
+}
+
+export default function ChatPage() {
+  return (
+    <Suspense fallback={null}>
+      <ChatPageContent />
+    </Suspense>
   );
 }

@@ -69,7 +69,11 @@ import NutritionSection from '@/components/nutrition/NutritionSection';
 import ChatPanel from '@/components/chat/ChatPanel';
 import ChatPeerInfoSidebar from '@/components/chat/ChatPeerInfoSidebar';
 import ChatAudienceSelectModal from '@/components/chat/ChatAudienceSelectModal';
+import { DashboardChatBar } from '@/components/chat/DashboardChat';
+import ChatPrivacySettingsButton from '@/components/chat/ChatPrivacySettingsButton';
 import ChatUnreadBadge from '@/components/chat/ChatUnreadBadge';
+import ChannelInviteNotice from '@/components/chat/ChannelInviteNotice';
+import { answerChannelInvites } from '@/lib/chat/channelInvitesClient';
 import type { ChatAudience } from '@/lib/chat/chatAudience';
 import { useChatUnreadCount } from '@/hooks/useChatUnreadCount';
 import PersonalSettingsPanel from '@/components/settings/PersonalSettingsPanel';
@@ -447,6 +451,7 @@ function AthleteDashboardContent() {
         const data = await response.json();
         if (data.success) {
           setUserTelegramAccount(data.telegramAccount || formattedAccount);
+          void answerChannelInvites();
           setShowJoinModal(false);
           setTelegramAccount('');
           if (pendingClubChatOpen) {
@@ -925,6 +930,7 @@ function AthleteDashboardContent() {
                       Chat panel
                       <ChatUnreadBadge count={chatUnreadCount} />
                     </button>
+                    <ChatPrivacySettingsButton className="rounded border border-gray-300 bg-white p-2.5 text-gray-600 transition-colors hover:bg-gray-100" />
                     <button
                       type="button"
                       className="bg-white hover:bg-gray-100 text-gray-800 px-4 py-2 rounded transition-colors whitespace-nowrap text-sm font-medium border border-gray-300"
@@ -1092,6 +1098,10 @@ function AthleteDashboardContent() {
 
           {/* Main Content Area */}
           <div data-mood-music-frame className={`flex min-h-0 min-w-0 flex-1 flex-col ${activeTab === 'my-page' && activeSection === 'personal-settings' ? '' : 'px-4'}`}>
+            {/* The central toolbar has its own Chat panel button; keep chat reachable when it is hidden. */}
+            {!showCentralToolbar && activeTab === 'my-page' && activeSection !== 'personal-settings' ? (
+              <DashboardChatBar onOpen={handleChatPanelClick} />
+            ) : null}
             {activeTab === 'my-page' ? <SharingNotifications scope={{ type: 'mypage' }} /> : null}
             {activeTab === 'my-page' && (
               <div className="flex-1 flex flex-col min-h-0">
@@ -1567,6 +1577,7 @@ function AthleteDashboardContent() {
               </h2>
               
               <div className="mb-6">
+                <ChannelInviteNotice />
                 <p className="text-sm text-gray-600 mb-4">
                   Let them confirm inside Movesbook chat page UI
                 </p>
@@ -1631,6 +1642,7 @@ function AthleteDashboardContent() {
 
       {showChatAudienceModal && (
         <ChatAudienceSelectModal
+          userType={user.userType}
           onSelect={handleChatAudienceSelect}
           onCancel={() => setShowChatAudienceModal(false)}
         />

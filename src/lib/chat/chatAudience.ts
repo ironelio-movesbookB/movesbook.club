@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import { clubBelongingWhere } from '@/lib/chat/clubBelonging';
+import { isGroupAccountUserType } from '@/utils/dashboardRouting';
 
 /**
  * Who a normal user intends to 1:1 chat with from the Chat panel.
@@ -28,29 +29,35 @@ export const CHAT_AUDIENCE_OPTIONS: {
     value: 'club-admin',
     label: 'Chatting with Club Admin',
     description: '1:1 chat with CLUB admins of clubs you belong to (Telegram required)',
-    enabled: true,
+    // Not in the menu: club admins are reached under "Movesbook User".
+    enabled: false,
   },
   {
     value: 'club-staff',
     label: 'Chatting with Club Staff',
     description:
-      '1:1 chat with staff of clubs you belong to — pick a club first (Telegram required)',
+      '1:1 chat with staff of clubs you own or belong to — pick a club first (Telegram required)',
     enabled: true,
   },
   {
     value: 'club-member',
     label: 'Chatting with Club Member',
     description:
-      '1:1 chat with members of clubs you belong to — pick a club first (Telegram required; staff excluded)',
+      '1:1 chat with members of clubs you own or belong to — pick a club first (Telegram required; staff excluded)',
     enabled: true,
   },
   {
     value: 'movesbook-user',
     label: 'Chatting with Movesbook User',
-    description: '1:1 chat with normal user accounts that have a Telegram ID',
+    description: '1:1 chat with any user — type their username; invite those without a Telegram ID',
     enabled: true,
   },
 ];
+
+/** "Chatting with Club Staff" is for coaches, teams and clubs, not for single users and groups. */
+export function canChatWithClubStaff(userType: string | null | undefined): boolean {
+  return Boolean(userType) && userType !== 'ATHLETE' && !isGroupAccountUserType(String(userType));
+}
 
 export function isChatAudience(value: unknown): value is ChatAudience {
   return (
@@ -66,12 +73,14 @@ export function isChatAudience(value: unknown): value is ChatAudience {
  * Prisma filter for peer users eligible for a chat audience.
  * Always combine with `telegramAccount: { not: null }` and exclude self.
  * Returns null when the audience is not implemented yet.
- * Optional `clubId` narrows club-admin / club-staff / club-member to that club.
+ * Optional `clubId` narrows club-admin / club-member to that club.
+ * club-staff needs `clubStaffIds` (see loadClubStaffPeers), already scoped to the club.
  */
 export function buildChatAudienceWhere(
   audience: ChatAudience,
   myId: string,
-  clubId?: string | null
+  clubId?: string | null,
+  clubStaffIds?: Iterable<string>
 ): Prisma.UserWhereInput | null {
   const scopedClubId = typeof clubId === 'string' ? clubId.trim() : '';
 
@@ -101,24 +110,8 @@ export function buildChatAudienceWhere(
         },
       };
     case 'club-staff':
-      // Fellow ClubStaff rows on clubs the current user belongs to
-      if (scopedClubId) {
-        return {
-          clubStaffRoles: {
-            some: {
-              clubId: scopedClubId,
-              club: clubBelongingWhere(myId),
-            },
-          },
-        };
-      }
-      return {
-        clubStaffRoles: {
-          some: {
-            club: clubBelongingWhere(myId),
-          },
-        },
-      };
+      // Staff + active coaches. Under AND so callers can also filter on `id`.
+      return { AND: [{ id: { in: [...(clubStaffIds ?? [])] } }] };
     case 'club-member':
       // ClubMember rows only (not club staff, not club admin)
       if (scopedClubId) {
@@ -180,7 +173,7 @@ export type ChatAudiencePeerFields = {
 export type ChatAudienceMatchContext = {
   /** adminId values for clubs `myId` belongs to (club-admin) */
   myClubAdminIds?: ReadonlySet<string>;
-  /** userId values sharing ClubStaff on clubs `myId` belongs to (club-staff) */
+  /** userId values of staff and active coaches on clubs `myId` belongs to (club-staff) */
   myFellowClubStaffIds?: ReadonlySet<string>;
   /** memberId values sharing a club with `myId` (club-member) */
   myFellowClubMemberIds?: ReadonlySet<string>;

@@ -89,6 +89,37 @@ export const verifyToken = (token: string): any => {
   }
 };
 
+const CHAT_INVITE_PURPOSE = 'chat-invite';
+
+/** Who invites: a club (its staff and members) or a person (`inviterId`, any Movesbook user). */
+export type ChatInviteClaims =
+  | { inviteeId: string; clubId: string }
+  | { inviteeId: string; inviterId: string };
+
+/**
+ * Token for the "Send invite to chat" email link. It carries `inviteeId`, never `userId`,
+ * so API routes that accept login tokens reject it.
+ */
+export const signChatInviteToken = (claims: ChatInviteClaims): string =>
+  jwt.sign({ ...claims, purpose: CHAT_INVITE_PURPOSE }, getJwtSecret(), {
+    algorithm: 'HS256',
+    expiresIn: '14d',
+  });
+
+export const verifyChatInviteToken = (token: string): ChatInviteClaims | null => {
+  try {
+    const decoded = jwt.verify(token, getJwtSecret(), { algorithms: ['HS256'] });
+    if (typeof decoded === 'string' || decoded.purpose !== CHAT_INVITE_PURPOSE) return null;
+    const { inviteeId, clubId, inviterId } = decoded;
+    if (typeof inviteeId !== 'string') return null;
+    if (typeof clubId === 'string') return { inviteeId, clubId };
+    if (typeof inviterId === 'string') return { inviteeId, inviterId };
+    return null;
+  } catch {
+    return null;
+  }
+};
+
 // Alternative: Export as default object
 const auth = {
   hashPassword,
