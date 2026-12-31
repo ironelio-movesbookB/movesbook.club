@@ -46,6 +46,8 @@ export type GlobalNewsFeedItem =
       expiresAt: string | null;
       deletedAt: string | null;
       inGlobalNews: true;
+      /** A user shared it ("Share in Movesbook for all"); false = put in Global by the Super Admin. */
+      sharedByUser: boolean;
     }
   | {
       kind: 'ogp';
@@ -66,6 +68,8 @@ export type GlobalNewsFeedItem =
       expiresAt: string | null;
       deletedAt: string | null;
       inGlobalNews: true;
+      /** A user shared it ("Share in Movesbook for all"); false = put in Global by the Super Admin. */
+      sharedByUser: boolean;
     }
   | {
       kind: 'ogp-group';
@@ -87,6 +91,8 @@ export type GlobalNewsFeedItem =
       expiresAt: string | null;
       deletedAt: string | null;
       inGlobalNews: true;
+      /** A user shared it ("Share in Movesbook for all"); false = put in Global by the Super Admin. */
+      sharedByUser: boolean;
     };
 
 export type FetchGlobalNewsOptions = {
@@ -193,6 +199,7 @@ export async function fetchGlobalNewsFeedItems(
       expiresAt: null,
       deletedAt: null,
       inGlobalNews: true as const,
+      sharedByUser: Boolean(n.globalSharedById),
     })),
     ...ogpRows.map((a) => ({
       kind: 'ogp' as const,
@@ -211,6 +218,7 @@ export async function fetchGlobalNewsFeedItems(
       expiresAt: a.expiresAt ? a.expiresAt.toISOString() : null,
       deletedAt: a.deletedAt ? a.deletedAt.toISOString() : null,
       inGlobalNews: true as const,
+      sharedByUser: Boolean(a.globalSharedById),
     })),
     ...ogpGroupRows.map((g) => {
       const first = g.items[0]?.ogpArticle ?? null;
@@ -232,6 +240,7 @@ export async function fetchGlobalNewsFeedItems(
         expiresAt: g.expiresAt ? g.expiresAt.toISOString() : null,
         deletedAt: g.deletedAt ? g.deletedAt.toISOString() : null,
         inGlobalNews: true as const,
+        sharedByUser: Boolean(g.globalSharedById),
       };
     }),
   ];

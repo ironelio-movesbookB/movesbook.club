@@ -1,6 +1,6 @@
 'use client';
 
-import { CalendarDays, Euro, MapPin, Medal, Ticket, Trophy, Users } from 'lucide-react';
+import { CalendarDays, Euro, Flag, MapPin, Medal, Ticket, Trophy, Users } from 'lucide-react';
 import {
   formatEventDate,
   getEventSportLabel,
@@ -14,7 +14,7 @@ interface EventDetailsListProps {
   className?: string;
 }
 
-/** Event fields (date, location, sport, type of sport event, participants, cost, ticket deadline). */
+/** Event fields (date, location, country, sport, type of sport event, participants, cost, ticket deadline). */
 export default function EventDetailsList({ event, variant = 'compact', className = '' }: EventDetailsListProps) {
   if (!event) return null;
 
@@ -24,6 +24,7 @@ export default function EventDetailsList({ event, variant = 'compact', className
   const rows: { key: string; icon: typeof CalendarDays; label: string; value: string; danger?: boolean }[] = [];
   if (event.eventDate) rows.push({ key: 'date', icon: CalendarDays, label: 'Date', value: formatEventDate(event.eventDate) });
   if (event.location) rows.push({ key: 'location', icon: MapPin, label: 'Location', value: event.location });
+  if (event.country) rows.push({ key: 'country', icon: Flag, label: 'Country', value: event.country });
   if (event.eventSport) rows.push({ key: 'sport', icon: Medal, label: 'Sport', value: getEventSportLabel(event.eventSport) });
   if (event.eventScope) rows.push({ key: 'scope', icon: Trophy, label: 'Type of sport event', value: event.eventScope });
   const count = event.participantCount;

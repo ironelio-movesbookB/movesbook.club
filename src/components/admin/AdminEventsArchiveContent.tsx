@@ -12,11 +12,26 @@ import NewsTopicBar, {
 } from '@/app/news/components/NewsTopicBar';
 import NewTopicModal from '@/app/news/components/NewTopicModal';
 import NewsTopicSortModal from '@/app/news/components/NewsTopicSortModal';
-import NewsArticlesList, { type ArticlePasted } from '@/app/news/components/NewsArticlesList';
+import NewsArticlesList, { isNotExpired, type ArticlePasted } from '@/app/news/components/NewsArticlesList';
 import EventForm, { type EventFormSubmit } from '@/components/events/EventForm';
 import { ADMIN_OGP_EXPAND_EVENT } from '@/lib/adminOgpExpand';
 import { resolveIsSuperAdminFromStorage } from '@/lib/panelSession';
 import { EVENTS_API_BASE, EVENT_TYPES } from '@/constants/events.constants';
+import { REMOVE_USER_SHARE_WARNING } from '@/lib/news/movesbookShare';
+import { backdropClose } from '@/lib/ui/backdropClose';
+
+/** Super admin header buttons (which events are listed). */
+type EventListView = 'general' | 'global' | 'pending';
+
+const LIST_VIEWS: { view: EventListView; label: string; hint: string }[] = [
+  { view: 'general', label: 'General List', hint: 'All the events, including those put in Global' },
+  { view: 'global', label: 'Put in Global', hint: 'Only the events put in Global and displayed to users' },
+  {
+    view: 'pending',
+    label: 'Events shared and in pending Global',
+    hint: 'Events shared by the users: click "Put in Global" to approve them',
+  },
+];
 
 const isAggregateTopic = (t: NewsTopic | null) =>
   t === ALL_TOPICS || t === ALL_USER_SECTORS || t === ALL_SUPER_ADMIN;
@@ -39,6 +54,7 @@ export default function AdminEventsArchiveContent({
   const [viewAsUsername, setViewAsUsername] = useState<string | null>(null);
   const topicBeforeViewAsRef = useRef<NewsTopic | null>(null);
   const [activeTopic, setActiveTopic] = useState<NewsTopic | null>(null);
+  const [listView, setListView] = useState<EventListView>('general');
 
   const {
     topics,
@@ -102,11 +118,17 @@ export default function AdminEventsArchiveContent({
 
   // On reload select the first type of event.
   useEffect(() => {
-    if (prevLoading.current && !loading && topics.length > 0 && !viewAsUsername) {
+    if (
+      prevLoading.current &&
+      !loading &&
+      topics.length > 0 &&
+      !viewAsUsername &&
+      listView === 'general'
+    ) {
       setActiveTopic(topics[0]);
     }
     prevLoading.current = loading;
-  }, [loading, topics, viewAsUsername]);
+  }, [loading, topics, viewAsUsername, listView]);
 
   const handleSuperAdminViewAsUser = useCallback(
     (username: string) => {
@@ -254,7 +276,49 @@ export default function AdminEventsArchiveContent({
     [eventFormTarget, updatePastedArticle, updatePastedArticleTopic, addPastedArticle, activeTopic],
   );
 
+  /** Every view starts from all topics; the topic bar can then narrow them. */
+  const handleSelectListView = useCallback((view: EventListView) => {
+    setListView(view);
+    setActiveTopic(ALL_TOPICS);
+  }, []);
+
+  /** Events the pending view lists by default (expired ones need "Show expired"). */
+  const pendingCount = useMemo(
+    () =>
+      [...pastedArticles, ...ogpNewsGroups].filter(
+        (x) => x.globalShareStatus === 'pending' && !x.deletedAt && isNotExpired(x),
+      ).length,
+    [pastedArticles, ogpNewsGroups],
+  );
+
+  const setInGlobal = useCallback(
+    async (id: string, inGlobal: boolean) => {
+      try {
+        await toggleOgpGlobalNews(id, inGlobal);
+      } catch (e) {
+        alert(e instanceof Error ? e.message : 'Failed to update Global Events');
+      }
+    },
+    [toggleOgpGlobalNews],
+  );
+
+  /** Globe: removing a user's event is final, so ask first. */
+  const handleGlobeClick = useCallback(
+    async (id: string, inGlobal: boolean) => {
+      const item = pastedArticles.find((a) => a.id === id) ?? ogpNewsGroups.find((g) => g.id === id);
+      const isUserShare = Boolean(item?.globalSharedById) && item?.createdBySuperAdmin !== true;
+      if (!inGlobal && isUserShare && !window.confirm(REMOVE_USER_SHARE_WARNING)) return;
+      await setInGlobal(id, inGlobal);
+    },
+    [pastedArticles, ogpNewsGroups, setInGlobal],
+  );
+
+  /** In "Put in Global" and "pending Global" the trash takes the event out of that list only. */
+  const handleRemoveFromGlobalList = useCallback((id: string) => setInGlobal(id, false), [setInGlobal]);
+
   if (!authChecked || !adminUser) return null;
+
+  const isGlobalListView = isSuperAdmin && !viewAsUsername && listView !== 'general';
 
   const editing = eventFormTarget && eventFormTarget !== 'new' ? eventFormTarget : null;
 
@@ -276,7 +340,30 @@ export default function AdminEventsArchiveContent({
               </button>
             </>
           ) : (
-            <h1 className="text-lg font-semibold text-gray-900">Events Archive</h1>
+            <>
+              <h1 className="text-lg font-semibold text-gray-900">Events Archive</h1>
+              {isSuperAdmin && (
+                <div className="mx-auto flex flex-wrap items-center gap-2" role="group" aria-label="Events list">
+                  {LIST_VIEWS.map(({ view, label, hint }) => (
+                    <button
+                      key={view}
+                      type="button"
+                      onClick={() => handleSelectListView(view)}
+                      aria-pressed={listView === view}
+                      title={hint}
+                      className={`px-4 py-1.5 rounded-lg border text-sm font-medium transition-colors ${
+                        listView === view
+                          ? 'border-teal-600 bg-teal-600 text-white'
+                          : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-100'
+                      }`}
+                    >
+                      {label}
+                      {view === 'pending' && pendingCount > 0 ? ` (${pendingCount})` : ''}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </>
           )}
           <a
             href={closeHref}
@@ -346,7 +433,7 @@ export default function AdminEventsArchiveContent({
           {eventFormTarget && (
             <div
               className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
-              onClick={() => setEventFormTarget(null)}
+              {...backdropClose(() => setEventFormTarget(null))}
               role="dialog"
               aria-modal="true"
               aria-labelledby="event-modal-title"
@@ -403,7 +490,17 @@ export default function AdminEventsArchiveContent({
             pasted={pastedArticles}
             activeTopic={activeTopic}
             topics={topics}
-            onRemovePasted={logError(removePastedArticle)}
+            onRemovePasted={isGlobalListView ? handleRemoveFromGlobalList : logError(removePastedArticle)}
+            removeConfirmCopy={
+              isGlobalListView
+                ? {
+                    title:
+                      listView === 'pending' ? 'Remove from pending Global' : 'Remove from Global Events',
+                    message:
+                      "The event stays in the General List. If it was shared by a user, its author won't be able to share it on Movesbook again.",
+                  }
+                : null
+            }
             canDeleteOgp={true}
             currentUserId={viewAsUsername && viewAsUserId ? viewAsUserId : adminUser.id}
             currentUserCountry={viewAsUsername ? viewAsUserCountry : null}
@@ -423,13 +520,21 @@ export default function AdminEventsArchiveContent({
             ogpNewsGroups={ogpNewsGroups}
             onSaveOgpNewsGroup={viewAsUsername ? undefined : saveOgpNewsGroup}
             onCreateTopic={viewAsUsername ? undefined : addTopic}
-            onRemoveOgpNewsGroup={viewAsUsername ? undefined : removeOgpNewsGroup}
+            onRemoveOgpNewsGroup={
+              viewAsUsername
+                ? undefined
+                : isGlobalListView
+                  ? handleRemoveFromGlobalList
+                  : removeOgpNewsGroup
+            }
             onUpdateOgpNewsGroup={viewAsUsername ? undefined : updateOgpNewsGroup}
             onUpdateOgpNewsGroupSettings={viewAsUsername ? undefined : updateOgpNewsGroupSettings}
             superAdminReadOnlyOgpActions={!!viewAsUsername}
             onOgpRestored={viewAsUsername ? undefined : () => void refresh()}
             showGlobalNewsButton={isSuperAdmin && !viewAsUsername}
-            onToggleGlobalNews={isSuperAdmin && !viewAsUsername ? toggleOgpGlobalNews : undefined}
+            onToggleGlobalNews={isSuperAdmin && !viewAsUsername ? handleGlobeClick : undefined}
+            globalNewsOnly={isGlobalListView && listView === 'global'}
+            pendingGlobalOnly={isGlobalListView && listView === 'pending'}
           />
         </div>
       </div>

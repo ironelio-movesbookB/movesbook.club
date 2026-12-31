@@ -15,6 +15,7 @@ import {
   Library,
 } from 'lucide-react';
 import type { ArticlePasted } from './NewsArticlesList';
+import { getGlobalGlobeLook, GLOBAL_GLOBE_CARD_CLASS } from '@/lib/news/movesbookShare';
 
 export type OgpArticleActionBarProps = {
   article: ArticlePasted;
@@ -28,8 +29,6 @@ export type OgpArticleActionBarProps = {
   showGlobalNewsButton?: boolean;
   globalNewsLoading?: boolean;
   onToggleGlobalNews?: () => void;
-  /** Read-only globe (no toggle): shown when the item is already in the global feed. */
-  showGlobalNewsStatus?: boolean;
   /** Tooltip/aria copy for the globe toggle (defaults to Global News). */
   globalFeedLabel?: string;
   /** Club admin creator: Share in Movesbook library toggle. */
@@ -75,7 +74,6 @@ export default function OgpArticleActionBar({
   showGlobalNewsButton,
   globalNewsLoading,
   onToggleGlobalNews,
-  showGlobalNewsStatus,
   globalFeedLabel = 'Global News',
   showShareInMovesbookLibraryButton,
   shareInMovesbookLibraryLoading,
@@ -118,6 +116,7 @@ export default function OgpArticleActionBar({
     fn();
   };
 
+  const globeLook = getGlobalGlobeLook(article, globalFeedLabel);
   const viewsLabel = viewCount === 1 ? '1 view' : `${viewCount} views`;
 
   const mbBadge = (
@@ -202,33 +201,15 @@ export default function OgpArticleActionBar({
         <button
           type="button"
           onClick={(e) => stop(e, onToggleGlobalNews)}
-          disabled={readOnly || globalNewsLoading}
-          className={`inline-flex items-center justify-center rounded-md border ${pillPad} transition-colors shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${
-            article.inGlobalNews
-              ? 'border-teal-500 bg-teal-50 text-teal-700 hover:bg-teal-100'
-              : 'border-gray-200 bg-gray-50 text-gray-600 hover:bg-gray-100 hover:border-gray-300'
-          }`}
-          title={
-            article.inGlobalNews
-              ? `Shared in ${globalFeedLabel} (click to remove)`
-              : `Share in ${globalFeedLabel}`
-          }
-          aria-label={
-            article.inGlobalNews
-              ? `Remove from ${globalFeedLabel}`
-              : `Share in ${globalFeedLabel}`
-          }
+          disabled={readOnly || globalNewsLoading || globeLook.disabled}
+          className={`inline-flex items-center justify-center rounded-md border ${pillPad} transition-colors shrink-0 disabled:cursor-not-allowed ${
+            globeLook.disabled ? '' : 'disabled:opacity-50'
+          } ${GLOBAL_GLOBE_CARD_CLASS[globeLook.tone]}`}
+          title={globeLook.title}
+          aria-label={globeLook.title}
         >
           <Globe className={iconSize} />
         </button>
-      ) : showGlobalNewsStatus && article.inGlobalNews ? (
-        <span
-          className={`inline-flex items-center justify-center rounded-md border border-teal-500 bg-teal-50 text-teal-700 ${pillPad} shrink-0`}
-          title={`Shared in ${globalFeedLabel}`}
-          aria-label={`Shared in ${globalFeedLabel}`}
-        >
-          <Globe className={iconSize} />
-        </span>
       ) : null}
       {extraSocialButtons}
       <button

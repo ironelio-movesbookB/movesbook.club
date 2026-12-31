@@ -1,5 +1,6 @@
 'use client';
 
+import { sanitizeUserHtml } from '@/utils/sanitizeUserHtml';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { ChevronDown, Download, FileText, GripVertical, Loader2, Paperclip, Search, X } from 'lucide-react';
@@ -1198,7 +1199,7 @@ export default function PeriodizationTabPanel({
               {notesByPeriodId[periodNotesModalId]?.trim() ? (
                 <div
                   className="period-notes-modal-html"
-                  dangerouslySetInnerHTML={{ __html: notesByPeriodId[periodNotesModalId] }}
+                  dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(notesByPeriodId[periodNotesModalId]) }}
                 />
               ) : (
                 <p className="text-gray-500 dark:text-gray-400 not-prose">

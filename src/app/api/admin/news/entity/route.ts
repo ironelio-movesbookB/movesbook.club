@@ -217,7 +217,7 @@ function mapGroup(g: GroupRow): EntityNewsItem {
 }
 
 async function loadClubFeed(clubId: string, feed: FeedType): Promise<EntityNewsItem[]> {
-  const shareWhere = feed === 'global' ? { clubId, inClubGlobalNews: true } : { clubId };
+  const shareWhere = feed === 'global' ? { clubId, inClubGlobalNews: true } : { clubId, inClubFeed: true };
   const wantNews = feed !== 'ogp';
   const wantOgp = feed !== 'news';
 

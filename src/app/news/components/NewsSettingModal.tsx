@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { X } from 'lucide-react';
+import { backdropClose } from '@/lib/ui/backdropClose';
 import {
   isClubOgpAudienceMode,
   type ClubOgpAudienceMode,
@@ -266,7 +267,7 @@ export default function NewsSettingModal({
   return (
     <div
       className="fixed inset-0 bg-black/50 flex items-center justify-center z-[60] p-4"
-      onClick={onClose}
+      {...backdropClose(onClose)}
       role="dialog"
       aria-modal="true"
       aria-labelledby="news-setting-title"

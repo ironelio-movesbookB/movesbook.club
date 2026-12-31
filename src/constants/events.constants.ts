@@ -18,14 +18,14 @@ export const EVENT_TYPES = [
   'Concert',
 ] as const;
 
-/** "Type of sport event" (reach of the event). */
-/** Account types (besides admins) that can post events from the "+" in EXTERNAL EVENTS. */
-export const EVENT_POSTER_USER_TYPES: readonly string[] = ['CLUB'];
+/** Account types (besides admins) that can post events from the "+" in EXTERNAL EVENTS: club, team, coach. */
+export const EVENT_POSTER_USER_TYPES: readonly string[] = ['CLUB', 'TEAM', 'TEAM_MANAGER', 'COACH'];
 
 export function canPostEvents(userType: string | null | undefined): boolean {
   return userType != null && EVENT_POSTER_USER_TYPES.includes(userType);
 }
 
+/** "Type of sport event" (reach of the event). */
 export const EVENT_SCOPES = [
   'Local',
   'Regional',
@@ -48,6 +48,8 @@ export type EventDetails = {
   /** ISO date (yyyy-mm-dd or full ISO) of the event. */
   eventDate: string | null;
   location: string | null;
+  /** Country name; null = the event is for all the countries. */
+  country: string | null;
   eventSport: string | null;
   eventScope: string | null;
   maxParticipants: number | null;
@@ -61,6 +63,7 @@ export type EventDetails = {
 export const EMPTY_EVENT_DETAILS: EventDetails = {
   eventDate: null,
   location: null,
+  country: null,
   eventSport: null,
   eventScope: null,
   maxParticipants: null,
@@ -94,6 +97,7 @@ export function pickEventDetails(src: Record<string, unknown> | null | undefined
   return {
     eventDate: isoOrNull(src.eventDate),
     location: strOrNull(src.location),
+    country: strOrNull(src.country),
     eventSport: strOrNull(src.eventSport),
     eventScope: strOrNull(src.eventScope),
     maxParticipants: intOrNull(src.maxParticipants),
@@ -115,6 +119,7 @@ export function eventDetailsToDbData(d: EventDetails) {
   return {
     eventDate: d.eventDate ? new Date(d.eventDate) : null,
     location: d.location,
+    country: d.country,
     eventSport: d.eventSport,
     eventScope: d.eventScope,
     maxParticipants: d.maxParticipants,
@@ -127,7 +132,7 @@ export function formatEventDate(iso: string | null | undefined): string {
   if (!iso) return '';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+  return d.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' });
 }
 
 /** yyyy-mm-dd for <input type="date"> */
@@ -142,14 +147,14 @@ export type EventMediaKind = 'image' | 'video' | 'youtube' | 'vimeo' | 'none';
 
 const VIDEO_EXT_RE = /\.(mp4|webm|ogg|ogv|mov|m4v)(\?|#|$)/i;
 
-function youtubeId(url: string): string | null {
+export function youtubeId(url: string): string | null {
   const m =
     url.match(/(?:youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{6,})/i) ??
     null;
   return m ? m[1] : null;
 }
 
-function vimeoId(url: string): string | null {
+export function vimeoId(url: string): string | null {
   const m = url.match(/vimeo\.com\/(?:video\/)?(\d+)/i);
   return m ? m[1] : null;
 }

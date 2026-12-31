@@ -1,7 +1,6 @@
 'use client';
 
 import { getTranslateFetchHeaders } from '@/utils/richTextTranslation';
-import type { FaqLanguageCode } from '@/lib/faqs/faqConstants';
 
 /**
  * Automatic FAQ translation — uses the same `/api/translate` service as the exercise editor
@@ -63,8 +62,8 @@ async function translatePieces(texts: string[], from: string, to: string): Promi
 /** Translate title, sub-title and HTML content of one FAQ from `from` into `to`. */
 export async function translateFaqFields(
   fields: FaqTextFields,
-  from: FaqLanguageCode,
-  to: FaqLanguageCode,
+  from: string,
+  to: string,
 ): Promise<FaqTextFields> {
   const doc = new DOMParser().parseFromString(`<body>${fields.content || ''}</body>`, 'text/html');
   const contentPieces = collectContentPieces(doc);

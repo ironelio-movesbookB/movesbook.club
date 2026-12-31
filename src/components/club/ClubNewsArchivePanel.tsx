@@ -9,11 +9,12 @@ import NewsArchiveFilterPanel, {
   EMPTY_NEWS_ARCHIVE_FILTERS,
   type NewsArchiveFilters,
 } from '@/components/news/NewsArchiveFilterPanel';
-import ShareInMyClubsModal from '@/components/club/ShareInMyClubsModal';
+import type { ClubShareChange } from '@/components/club/ShareInMyClubsModal';
+import type { MovesbookShareFields, MovesbookSharePatch } from '@/lib/news/movesbookShare';
 import { useAuth } from '@/hooks/useAuth';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useProfileLanguage, allowedFilterLanguageCodes } from '@/hooks/useProfileLanguage';
-import { isClubAccountUserType } from '@/utils/dashboardRouting';
+import { isClubAccountUserType, isManagedEntityAdminUserType } from '@/utils/dashboardRouting';
 
 /** Posted-by radio filter (empty = show all). */
 type PostedByFilter = '' | 'me' | 'admin-staff' | 'members' | 'movesbook';
@@ -42,8 +43,10 @@ interface Language {
   name: string;
 }
 
-interface NewsArticle {
+interface NewsArticle extends MovesbookShareFields {
   id: string;
+  /** Creator user id. */
+  authorId?: string | null;
   title: string;
   content?: string | Record<string, string>;
   image?: string | null;
@@ -61,8 +64,6 @@ interface NewsArticle {
   method?: string | null;
   /** News.date (ISO) — used by the From / To date filter. */
   date?: string | null;
-  inClubGlobalNews?: boolean;
-  inGlobalNews?: boolean;
   category?: {
     id: string;
     categoryName: string;
@@ -97,11 +98,6 @@ type ClubNewsArchivePanelProps = {
    */
   clubId?: string | null;
   sharedWithClubOnly?: boolean;
-  /**
-   * Show "Share in Movesbook Global News" on cards (Movesbook News archive).
-   * Also enables Club Global News globe when clubId is set (not only shared feed).
-   */
-  enableMovesbookGlobalShare?: boolean;
 };
 
 /**
@@ -112,7 +108,6 @@ export default function ClubNewsArchivePanel({
   title = 'News',
   clubId = null,
   sharedWithClubOnly = false,
-  enableMovesbookGlobalShare = false,
 }: ClubNewsArchivePanelProps) {
   const { t } = useLanguage();
   const { user } = useAuth();
@@ -371,31 +366,7 @@ export default function ClubNewsArchivePanel({
       });
       if (!res.ok) throw new Error('Failed to load news');
       const data = await res.json();
-      let loaded: NewsArticle[] = data.news || [];
-
-      // Enrich with Club Global share flags for the active club (public archive).
-      if (clubId && token && loaded.length > 0) {
-        try {
-          const ids = loaded.map((n) => n.id).join(',');
-          const statusRes = await fetch(
-            `/api/clubs/shared-news/status?kind=news&ids=${encodeURIComponent(ids)}&clubId=${encodeURIComponent(clubId)}`,
-            { headers: authHeaders },
-          );
-          if (statusRes.ok) {
-            const status = (await statusRes.json()) as {
-              sharedByItem?: Record<string, string[]>;
-              inClubGlobalByItem?: Record<string, boolean>;
-            };
-            const globalByItem = status.inClubGlobalByItem ?? {};
-            loaded = loaded.map((item) => ({
-              ...item,
-              inClubGlobalNews: globalByItem[item.id] === true,
-            }));
-          }
-        } catch {
-          // ignore enrichment errors
-        }
-      }
+      const loaded: NewsArticle[] = data.news || [];
 
       setNews(loaded);
       setPagination((prev) => data.pagination || prev);
@@ -444,22 +415,17 @@ export default function ClubNewsArchivePanel({
     setPagination((prev) => ({ ...prev, page: 1 }));
   }, []);
 
-  const handleToggleClubGlobalNews = useCallback(
-    (id: string, inClubGlobalNews: boolean) => {
-      setNews((prev) =>
-        prev.map((item) => (item.id === id ? { ...item, inClubGlobalNews } : item)),
-      );
-    },
-    [],
-  );
+  const handleMovesbookShareChange = useCallback((id: string, patch: MovesbookSharePatch) => {
+    setNews((prev) => prev.map((item) => (item.id === id ? { ...item, ...patch } : item)));
+  }, []);
 
-  const handleToggleMovesbookGlobalNews = useCallback(
-    (id: string, inGlobalNews: boolean) => {
-      setNews((prev) =>
-        prev.map((item) => (item.id === id ? { ...item, inGlobalNews } : item)),
-      );
+  /** The club feed lists only what is shared in the club's News: drop an article taken out of it. */
+  const handleClubShareChanges = useCallback(
+    (_id: string, changes: Record<string, ClubShareChange>) => {
+      if (!sharedWithClubOnly || !clubId || !(clubId in changes)) return;
+      if (!changes[clubId]?.inClubFeed) void loadNews();
     },
-    [],
+    [sharedWithClubOnly, clubId, loadNews],
   );
 
   const handleDeleteOwnedNews = useCallback(
@@ -492,18 +458,16 @@ export default function ClubNewsArchivePanel({
     [],
   );
 
-  const [clubGlobalShareTarget, setClubGlobalShareTarget] = useState<{
-    id: string;
-    title: string;
-  } | null>(null);
-
-  const clubGlobalShareDestinations = useMemo(
-    () => ({ clubFeed: false as const, global: true as const }),
-    [],
-  );
-
   const isClubAdmin = Boolean(user?.userType && isClubAccountUserType(user.userType));
-  const showClubGlobalActions = Boolean(isClubAdmin && clubId);
+  /** Club News: any article of the club. Elsewhere: only the user's own articles. */
+  const movesbookShareFor =
+    sharedWithClubOnly && clubId
+      ? isClubAdmin
+        ? 'all'
+        : null
+      : user?.userType && isManagedEntityAdminUserType(user.userType)
+        ? 'own'
+        : null;
   const ownerEditQuery = useMemo(() => {
     const params = new URLSearchParams({ from: 'club' });
     if (clubId) params.set('clubId', clubId);
@@ -654,16 +618,9 @@ export default function ClubNewsArchivePanel({
                     showShareInMyClubs={isClubAdmin}
                     clubUserType={user?.userType ?? null}
                     clubAdminUsername={user?.username ?? null}
-                    showClubGlobalNews={showClubGlobalActions}
-                    clubGlobalNewsClubId={showClubGlobalActions ? clubId : null}
-                    onToggleClubGlobalNews={handleToggleClubGlobalNews}
-                    onRequestClubGlobalShare={(id, articleTitle) =>
-                      setClubGlobalShareTarget({ id, title: articleTitle })
-                    }
-                    showMovesbookGlobalNews={Boolean(
-                      isClubAdmin && enableMovesbookGlobalShare,
-                    )}
-                    onToggleMovesbookGlobalNews={handleToggleMovesbookGlobalNews}
+                    onClubShareChanges={handleClubShareChanges}
+                    movesbookShareFor={movesbookShareFor}
+                    onMovesbookShareChange={handleMovesbookShareChange}
                     showOwnerEditDelete={isClubAdmin}
                     currentUserId={user?.id ?? null}
                     ownerEditQuery={ownerEditQuery}
@@ -691,24 +648,6 @@ export default function ClubNewsArchivePanel({
         )}
       </div>
 
-      {clubGlobalShareTarget && clubId ? (
-        <ShareInMyClubsModal
-          isOpen
-          onClose={() => setClubGlobalShareTarget(null)}
-          kind="news"
-          itemId={clubGlobalShareTarget.id}
-          itemTitle={clubGlobalShareTarget.title}
-          adminUsername={user?.username ?? undefined}
-          preferredClubId={clubId}
-          initialDestinations={clubGlobalShareDestinations}
-          onShared={(sharedClubId) => {
-            if (sharedClubId === clubId) {
-              handleToggleClubGlobalNews(clubGlobalShareTarget.id, true);
-            }
-            setClubGlobalShareTarget(null);
-          }}
-        />
-      ) : null}
     </div>
   );
 }

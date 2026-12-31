@@ -1,8 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Building2 } from 'lucide-react';
-import ShareInMyClubsModal, { type ShareInMyClubsKind } from '@/components/club/ShareInMyClubsModal';
+import ShareInMyClubsModal, {
+  type ClubShareChange,
+  type ShareInMyClubsKind,
+} from '@/components/club/ShareInMyClubsModal';
 import { isClubAccountUserType } from '@/utils/dashboardRouting';
 
 type ShareInMyClubsButtonProps = {
@@ -15,9 +18,24 @@ type ShareInMyClubsButtonProps = {
   className?: string;
   sharedClubIds?: string[];
   onSharedChange?: (clubIds: string[]) => void;
-  /** Club Global News flag changed from the dialog (club id, new value). */
-  onGlobalChanged?: (clubId: string, inClubGlobalNews: boolean) => void;
+  /** Changes made in the dialog, by club id. Called when it closes, so the list under it stays put. */
+  onShareChanges?: (changes: Record<string, ClubShareChange>) => void;
+  /** The parent shows the dialog itself (it survives list filtering); no dialog is rendered here. */
+  onOpen?: () => void;
 };
+
+/** Club ids the item is shared to, after the given dialog changes. */
+export function applyClubShareChanges(
+  clubIds: string[],
+  changes: Record<string, ClubShareChange>,
+): string[] {
+  const next = new Set(clubIds);
+  for (const [clubId, change] of Object.entries(changes)) {
+    if (change) next.add(clubId);
+    else next.delete(clubId);
+  }
+  return Array.from(next);
+}
 
 export default function ShareInMyClubsButton({
   kind,
@@ -28,11 +46,14 @@ export default function ShareInMyClubsButton({
   className = '',
   sharedClubIds: sharedClubIdsProp,
   onSharedChange,
-  onGlobalChanged,
+  onShareChanges,
+  onOpen,
 }: ShareInMyClubsButtonProps) {
   const [modalOpen, setModalOpen] = useState(false);
   const [sharedClubIds, setSharedClubIds] = useState<string[]>(sharedClubIdsProp ?? []);
   const [loading, setLoading] = useState(false);
+  /** Not yet reported to the parent (the dialog is still open). */
+  const pendingChangesRef = useRef<Record<string, ClubShareChange>>({});
 
   useEffect(() => {
     if (sharedClubIdsProp !== undefined) setSharedClubIds(sharedClubIdsProp);
@@ -65,20 +86,19 @@ export default function ShareInMyClubsButton({
 
   const isShared = sharedClubIds.length > 0;
 
-  const handleShared = (clubId: string) => {
-    setSharedClubIds((prev) => {
-      const next = prev.includes(clubId) ? prev : [...prev, clubId];
-      onSharedChange?.(next);
-      return next;
-    });
+  const handleShareChanged = (clubId: string, change: ClubShareChange) => {
+    pendingChangesRef.current[clubId] = change;
   };
 
-  const handleUnshared = (clubId: string) => {
-    setSharedClubIds((prev) => {
-      const next = prev.filter((id) => id !== clubId);
-      onSharedChange?.(next);
-      return next;
-    });
+  const handleClose = () => {
+    setModalOpen(false);
+    const changes = pendingChangesRef.current;
+    if (Object.keys(changes).length === 0) return;
+    pendingChangesRef.current = {};
+    const ids = applyClubShareChanges(sharedClubIds, changes);
+    setSharedClubIds(ids);
+    onSharedChange?.(ids);
+    onShareChanges?.(changes);
   };
 
   const baseClass =
@@ -99,7 +119,8 @@ export default function ShareInMyClubsButton({
         onClick={(e) => {
           e.preventDefault();
           e.stopPropagation();
-          setModalOpen(true);
+          if (onOpen) onOpen();
+          else setModalOpen(true);
         }}
         disabled={loading}
         className={`${baseClass} ${className}`}
@@ -114,18 +135,17 @@ export default function ShareInMyClubsButton({
       >
         <Building2 className={variant === 'compact' ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
       </button>
-      <ShareInMyClubsModal
-        isOpen={modalOpen}
-        onClose={() => setModalOpen(false)}
-        kind={kind}
-        itemId={itemId}
-        itemTitle={itemTitle}
-        adminUsername={adminUsername}
-        sharedClubIds={sharedClubIds}
-        onShared={handleShared}
-        onUnshared={handleUnshared}
-        onGlobalChanged={onGlobalChanged}
-      />
+      {onOpen ? null : (
+        <ShareInMyClubsModal
+          isOpen={modalOpen}
+          onClose={handleClose}
+          kind={kind}
+          itemId={itemId}
+          itemTitle={itemTitle}
+          adminUsername={adminUsername}
+          onShareChanged={handleShareChanged}
+        />
+      )}
     </>
   );
 }

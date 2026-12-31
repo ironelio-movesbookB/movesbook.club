@@ -10,6 +10,7 @@ import {
 } from '@/lib/clubNewsShareAuth';
 import { parseClubDescriptionMeta } from '@/lib/club/clubSidebarLabel';
 import { getSuperAdminCreatorIds } from '@/app/api/news/auth';
+import { parseGlobalShareStatus } from '@/lib/news/movesbookShare';
 
 export const dynamic = 'force-dynamic';
 
@@ -163,6 +164,8 @@ export async function GET(request: NextRequest, context: RouteContext) {
         // Keep current-club row fields when already present; only expand sharedClubIds.
         if (existing && !isFromOtherClub) {
           existing.sharedClubIds = sharedClubIds;
+          existing.inClubFeed = row.inClubFeed;
+          existing.fromMovesbookGlobal = row.fromMovesbookGlobal;
           existing.inClubGlobalNews = row.inClubGlobalNews === true;
           existing.clubAudienceMode = row.audienceMode;
           existing.sharedClubId = shareClubId;
@@ -193,6 +196,10 @@ export async function GET(request: NextRequest, context: RouteContext) {
           languageCode: a.languageCode ?? undefined,
           savedAt: a.savedAt.toISOString(),
           inGlobalNews: a.inGlobalNews === true,
+          globalShareStatus: parseGlobalShareStatus(a.globalShareStatus),
+          globalSharedById: a.globalSharedById,
+          fromMovesbookGlobal: row.fromMovesbookGlobal,
+          inClubFeed: row.inClubFeed,
           inClubGlobalNews: row.inClubGlobalNews === true,
           clubAudienceMode: row.audienceMode,
           deletedAt: a.deletedAt?.toISOString() ?? null,
@@ -298,6 +305,8 @@ export async function GET(request: NextRequest, context: RouteContext) {
 
         if (existing && !isFromOtherClub) {
           existing.sharedClubIds = sharedClubIds;
+          existing.inClubFeed = row.inClubFeed;
+          existing.fromMovesbookGlobal = row.fromMovesbookGlobal;
           existing.inClubGlobalNews = row.inClubGlobalNews === true;
           existing.clubAudienceMode = row.audienceMode;
           existing.audienceMode = row.audienceMode;
@@ -340,6 +349,11 @@ export async function GET(request: NextRequest, context: RouteContext) {
           expiresAt: g.expiresAt?.toISOString() ?? null,
           audienceMode: row.audienceMode,
           clubAudienceMode: row.audienceMode,
+          inGlobalNews: g.inGlobalNews,
+          globalShareStatus: parseGlobalShareStatus(g.globalShareStatus),
+          globalSharedById: g.globalSharedById,
+          fromMovesbookGlobal: row.fromMovesbookGlobal,
+          inClubFeed: row.inClubFeed,
           inClubGlobalNews: row.inClubGlobalNews === true,
           title: first?.title ?? g.name,
           image: g.coverImage ?? first?.image ?? null,
@@ -378,7 +392,8 @@ export async function GET(request: NextRequest, context: RouteContext) {
     /** Full NewsList-compatible payload for the Club News → News archive UI. */
     if (detail === 'full' && type === 'news') {
       const newsShares = await prisma.clubSharedNews.findMany({
-        where: { clubId },
+        // Items shared only in Club Global News are listed in "Club News & OGP News".
+        where: { clubId, inClubFeed: true },
         orderBy: { createdAt: 'desc' },
         include: {
           news: {
@@ -502,6 +517,11 @@ export async function GET(request: NextRequest, context: RouteContext) {
             : null,
           sharedAt: row.createdAt.toISOString(),
           sharedClubIds: [clubId],
+          authorId: item.userId,
+          inGlobalNews: item.inGlobalNews,
+          globalShareStatus: parseGlobalShareStatus(item.globalShareStatus),
+          globalSharedById: item.globalSharedById,
+          fromMovesbookGlobal: row.fromMovesbookGlobal,
           inClubGlobalNews: row.inClubGlobalNews === true,
           clubAudienceMode: row.audienceMode,
         };
@@ -554,7 +574,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
     const globalOnly = type === 'all';
     const shareWhere = globalOnly
       ? { clubId, inClubGlobalNews: true }
-      : { clubId };
+      : { clubId, inClubFeed: true };
 
     const [clubRow, staffRows, memberRows, movesbookUserIds] = await Promise.all([
       prisma.club.findUnique({

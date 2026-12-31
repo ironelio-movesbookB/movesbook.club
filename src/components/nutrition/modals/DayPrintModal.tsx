@@ -1,5 +1,6 @@
 'use client';
 
+import { sanitizeUserHtml } from '@/utils/sanitizeUserHtml';
 import React, { useEffect } from 'react';
 import { X, Printer, FileDown } from 'lucide-react';
 import { formatNutritionFoodType } from '@/constants/nutrition-food.constants';
@@ -310,7 +311,7 @@ export default function DayPrintModal({
             {dayNotesHtml && (
               <div className="day-notes mb-4 p-3 bg-yellow-50 border-l-4 border-yellow-400 rounded">
                 <strong className="text-gray-700">Day Notes:</strong>{' '}
-                <span className="text-gray-900" dangerouslySetInnerHTML={{ __html: dayNotesHtml }} />
+                <span className="text-gray-900" dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(dayNotesHtml) }} />
               </div>
             )}
 
@@ -339,7 +340,7 @@ export default function DayPrintModal({
                     </div>
                     {workoutNotesHtml && (
                       <div className="bg-yellow-50 px-4 py-2 text-sm border-l-4 border-yellow-400 mt-2">
-                        <strong>Workout Note:</strong> <span dangerouslySetInnerHTML={{ __html: workoutNotesHtml }} />
+                        <strong>Workout Note:</strong> <span dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(workoutNotesHtml) }} />
                       </div>
                     )}
                   </div>
@@ -375,14 +376,14 @@ export default function DayPrintModal({
                               </td>
                               <td className="border border-gray-300 px-3 py-2 text-left align-top">
                                 {mfDescriptionHtml ? (
-                                  <div dangerouslySetInnerHTML={{ __html: mfDescriptionHtml }} />
+                                  <div dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(mfDescriptionHtml) }} />
                                 ) : (
                                   '-'
                                 )}
                                 {mfNotesHtml && (
                                   <div className="mt-2 p-2 bg-yellow-100 border-l-2 border-yellow-500 text-xs">
                                     <strong>Note:</strong>{' '}
-                                    <span dangerouslySetInnerHTML={{ __html: mfNotesHtml }} />
+                                    <span dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(mfNotesHtml) }} />
                                   </div>
                                 )}
                               </td>
@@ -445,7 +446,7 @@ export default function DayPrintModal({
                                     </td>
                                     <td className="border border-gray-300 px-2 py-1 text-left text-xs">
                                       {mlNotesHtml ? (
-                                        <div dangerouslySetInnerHTML={{ __html: mlNotesHtml }} />
+                                        <div dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(mlNotesHtml) }} />
                                       ) : (
                                         '-'
                                       )}

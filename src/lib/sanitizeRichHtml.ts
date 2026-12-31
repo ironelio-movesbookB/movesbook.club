@@ -1,3 +1,5 @@
+import { sanitizeUserHtml } from '@/utils/sanitizeUserHtml';
+
 const BLOCKED_TAGS = 'script|style|iframe|object|embed|frame|frameset|meta|link|base|form';
 const URL_ATTRIBUTES = new Set(['href', 'src', 'xlink:href', 'action', 'formaction', 'background', 'poster']);
 
@@ -16,7 +18,7 @@ function isUnsafeUrl(value: string): boolean {
 
 function sanitizeTag(tag: string): string {
   return tag.replace(
-    /(\s+)([^\s"'>\/=]+)(\s*=\s*("[^"]*"|'[^']*'|[^\s>]+))?/g,
+    /([\s\/]+|(?<=["']))([^\s"'>\/=]+)(\s*=\s*("[^"]*"|'[^']*'|[^\s>]+))?/g,
     (attr, _space: string, rawName: string, _assign?: string, rawValue?: string) => {
       const name = rawName.toLowerCase();
       if (name.startsWith('on')) return '';
@@ -35,12 +37,15 @@ function sanitizeTag(tag: string): string {
 /** Removes scripts, embedded frames, inline event handlers and `javascript:` URLs from editor HTML. */
 export function sanitizeRichHtml(value: unknown): string {
   if (typeof value !== 'string') return '';
-  return value
+  const result = value
     .replace(new RegExp(`<\\s*(${BLOCKED_TAGS})\\b[\\s\\S]*?<\\s*\\/\\s*\\1\\s*>`, 'gi'), '')
     .replace(new RegExp(`<\\s*\\/?\\s*(${BLOCKED_TAGS})\\b[^>]*>`, 'gi'), '')
     .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<[a-z][^>]*>/gi, sanitizeTag)
+    // ">" may appear inside a quoted attribute: do not end the tag there.
+    .replace(/<[a-z](?:"[^"]*"|'[^']*'|[^'">])*>|<[a-z][^>]*>/gi, sanitizeTag)
     .trim();
+  // In the browser (where it is rendered) a real HTML parser has the last word.
+  return typeof window === 'undefined' ? result : sanitizeUserHtml(result).trim();
 }
 
 const BARE_URL_RE = /(https?:\/\/[^\s<>"']+)/gi;
@@ -53,10 +58,11 @@ function escapeHtmlText(s: string): string {
     .replace(/"/g, '&quot;');
 }
 
-/** Turn bare http(s) URLs in plain text into safe anchor tags. */
+/** Turn bare http(s) URLs in plain text into safe anchor tags. "<" is escaped: plain text holds no tags. */
 export function linkifyBareUrlsInText(text: string): string {
   if (!text) return '';
-  return text.replace(BARE_URL_RE, (url) => {
+  return text.replace(/https?:\/\/[^\s<>"']+|</gi, (url) => {
+    if (url === '<') return '&lt;';
     const cleaned = url.replace(/[),.;!?]+$/u, '');
     const trailing = url.slice(cleaned.length);
     if (isUnsafeUrl(cleaned)) return escapeHtmlText(url);
@@ -96,7 +102,8 @@ export function prepareRichHtmlForDisplay(value: unknown): string {
   if (!raw.trim()) return '';
   const looksHtml = /<\/?[a-z][\s\S]*>/i.test(raw);
   if (looksHtml) {
-    return linkifyBareUrlsInHtml(sanitizeRichHtml(raw));
+    // Clean again after adding links: a URL inside an attribute value could otherwise break out of it.
+    return sanitizeRichHtml(linkifyBareUrlsInHtml(sanitizeRichHtml(raw)));
   }
   return linkifyBareUrlsInText(raw).replace(/\n/g, '<br>');
 }

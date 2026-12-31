@@ -19,8 +19,10 @@ import SharedNewsItemPreviewModal, {
   type SharedNewsPreviewPayload,
 } from '@/components/news/SharedNewsItemPreviewModal';
 import NewsFeedMetaLine from '@/components/news/NewsFeedMetaLine';
-import { ShareInMyClubsButtonIfClub } from '@/components/club/ShareInMyClubsButton';
-import ClubGlobalNewsToggleButton from '@/components/club/ClubGlobalNewsToggleButton';
+import {
+  applyClubShareChanges,
+  ShareInMyClubsButtonIfClub,
+} from '@/components/club/ShareInMyClubsButton';
 import ShareInMyClubsModal from '@/components/club/ShareInMyClubsModal';
 import { useAuth } from '@/hooks/useAuth';
 import { isClubAccountUserType } from '@/utils/dashboardRouting';
@@ -28,13 +30,8 @@ import { isClubAccountUserType } from '@/utils/dashboardRouting';
 type ClubMovesbookNewsPanelProps = {
   onClose?: () => void;
   title?: string;
-  /** Active club — enables Club Global News globe for that club. */
+  /** Active club — its staff / members are used by the "posted by" filters. */
   clubId?: string | null;
-};
-
-type ShareFlags = {
-  sharedClubIds: string[];
-  inClubGlobalNews: boolean;
 };
 
 type GlobalKindFilter = 'all' | 'news' | 'ogp' | 'ogp-group';
@@ -58,6 +55,8 @@ const KIND_FILTER_OPTIONS: { value: GlobalKindFilter; label: string }[] = [
 ];
 
 const ROWS_PER_PAGE = 10;
+/** Stable empty default (a new array on every render would reset the share button). */
+const NO_CLUB_IDS: string[] = [];
 
 function formatDate(iso: string) {
   try {
@@ -168,8 +167,13 @@ export default function ClubMovesbookNewsPanel({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<SharedNewsPreviewPayload | null>(null);
-  const [shareFlags, setShareFlags] = useState<Record<string, ShareFlags>>({});
-  const [globalShareItem, setGlobalShareItem] = useState<GlobalNewsFeedItem | null>(null);
+  /** Clubs (ids) each item is already shared to, by item key. */
+  const [sharedClubIdsByItem, setSharedClubIdsByItem] = useState<Record<string, string[]>>({});
+  /**
+   * Item open in "Share in My Clubs". The dialog belongs to the panel, not to the item's row, so
+   * searching or filtering the list never closes it.
+   */
+  const [shareItem, setShareItem] = useState<GlobalNewsFeedItem | null>(null);
 
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [adminStaffUserIds, setAdminStaffUserIds] = useState<string[]>([]);
@@ -241,96 +245,40 @@ export default function ClubMovesbookNewsPanel({
     void loadItems();
   }, [loadItems]);
 
-  const loadShareFlags = useCallback(async () => {
+  const loadSharedClubs = useCallback(async () => {
     if (!isClubAdmin || items.length === 0) {
-      setShareFlags({});
+      setSharedClubIdsByItem({});
       return;
     }
     const token = localStorage.getItem('token');
     if (!token) return;
 
-    const newsIds = items.filter((i) => i.kind === 'news').map((i) => i.id);
-    const ogpIds = items.filter((i) => i.kind === 'ogp').map((i) => i.id);
-    const ogpGroupIds = items.filter((i) => i.kind === 'ogp-group').map((i) => i.id);
-    const clubParam = clubId ? `&clubId=${encodeURIComponent(clubId)}` : '';
-
     try {
-      const [newsRes, ogpRes, ogpGroupRes] = await Promise.all([
-        newsIds.length
-          ? fetch(
-              `/api/clubs/shared-news/status?kind=news&ids=${encodeURIComponent(newsIds.join(','))}${clubParam}`,
-              { headers: { Authorization: `Bearer ${token}` } },
-            )
-          : null,
-        ogpIds.length
-          ? fetch(
-              `/api/clubs/shared-news/status?kind=ogp&ids=${encodeURIComponent(ogpIds.join(','))}${clubParam}`,
-              { headers: { Authorization: `Bearer ${token}` } },
-            )
-          : null,
-        ogpGroupIds.length
-          ? fetch(
-              `/api/clubs/shared-news/status?kind=ogp-group&ids=${encodeURIComponent(ogpGroupIds.join(','))}${clubParam}`,
-              { headers: { Authorization: `Bearer ${token}` } },
-            )
-          : null,
-      ]);
-
-      const next: Record<string, ShareFlags> = {};
-      const apply = (
-        kind: 'news' | 'ogp' | 'ogp-group',
-        data: {
-          sharedByItem?: Record<string, string[]>;
-          inClubGlobalByItem?: Record<string, boolean>;
-        },
-      ) => {
-        const sharedByItem = data.sharedByItem ?? {};
-        const globalByItem = data.inClubGlobalByItem ?? {};
-        for (const id of Object.keys(sharedByItem)) {
-          next[`${kind}:${id}`] = {
-            sharedClubIds: sharedByItem[id] ?? [],
-            inClubGlobalNews: globalByItem[id] === true,
-          };
-        }
-        // Also mark items that only appear in global map
-        for (const id of Object.keys(globalByItem)) {
-          const key = `${kind}:${id}`;
-          if (!next[key]) {
-            next[key] = {
-              sharedClubIds: clubId ? [clubId] : [],
-              inClubGlobalNews: globalByItem[id] === true,
-            };
+      const next: Record<string, string[]> = {};
+      await Promise.all(
+        (['news', 'ogp', 'ogp-group'] as const).map(async (kind) => {
+          const ids = items.filter((i) => i.kind === kind).map((i) => i.id);
+          if (ids.length === 0) return;
+          const res = await fetch(
+            `/api/clubs/shared-news/status?kind=${kind}&ids=${encodeURIComponent(ids.join(','))}`,
+            { headers: { Authorization: `Bearer ${token}` } },
+          );
+          if (!res.ok) return;
+          const data = (await res.json()) as { sharedByItem?: Record<string, string[]> };
+          for (const [id, clubIds] of Object.entries(data.sharedByItem ?? {})) {
+            next[`${kind}:${id}`] = clubIds;
           }
-        }
-      };
-
-      if (newsRes?.ok) {
-        apply('news', (await newsRes.json()) as {
-          sharedByItem?: Record<string, string[]>;
-          inClubGlobalByItem?: Record<string, boolean>;
-        });
-      }
-      if (ogpRes?.ok) {
-        apply('ogp', (await ogpRes.json()) as {
-          sharedByItem?: Record<string, string[]>;
-          inClubGlobalByItem?: Record<string, boolean>;
-        });
-      }
-      if (ogpGroupRes?.ok) {
-        apply('ogp-group', (await ogpGroupRes.json()) as {
-          sharedByItem?: Record<string, string[]>;
-          inClubGlobalByItem?: Record<string, boolean>;
-        });
-      }
-      setShareFlags(next);
+        }),
+      );
+      setSharedClubIdsByItem(next);
     } catch {
-      // ignore status errors; share buttons still work via their own fetch
+      // ignore status errors: the dialog loads its own state
     }
-  }, [items, isClubAdmin, clubId]);
+  }, [items, isClubAdmin]);
 
   useEffect(() => {
-    void loadShareFlags();
-  }, [loadShareFlags]);
+    void loadSharedClubs();
+  }, [loadSharedClubs]);
 
   const filteredItems = useMemo(() => {
     let result = items;
@@ -435,64 +383,6 @@ export default function ClubMovesbookNewsPanel({
     [router],
   );
 
-  const updateSharedClubIds = useCallback((item: GlobalNewsFeedItem, clubIds: string[]) => {
-    const key = itemKey(item);
-    setShareFlags((prev) => ({
-      ...prev,
-      [key]: {
-        sharedClubIds: clubIds,
-        inClubGlobalNews:
-          clubId && clubIds.includes(clubId)
-            ? (prev[key]?.inClubGlobalNews ?? false)
-            : false,
-      },
-    }));
-  }, [clubId]);
-
-  /** Global News flag changed in Share in My Clubs: keep this club's Global News icon in step. */
-  const handleClubGlobalChanged = useCallback(
-    (item: GlobalNewsFeedItem, changedClubId: string, inClubGlobalNews: boolean) => {
-      if (!clubId || changedClubId !== clubId) return;
-      const key = itemKey(item);
-      setShareFlags((prev) => {
-        // Only items shared by id here: a copy of the same link is a different share row.
-        if (!prev[key]?.sharedClubIds.includes(clubId)) return prev;
-        return { ...prev, [key]: { ...prev[key], inClubGlobalNews } };
-      });
-    },
-    [clubId],
-  );
-
-  const handleGlobalShared = useCallback(
-    (item: GlobalNewsFeedItem, sharedClubId: string) => {
-      const key = itemKey(item);
-      setShareFlags((prev) => {
-        const existing = prev[key]?.sharedClubIds ?? [];
-        const sharedClubIds = existing.includes(sharedClubId)
-          ? existing
-          : [...existing, sharedClubId];
-        return {
-          ...prev,
-          [key]: {
-            sharedClubIds,
-            inClubGlobalNews:
-              clubId && sharedClubId === clubId
-                ? true
-                : (prev[key]?.inClubGlobalNews ?? false),
-          },
-        };
-      });
-      setGlobalShareItem(null);
-    },
-    [clubId],
-  );
-
-  const showShareActions = isClubAdmin;
-  const globalShareDestinations = useMemo(
-    () => ({ clubFeed: false as const, global: true as const }),
-    [],
-  );
-
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
       <div className="flex flex-wrap items-center gap-2 bg-red-800 p-3">
@@ -500,6 +390,8 @@ export default function ClubMovesbookNewsPanel({
           <Search className="ml-2 h-4 w-4 flex-shrink-0 text-gray-400" />
           <input
             type="text"
+            name="news-search"
+            autoComplete="off"
             placeholder="Search"
             value={searchQuery}
             onChange={(e) => {
@@ -734,16 +626,6 @@ export default function ClubMovesbookNewsPanel({
             {pageItems.map((item) => {
               const titleText = itemTitle(item);
               const key = itemKey(item);
-              const flags = shareFlags[key];
-              const sharedClubIds = flags?.sharedClubIds ?? [];
-              const inClubGlobalNews = flags?.inClubGlobalNews === true;
-              const sharedToActiveClub = Boolean(clubId && sharedClubIds.includes(clubId));
-              const shareKind =
-                item.kind === 'news'
-                  ? 'news'
-                  : item.kind === 'ogp-group'
-                    ? 'ogp-group'
-                    : 'ogp';
               const showHighlight = highlightMatches && Boolean(searchQuery.trim());
 
               return (
@@ -831,66 +713,20 @@ export default function ClubMovesbookNewsPanel({
                           )}
                         </button>
 
-                        {showShareActions ? (
+                        {/* Only "Share in My Clubs": these items are already Global in Movesbook. */}
+                        {isClubAdmin ? (
                           <div
                             className="ml-auto flex items-center gap-1.5"
                             onClick={(e) => e.stopPropagation()}
                           >
-                            {/*
-                              Share in My Clubs:
-                              - OGP → Club OGP News
-                              - News → Club News
-                            */}
                             <ShareInMyClubsButtonIfClub
                               userType={user?.userType ?? null}
-                              kind={shareKind}
+                              kind={item.kind}
                               itemId={item.id}
                               itemTitle={titleText}
-                              adminUsername={user?.username ?? undefined}
-                              sharedClubIds={sharedClubIds}
-                              onSharedChange={(clubIds) => updateSharedClubIds(item, clubIds)}
-                              onGlobalChanged={(changedClubId, next) =>
-                                handleClubGlobalChanged(item, changedClubId, next)
-                              }
+                              sharedClubIds={sharedClubIdsByItem[key] ?? NO_CLUB_IDS}
+                              onOpen={() => setShareItem(item)}
                             />
-
-                            {/*
-                              Share in Club Global News:
-                              - both OGP and News → Club News & OGP News
-                            */}
-                            {clubId ? (
-                              sharedToActiveClub ? (
-                                <ClubGlobalNewsToggleButton
-                                  kind={shareKind}
-                                  itemId={item.id}
-                                  clubId={clubId}
-                                  inClubGlobalNews={inClubGlobalNews}
-                                  onToggled={(next) => {
-                                    setShareFlags((prev) => ({
-                                      ...prev,
-                                      [key]: {
-                                        sharedClubIds: prev[key]?.sharedClubIds ?? [clubId],
-                                        inClubGlobalNews: next,
-                                      },
-                                    }));
-                                  }}
-                                />
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.preventDefault();
-                                    e.stopPropagation();
-                                    setGlobalShareItem(item);
-                                  }}
-                                  className="inline-flex items-center justify-center rounded-md border border-gray-200 bg-gray-50 px-2 py-1 text-gray-600 transition-colors hover:border-gray-300 hover:bg-gray-100"
-                                  title="Share in Club Global News"
-                                  aria-label="Share in Club Global News"
-                                >
-                                  <Globe className="h-3.5 w-3.5" />
-                                </button>
-                              )
-                            ) : null}
                           </div>
                         ) : null}
                       </div>
@@ -905,38 +741,20 @@ export default function ClubMovesbookNewsPanel({
 
       <SharedNewsItemPreviewModal item={preview} onClose={() => setPreview(null)} />
 
-      {globalShareItem ? (
+      {shareItem ? (
         <ShareInMyClubsModal
           isOpen
-          onClose={() => setGlobalShareItem(null)}
-          kind={
-            globalShareItem.kind === 'news'
-              ? 'news'
-              : globalShareItem.kind === 'ogp-group'
-                ? 'ogp-group'
-                : 'ogp'
-          }
-          itemId={globalShareItem.id}
-          itemTitle={itemTitle(globalShareItem)}
+          onClose={() => setShareItem(null)}
+          kind={shareItem.kind}
+          itemId={shareItem.id}
+          itemTitle={itemTitle(shareItem)}
           adminUsername={user?.username ?? undefined}
-          sharedClubIds={shareFlags[itemKey(globalShareItem)]?.sharedClubIds ?? []}
-          preferredClubId={clubId}
-          initialDestinations={globalShareDestinations}
-          onShared={(sharedClubId) => handleGlobalShared(globalShareItem, sharedClubId)}
-          onGlobalChanged={(changedClubId, next) =>
-            handleClubGlobalChanged(globalShareItem, changedClubId, next)
-          }
-          onUnshared={(unsharedClubId) => {
-            const key = itemKey(globalShareItem);
-            setShareFlags((prev) => ({
+          fromMovesbookGlobal
+          onShareChanged={(changedClubId, change) => {
+            const key = itemKey(shareItem);
+            setSharedClubIdsByItem((prev) => ({
               ...prev,
-              [key]: {
-                sharedClubIds: (prev[key]?.sharedClubIds ?? []).filter((id) => id !== unsharedClubId),
-                inClubGlobalNews:
-                  clubId && unsharedClubId === clubId
-                    ? false
-                    : (prev[key]?.inClubGlobalNews ?? false),
-              },
+              [key]: applyClubShareChanges(prev[key] ?? NO_CLUB_IDS, { [changedClubId]: change }),
             }));
           }}
         />

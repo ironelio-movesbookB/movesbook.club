@@ -13,6 +13,7 @@
 
 'use client';
 
+import { sanitizeUserHtml } from '@/utils/sanitizeUserHtml';
 import React, { useState, useEffect, useRef } from 'react';
 import Image from 'next/image';
 import ReactDOM from 'react-dom';
@@ -814,7 +815,7 @@ export default function CircuitPlanner({ sport, onSave, onCancel, initialConfig 
   useEffect(() => {
     if (!showManualExerciseModal || !pendingExercise || !notesEditorRef.current) return;
     if (notesEditorRef.current.innerHTML !== pendingExercise.notes) {
-      notesEditorRef.current.innerHTML = pendingExercise.notes || '';
+      notesEditorRef.current.innerHTML = sanitizeUserHtml(pendingExercise.notes || '');
     }
   }, [showManualExerciseModal, pendingExercise]);
 

@@ -1,5 +1,6 @@
 'use client';
 
+import { sanitizeUserHtml } from '@/utils/sanitizeUserHtml';
 import { useState, useEffect } from 'react';
 import Image from 'next/image';
 import ReactDOM from 'react-dom';
@@ -544,7 +545,7 @@ export default function NutritionFoodInfoPanel({
                         <div
                           className="text-gray-700 max-w-none prose prose-lg"
                           style={{ fontSize: '16px', lineHeight: '1.8' }}
-                          dangerouslySetInnerHTML={{ __html: content }}
+                          dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(content) }}
                         />
                       ) : (
                         <p className="text-gray-700">No description provided</p>
@@ -600,7 +601,7 @@ export default function NutritionFoodInfoPanel({
                           {typedDescriptionLine && (
                             <div
                               className="prose prose-sm max-w-none text-gray-700 whitespace-pre-wrap"
-                              dangerouslySetInnerHTML={{ __html: typedDescriptionLine.replace(/\n/g, '<br/>') }}
+                              dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(typedDescriptionLine.replace(/\n/g, '<br/>')) }}
                             />
                           )}
                         </div>
@@ -637,7 +638,7 @@ export default function NutritionFoodInfoPanel({
                             {parsedTypedDesc && (
                               <div
                                 className="prose prose-sm max-w-none text-gray-700 whitespace-pre-wrap"
-                                dangerouslySetInnerHTML={{ __html: parsedTypedDesc.replace(/\n/g, '<br/>') }}
+                                dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(parsedTypedDesc.replace(/\n/g, '<br/>')) }}
                               />
                             )}
                           </div>
@@ -647,7 +648,7 @@ export default function NutritionFoodInfoPanel({
                     return fallbackContent ? (
                       <div
                         className="text-gray-700 max-w-none prose prose-sm"
-                        dangerouslySetInnerHTML={{ __html: fallbackContent }}
+                        dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(fallbackContent) }}
                       />
                     ) : (
                       <p className="text-gray-700">No description provided</p>

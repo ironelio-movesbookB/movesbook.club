@@ -1,3 +1,4 @@
+import { sanitizeUserHtml } from '@/utils/sanitizeUserHtml';
 import { sanitizeWorkoutHtml } from '@/utils/sanitizeWorkoutHtml';
 
 function escapeHtmlPlain(s: string): string {
@@ -51,5 +52,6 @@ export function prepareExerciseRichHtmlForDisplay(value: unknown): string {
     return parts.map((p) => `<p>${escapeHtmlPlain(p)}</p>`).join('');
   }
 
-  return html.trim();
+  // Last step: the decoding above can turn harmless text back into tags.
+  return sanitizeUserHtml(html).trim();
 }

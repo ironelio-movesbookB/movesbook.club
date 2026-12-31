@@ -1,3 +1,4 @@
+import { sanitizeUserHtml } from '@/utils/sanitizeUserHtml';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { getSportConfig, sportNeedsExerciseName, DISTANCE_BASED_SPORTS, AEROBIC_SPORTS, isSeriesBasedSport, isAerobicSport, getRepsLabel, isOfficialIndoorToolsLayoutSport } from '@/constants/nutrition-food.constants';
 import { computePyramidalRepsSeries, type PyramidalMode } from '@/utils/pyramidalReps';
@@ -692,7 +693,7 @@ export function useNutritionFoodForm({
       
       // For description, extract text content and limit to 190 characters (safe for database VARCHAR)
       const tempDiv = document.createElement('div');
-      tempDiv.innerHTML = cleanedContent;
+      tempDiv.innerHTML = sanitizeUserHtml(cleanedContent);
       const textContent = tempDiv.textContent || tempDiv.innerText || '';
       const trimmedText = textContent.trim().replace(/\s+/g, ' '); // Normalize whitespace
       descriptionValue = trimmedText.substring(0, 190);

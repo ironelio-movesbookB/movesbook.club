@@ -1,5 +1,6 @@
 'use client';
 
+import { sanitizeUserHtml } from '@/utils/sanitizeUserHtml';
 import React, { useState, useRef, useEffect } from 'react';
 import { ChevronLeft, ChevronRight, FileText, Flag } from 'lucide-react';
 // import { DndContext, DragEndEvent, PointerSensor, useSensor, useSensors, closestCenter } from '@dnd-kit/core';
@@ -832,7 +833,7 @@ export default function DayTableView({
                 {currentWeekData.notes ? (
                   <div 
                     className="rich-text-preview text-gray-900 font-semibold leading-tight text-lg cursor-pointer hover:bg-blue-50 px-2 py-1 rounded transition-colors"
-                    dangerouslySetInnerHTML={{ __html: currentWeekData.notes }}
+                    dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(currentWeekData.notes) }}
                     onClick={() => {
                       setSelectedWeekNotes(currentWeekData.notes);
                       setShowWeekNotesModal(true);
@@ -1220,7 +1221,7 @@ export default function DayTableView({
                       {weeklyNotes[week.id]?.notes ? (
                         <div 
                           className="text-sm font-medium cursor-pointer hover:bg-blue-50 px-2 py-1 rounded transition-colors"
-                          dangerouslySetInnerHTML={{ __html: weeklyNotes[week.id].notes }}
+                          dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(weeklyNotes[week.id].notes) }}
                           onClick={() => {
                             setSelectedWeekNotes(weeklyNotes[week.id].notes);
                             setShowWeekNotesModal(true);
@@ -2495,7 +2496,7 @@ export default function DayTableView({
                   fontFamily: 'system-ui, -apple-system, sans-serif',
                   fontSize: '16px'
                 }}
-                dangerouslySetInnerHTML={{ __html: selectedWeekNotes }}
+                dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(selectedWeekNotes) }}
               />
             </div>
           </div>

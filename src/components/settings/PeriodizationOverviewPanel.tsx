@@ -1,5 +1,6 @@
 'use client';
 
+import { sanitizeUserHtml } from '@/utils/sanitizeUserHtml';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FileText, Loader2, Paperclip, Trash2, X } from 'lucide-react';
 import type { Period, PeriodizationTemplateBuild } from '@/constants/tools.constants';
@@ -1284,7 +1285,7 @@ export default function PeriodizationOverviewPanel({
               {(() => {
                 const nh = notesHtmlForPeriod(notesByPeriodId, periodNotesModalSeg.periodId);
                 return nh ? (
-                  <div dangerouslySetInnerHTML={{ __html: nh }} />
+                  <div dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(nh) }} />
                 ) : (
                   <p className="text-gray-500 dark:text-gray-400 not-prose">
                     No periodization notes for this period yet.
@@ -1344,9 +1345,8 @@ export default function PeriodizationOverviewPanel({
                 <div
                   className="text-sm prose prose-sm dark:prose-invert max-w-none rounded-lg bg-sky-50 dark:bg-gray-800 p-3 border border-sky-200 dark:border-gray-600 max-h-48 overflow-y-auto"
                   dangerouslySetInnerHTML={{
-                    __html:
-                      notesHtmlForPeriod(notesByPeriodId, detailSeg.periodId) ||
-                      '<p class="text-gray-500 italic">No notes yet. Add them under the Periodization tab.</p>'
+                    __html: sanitizeUserHtml(notesHtmlForPeriod(notesByPeriodId, detailSeg.periodId) ||
+                      '<p class="text-gray-500 italic">No notes yet. Add them under the Periodization tab.</p>')
                   }}
                 />
               </div>

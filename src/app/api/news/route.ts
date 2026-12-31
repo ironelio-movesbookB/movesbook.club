@@ -44,8 +44,16 @@ export async function GET(request: NextRequest) {
     const method = searchParams.get('method');
     const search = searchParams.get('search');
     const categoryId = searchParams.get('categoryId');
+    /** News Archive views: "Put in Global" and "News shared and pending Global". */
+    const globalView = searchParams.get('globalView');
 
     const where: any = {};
+
+    if (globalView === 'global') {
+      where.inGlobalNews = true;
+    } else if (globalView === 'pending') {
+      where.globalShareStatus = 'pending';
+    }
 
     if (section) {
       where.section = { contains: section };

@@ -1,5 +1,23 @@
 import { NextRequest, NextResponse } from 'next/server';
 
+const YOUTUBE_HOSTS = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com', 'youtu.be']);
+
+/** YouTube often serves servers a page without og: tags; its oEmbed endpoint still has title and picture. */
+async function youtubeOembed(url: URL): Promise<{ title: string; image: string | null } | null> {
+  if (!YOUTUBE_HOSTS.has(url.hostname.toLowerCase())) return null;
+  try {
+    const res = await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(url.href)}`, {
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (typeof data?.title !== 'string' || !data.title) return null;
+    return { title: data.title, image: typeof data.thumbnail_url === 'string' ? data.thumbnail_url : null };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Fetches Open Graph Protocol (ogp.me) metadata from a given URL.
  * Parses og:title, og:image, og:description, og:url from the page's meta tags.
@@ -85,8 +103,17 @@ export async function GET(request: NextRequest) {
       if (value && !meta[key]) meta[key] = value;
     }
 
-    const title = meta['og:title'] || meta['twitter:title'] || null;
+    let title = meta['og:title'] || meta['twitter:title'] || null;
     let image = meta['og:image'] || meta['twitter:image'] || null;
+    let siteName = meta['og:site_name'] || null;
+    if (!title) {
+      const youtube = await youtubeOembed(parsed);
+      if (youtube) {
+        title = youtube.title;
+        image = image || youtube.image;
+        siteName = siteName || 'YouTube';
+      }
+    }
     const description = meta['og:description'] || meta['twitter:description'] || null;
     const canonicalUrl = meta['og:url'] || url;
     // Resolve relative image URLs (e.g. "/img/og.jpg") to absolute so they load in the client
@@ -103,7 +130,7 @@ export async function GET(request: NextRequest) {
       image,
       description,
       url: canonicalUrl,
-      siteName: meta['og:site_name'] || null,
+      siteName,
       type: meta['og:type'] || null,
     });
   } catch (err) {

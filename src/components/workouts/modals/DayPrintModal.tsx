@@ -1,5 +1,6 @@
 'use client';
 
+import { sanitizeUserHtml } from '@/utils/sanitizeUserHtml';
 import React, { useEffect } from 'react';
 import { X, Printer, FileDown } from 'lucide-react';
 import { sanitizeWorkoutHtml } from '@/utils/sanitizeWorkoutHtml';
@@ -166,7 +167,7 @@ export default function DayPrintModal({
             {dayNotesHtml && (
               <div className="day-notes mb-4 p-3 bg-yellow-50 border-l-4 border-yellow-400 rounded">
                 <strong className="text-gray-700">Day Notes:</strong>{' '}
-                <span className="text-gray-900" dangerouslySetInnerHTML={{ __html: dayNotesHtml }} />
+                <span className="text-gray-900" dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(dayNotesHtml) }} />
               </div>
             )}
 

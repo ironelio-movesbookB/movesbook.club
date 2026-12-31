@@ -1,5 +1,6 @@
 'use client';
 
+import { sanitizeUserHtml } from '@/utils/sanitizeUserHtml';
 import React from 'react';
 import {
   columnsForLayout,
@@ -70,7 +71,7 @@ export default function WorkoutPrintContent({
       {workoutNotesHtml && (
         <div className="wps-note">
           <strong>Workout instructions:</strong>{' '}
-          <span dangerouslySetInnerHTML={{ __html: workoutNotesHtml }} />
+          <span dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(workoutNotesHtml) }} />
         </div>
       )}
 
@@ -107,13 +108,13 @@ export default function WorkoutPrintContent({
                   {descHtml && (
                     <div
                       className="mb-1"
-                      dangerouslySetInnerHTML={{ __html: descHtml }}
+                      dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(descHtml) }}
                     />
                   )}
                   {mfNotesHtml && (
                     <div>
                       <strong>Block note:</strong>{' '}
-                      <span dangerouslySetInnerHTML={{ __html: mfNotesHtml }} />
+                      <span dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(mfNotesHtml) }} />
                     </div>
                   )}
                 </div>

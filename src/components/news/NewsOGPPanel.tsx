@@ -13,7 +13,9 @@ import NewsArticlesList, {
 import { defaultSettings } from '@/app/news/components/NewsSettingModal';
 import { useAuth } from '@/hooks/useAuth';
 import { useNewsData } from '@/hooks/useNewsData';
-import { isClubAccountUserType } from '@/utils/dashboardRouting';
+import { isClubAccountUserType, isManagedEntityAdminUserType } from '@/utils/dashboardRouting';
+import type { ClubShareChange } from '@/components/club/ShareInMyClubsModal';
+import type { MovesbookSharePatch } from '@/lib/news/movesbookShare';
 import { canViewerSeeClubSharedOgp } from '@/lib/clubOgpAudience';
 
 interface NewsOGPPanelProps {
@@ -62,6 +64,7 @@ export default function NewsOGPPanel({
     updateOgpNewsGroupSettings,
     addTypedArticle,
     removeTypedArticle,
+    patchOgpMovesbookShare,
   } = useNewsData();
   const { user } = useAuth();
   const isClubAdmin = user?.userType ? isClubAccountUserType(user.userType) : false;
@@ -126,6 +129,10 @@ export default function NewsOGPPanel({
         languageCode: a.languageCode ?? undefined,
         savedAt: a.savedAt,
         inGlobalNews: a.inGlobalNews === true,
+        globalShareStatus: a.globalShareStatus ?? null,
+        globalSharedById: a.globalSharedById ?? null,
+        fromMovesbookGlobal: a.fromMovesbookGlobal === true,
+        inClubFeed: a.inClubFeed !== false,
         inClubGlobalNews: a.inClubGlobalNews === true,
         clubAudienceMode: a.clubAudienceMode ?? 'me-and-club-members',
         deletedAt: a.deletedAt,
@@ -164,6 +171,11 @@ export default function NewsOGPPanel({
         customDescription: g.customDescription,
         deletedAt: g.deletedAt ?? null,
         clubAudienceMode: g.clubAudienceMode ?? g.audienceMode ?? 'me-and-club-members',
+        inGlobalNews: g.inGlobalNews === true,
+        globalShareStatus: g.globalShareStatus ?? null,
+        globalSharedById: g.globalSharedById ?? null,
+        fromMovesbookGlobal: g.fromMovesbookGlobal === true,
+        inClubFeed: g.inClubFeed !== false,
         inClubGlobalNews: g.inClubGlobalNews === true,
         sharedClubIds: g.sharedClubIds ?? [clubId],
         sharedClubId: g.sharedClubId ?? clubId,
@@ -225,27 +237,25 @@ export default function NewsOGPPanel({
     [sharedWithClubOnly, clubId],
   );
 
-  const handleToggleClubGlobalNews = useCallback(
-    (itemId: string, inClubGlobalNews: boolean) => {
-      setClubSharedArticles((prev) =>
-        prev
-          ? prev.map((a) => (a.id === itemId ? { ...a, inClubGlobalNews } : a))
-          : prev,
-      );
-      setClubSharedGroups((prev) =>
-        prev
-          ? prev.map((g) => (g.id === itemId ? { ...g, inClubGlobalNews } : g))
-          : prev,
-      );
-      if (inClubGlobalNews && clubId) {
-        setArticleSharedClubIds((prev) => {
-          const existing = prev[itemId] ?? [];
-          if (existing.includes(clubId)) return prev;
-          return { ...prev, [itemId]: [...existing, clubId] };
-        });
-      }
+  /** The club list depends on where each item is shared in this club: reload it after a change. */
+  const handleArticleClubShareChanges = useCallback(
+    (_itemId: string, changes: Record<string, ClubShareChange>) => {
+      if (sharedWithClubOnly && clubId && clubId in changes) void reloadClubSharedArticles();
     },
-    [clubId],
+    [sharedWithClubOnly, clubId, reloadClubSharedArticles],
+  );
+
+  const handleMovesbookShareChange = useCallback(
+    (itemId: string, patch: MovesbookSharePatch) => {
+      patchOgpMovesbookShare(itemId, patch);
+      setClubSharedArticles(
+        (prev) => prev?.map((a) => (a.id === itemId ? { ...a, ...patch } : a)) ?? prev,
+      );
+      setClubSharedGroups(
+        (prev) => prev?.map((g) => (g.id === itemId ? { ...g, ...patch } : g)) ?? prev,
+      );
+    },
+    [patchOgpMovesbookShare],
   );
 
   const handleArticleClubAudienceModeChange = useCallback(
@@ -502,6 +512,14 @@ export default function NewsOGPPanel({
   }));
 
   const filterToClubShared = Boolean(sharedWithClubOnly && clubId);
+  /** Club OGP News: any item of the club. Personal OGP News: only the user's own items. */
+  const movesbookShareFor = filterToClubShared
+    ? isClubAdmin
+      ? 'all'
+      : null
+    : user?.userType && isManagedEntityAdminUserType(user.userType)
+      ? 'own'
+      : null;
   const clubSharedIdSet = new Set((clubSharedArticles ?? []).map((a) => a.id));
   const visiblePasted = filterToClubShared
     ? (clubSharedArticles ?? []).map((a) => ({
@@ -725,12 +743,14 @@ export default function NewsOGPPanel({
             filterToClubShared && !isClubAdmin ? undefined : updateOgpNewsGroupSettings
           }
           showShareInMyClubsButton={isClubAdmin}
-          showClubGlobalNewsButton={Boolean(isClubAdmin && filterToClubShared && clubId)}
-          clubGlobalNewsClubId={filterToClubShared ? clubId : null}
-          onToggleClubGlobalNews={handleToggleClubGlobalNews}
+          sharedFeedClubId={filterToClubShared ? clubId : null}
+          showClubGlobalNewsFilter={Boolean(isClubAdmin && filterToClubShared && clubId)}
+          movesbookShareFor={movesbookShareFor}
+          onMovesbookShareChange={handleMovesbookShareChange}
           currentUserType={user?.userType ?? null}
           clubAdminUsername={user?.username ?? null}
           onArticleSharedClubIdsChange={handleArticleSharedClubIdsChange}
+          onArticleClubShareChanges={handleArticleClubShareChanges}
           onArticleClubAudienceModeChange={handleArticleClubAudienceModeChange}
           showDeletedByMeLabel={
             // Club member on club OGP, or normal user on personal OGP News

@@ -1,5 +1,6 @@
 'use client';
 
+import { sanitizeUserHtml } from '@/utils/sanitizeUserHtml';
 import React from 'react';
 import { Settings, GripVertical } from 'lucide-react';
 import { useDraggable, useDroppable } from '@dnd-kit/core';
@@ -475,7 +476,7 @@ export default function MoveframeTable({
                     {isHtml ? (
                       <div 
                         className="break-words whitespace-normal" 
-                        dangerouslySetInnerHTML={{ __html: cellValue }}
+                        dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(cellValue) }}
                         title={cellValue.replace(/<[^>]*>/g, '')}
                       />
                     ) : (

@@ -9,8 +9,9 @@ import { LANGUAGE_ID_MAP, LANGUAGE_CODE_TO_ID_MAP } from '@/lib/news/mappings';
 import { useLanguage } from '@/contexts/LanguageContext';
 import NewsCarousel from './NewsCarousel';
 import { ShareInMyClubsButtonIfClub } from '@/components/club/ShareInMyClubsButton';
-import ClubGlobalNewsToggleButton from '@/components/club/ClubGlobalNewsToggleButton';
-import MovesbookGlobalNewsToggleButton from '@/components/club/MovesbookGlobalNewsToggleButton';
+import type { ClubShareChange } from '@/components/club/ShareInMyClubsModal';
+import MovesbookShareButton from '@/components/club/MovesbookShareButton';
+import type { MovesbookShareFields, MovesbookSharePatch } from '@/lib/news/movesbookShare';
 
 const newsListStyles = `
   .section-slider::-webkit-scrollbar {
@@ -37,8 +38,10 @@ const newsListStyles = `
   }
 `;
 
-interface NewsItem {
+interface NewsItem extends MovesbookShareFields {
   id: string;
+  /** Creator user id. */
+  authorId?: string | null;
   title: string;
   content?: string | Record<string, string>;
   image?: string | null;
@@ -74,10 +77,6 @@ interface NewsItem {
     firstname?: string | null;
     lastname?: string | null;
   } | null;
-  /** Club: promoted into Club Global News for the current club. */
-  inClubGlobalNews?: boolean;
-  /** Platform Movesbook Global News flag. */
-  inGlobalNews?: boolean;
 }
 
 interface NewsListProps {
@@ -91,15 +90,11 @@ interface NewsListProps {
   showShareInMyClubs?: boolean;
   clubUserType?: string | null;
   clubAdminUsername?: string | null;
-  /** Club admin: show Club Global News globe (requires clubId). */
-  showClubGlobalNews?: boolean;
-  clubGlobalNewsClubId?: string | null;
-  onToggleClubGlobalNews?: (id: string, inClubGlobalNews: boolean) => void;
-  /** When Club Global toggle finds item not shared yet. */
-  onRequestClubGlobalShare?: (id: string, title: string) => void;
-  /** Club admin: show Share in Movesbook Global News. */
-  showMovesbookGlobalNews?: boolean;
-  onToggleMovesbookGlobalNews?: (id: string, inGlobalNews: boolean) => void;
+  /** Changes made in Share in My Clubs, by club id (called when the dialog closes). */
+  onClubShareChanges?: (id: string, changes: Record<string, ClubShareChange>) => void;
+  /** Show "Share in Movesbook for all" on every article, or only on the user's own ones. */
+  movesbookShareFor?: 'all' | 'own' | null;
+  onMovesbookShareChange?: (id: string, patch: MovesbookSharePatch) => void;
   /**
    * When set with showOwnerEditDelete, show Edit/Delete only on articles
    * whose creator (`item.user.id`) matches this logged-in user id.
@@ -128,12 +123,9 @@ export default function NewsList({
   showShareInMyClubs = false,
   clubUserType = null,
   clubAdminUsername = null,
-  showClubGlobalNews = false,
-  clubGlobalNewsClubId = null,
-  onToggleClubGlobalNews,
-  onRequestClubGlobalShare,
-  showMovesbookGlobalNews = false,
-  onToggleMovesbookGlobalNews,
+  onClubShareChanges,
+  movesbookShareFor = null,
+  onMovesbookShareChange,
   currentUserId = null,
   showOwnerEditDelete = false,
   ownerEditQuery = null,
@@ -310,12 +302,17 @@ export default function NewsList({
     return q ? `${base}?${q}` : base;
   };
 
-  const CardOverlayActions = ({ item, title }: { item: NewsItem; title: string }) => {
+  // Called as a function, not rendered as <Component/>: a component created on every render would be
+  // remounted each time the list updates, which closed the open "Share in My Clubs" dialog.
+  const renderCardOverlayActions = (item: NewsItem, title: string) => {
     const isOwner = showOwnerEditDelete && isNewsCreator(item, currentUserId);
+    const authorId = item.authorId ?? item.user?.id ?? null;
+    const showMovesbookShare =
+      movesbookShareFor === 'all' ||
+      (movesbookShareFor === 'own' && Boolean(currentUserId && authorId === currentUserId));
     const showShareRow =
       showShareInMyClubs ||
-      (showClubGlobalNews && clubGlobalNewsClubId) ||
-      showMovesbookGlobalNews ||
+      showMovesbookShare ||
       isOwner;
 
     if (!showShareRow) return null;
@@ -355,25 +352,18 @@ export default function NewsList({
             itemId={item.id}
             itemTitle={title}
             adminUsername={clubAdminUsername ?? undefined}
+            onShareChanges={(changes) => onClubShareChanges?.(item.id, changes)}
           />
         ) : null}
-        {showClubGlobalNews && clubGlobalNewsClubId ? (
-          <ClubGlobalNewsToggleButton
+        {showMovesbookShare ? (
+          <MovesbookShareButton
             kind="news"
             itemId={item.id}
-            clubId={clubGlobalNewsClubId}
-            inClubGlobalNews={item.inClubGlobalNews === true}
+            item={item}
+            authorId={authorId}
+            viewerId={currentUserId}
             variant="overlay"
-            onToggled={(next) => onToggleClubGlobalNews?.(item.id, next)}
-            onNotShared={() => onRequestClubGlobalShare?.(item.id, title)}
-          />
-        ) : null}
-        {showMovesbookGlobalNews ? (
-          <MovesbookGlobalNewsToggleButton
-            itemId={item.id}
-            inGlobalNews={item.inGlobalNews === true}
-            variant="overlay"
-            onToggled={(next) => onToggleMovesbookGlobalNews?.(item.id, next)}
+            onChanged={(patch) => onMovesbookShareChange?.(item.id, patch)}
           />
         ) : null}
       </div>
@@ -655,7 +645,7 @@ export default function NewsList({
                     key={item.id}
                     className="relative bg-white rounded-xl shadow-md border border-gray-200 overflow-hidden hover:shadow-lg transition-shadow group"
                   >
-                    <CardOverlayActions item={item} title={title} />
+                    {renderCardOverlayActions(item, title)}
                     <Link
                       href={`/news-by-movesbook/${item.id}`}
                       className="block"
@@ -705,7 +695,7 @@ export default function NewsList({
                     key={item.id}
                     className="relative bg-white rounded-xl shadow-md border border-gray-200 overflow-hidden hover:shadow-lg transition-shadow group"
                   >
-                    <CardOverlayActions item={item} title={title} />
+                    {renderCardOverlayActions(item, title)}
                     <Link
                       href={`/news-by-movesbook/${item.id}`}
                       className="block"

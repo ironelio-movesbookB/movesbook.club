@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import SidebarEventList from '@/components/events/SidebarEventList';
 
 type PublicEventCard = {
   id: string;
@@ -14,7 +15,6 @@ type PublicEventCard = {
   coverUrl?: string | null;
 };
 
-const PREVIEW = 2;
 const SCROLL_MAX = 7;
 
 /**
@@ -64,46 +64,19 @@ export default function InternalEventsSidebarBlock({
           See others
         </Link>
       </div>
-      <div
-        className={`border-b border-gray-300 bg-white ${
-          events.length > PREVIEW ? 'max-h-[14rem] overflow-y-auto' : ''
-        }`}
-      >
-        {events.length === 0 ? (
-          <div className="px-3 py-3 text-[11px] text-gray-500">No upcoming events</div>
-        ) : (
-          <ul className="divide-y divide-gray-200">
-            {events.map((ev) => {
-              const href = ev.publicToken
-                ? `/club-events/${encodeURIComponent(orgId)}/${encodeURIComponent(ev.publicToken)}`
-                : seeAllHref;
-              const image = (ev.bannerUrl || ev.coverUrl || '').trim();
-              return (
-                <li key={ev.id}>
-                  <Link
-                    href={href}
-                    className="block px-3 py-2 text-[11px] text-gray-800 hover:bg-gray-50"
-                  >
-                    {image ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={image}
-                        alt=""
-                        className="mb-1.5 h-14 w-full rounded object-cover"
-                      />
-                    ) : null}
-                    <div className="font-semibold text-red-600 truncate">{ev.name}</div>
-                    <div className="text-gray-500">
-                      {ev.startDate}
-                      {ev.location ? ` · ${ev.location}` : ''}
-                    </div>
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </div>
+      <SidebarEventList
+        emptyLabel="No upcoming events"
+        items={events.map((ev) => ({
+          id: ev.id,
+          title: ev.name,
+          date: ev.startDate,
+          place: ev.location ?? null,
+          media: ev.bannerUrl || ev.coverUrl || null,
+          href: ev.publicToken
+            ? `/club-events/${encodeURIComponent(orgId)}/${encodeURIComponent(ev.publicToken)}`
+            : seeAllHref,
+        }))}
+      />
     </div>
   );
 }

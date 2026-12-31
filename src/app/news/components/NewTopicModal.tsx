@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { X } from 'lucide-react';
+import { backdropClose } from '@/lib/ui/backdropClose';
 
 interface NewTopicModalProps {
   isOpen: boolean;
@@ -74,7 +75,7 @@ export default function NewTopicModal({
   return (
     <div
       className={`fixed inset-0 bg-black/50 flex items-center justify-center p-4 ${overlayClassName || 'z-50'}`}
-      onClick={onClose}
+      {...backdropClose(onClose)}
       role="dialog"
       aria-modal="true"
       aria-labelledby="topic-modal-title"

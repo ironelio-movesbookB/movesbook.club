@@ -10,11 +10,12 @@ import NewsTopicSortModal from '@/app/news/components/NewsTopicSortModal';
 import NewsArticlesList, { type ArticlePasted } from '@/app/news/components/NewsArticlesList';
 import EventForm, { type EventFormSubmit } from '@/components/events/EventForm';
 import { EVENTS_API_BASE, EVENT_TYPES } from '@/constants/events.constants';
+import { backdropClose } from '@/lib/ui/backdropClose';
 
 /**
- * Events Archive for a logged-in club account (opened from "+" in EXTERNAL EVENTS).
- * Same list / topics / groups / settings as the super admin Events Archive, using the
- * user's own token. Making an event "Global" stays a super admin action.
+ * Events Archive for a logged-in club / team / coach account (opened from "+" in EXTERNAL EVENTS).
+ * Same list / topics / groups / settings as the super admin Events Archive, using the user's own
+ * token. "Share on Movesbook" asks the super admin to put an event in Global.
  */
 export default function EventsArchivePanel({ onClose }: { onClose: () => void }) {
   const { user } = useAuth();
@@ -40,6 +41,7 @@ export default function EventsArchivePanel({ onClose }: { onClose: () => void })
     removeOgpNewsGroup,
     updateOgpNewsGroup,
     updateOgpNewsGroupSettings,
+    patchOgpMovesbookShare,
   } = useNewsData({ apiBase: EVENTS_API_BASE, defaultTopics: EVENT_TYPES });
 
   const [activeTopic, setActiveTopic] = useState<NewsTopic | null>(null);
@@ -196,7 +198,7 @@ export default function EventsArchivePanel({ onClose }: { onClose: () => void })
         {eventFormTarget && (
           <div
             className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-            onClick={() => setEventFormTarget(null)}
+            {...backdropClose(() => setEventFormTarget(null))}
             role="dialog"
             aria-modal="true"
             aria-labelledby="club-event-modal-title"
@@ -224,6 +226,7 @@ export default function EventsArchivePanel({ onClose }: { onClose: () => void })
                   key={editing?.id ?? 'new'}
                   eventTypes={topics}
                   defaultEventType={activeTopic === ALL_TOPICS ? null : activeTopic}
+                  defaultCountry={user?.country ?? null}
                   initialValues={
                     editing
                       ? {
@@ -268,7 +271,9 @@ export default function EventsArchivePanel({ onClose }: { onClose: () => void })
           onRemoveOgpNewsGroup={removeOgpNewsGroup}
           onUpdateOgpNewsGroup={updateOgpNewsGroup}
           onUpdateOgpNewsGroupSettings={updateOgpNewsGroupSettings}
-          showGlobalNewsStatus
+          hideDeletedFilter
+          movesbookShareFor="own"
+          onMovesbookShareChange={patchOgpMovesbookShare}
         />
       </div>
     </div>

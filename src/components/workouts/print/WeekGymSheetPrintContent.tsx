@@ -1,5 +1,6 @@
 'use client';
 
+import { sanitizeUserHtml } from '@/utils/sanitizeUserHtml';
 import React from 'react';
 import type { WorkoutPrintSettings } from '@/types/workoutPrintSettings';
 import {
@@ -278,7 +279,7 @@ export default function WeekGymSheetPrintContent({
               {settings.showWeekNote && weekNoteHtml && pageIdx === pages.length - 1 && (
                 <div className="wgsp-week-note">
                   <strong>Note of the week:</strong>{' '}
-                  <span dangerouslySetInnerHTML={{ __html: weekNoteHtml }} />
+                  <span dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(weekNoteHtml) }} />
                 </div>
               )}
             </footer>

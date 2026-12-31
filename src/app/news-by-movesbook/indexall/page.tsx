@@ -9,8 +9,39 @@ import { useAuth } from '@/hooks/useAuth';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { DOCUMENT_TYPES } from '@/lib/news/mappings';
 import { resolveIsSuperAdminFromStorage } from '@/lib/panelSession';
+import {
+  getGlobalGlobeLook,
+  REMOVE_USER_SHARE_WARNING,
+  type GlobalGlobeLook,
+  type MovesbookShareFields,
+} from '@/lib/news/movesbookShare';
 
-interface NewsItem {
+/** Super admin header buttons (which articles are listed). */
+type NewsListView = 'general' | 'global' | 'pending';
+
+const LIST_VIEWS: { view: NewsListView; label: string; hint: string }[] = [
+  { view: 'general', label: 'General List', hint: 'All the News, including those put in Global' },
+  {
+    view: 'global',
+    label: 'Put in Global',
+    hint: 'Only the News put in Global and displayed to users',
+  },
+  {
+    view: 'pending',
+    label: 'News shared and pending Global',
+    hint: 'News shared by the users: click the globe to put them in Global',
+  },
+];
+
+const GLOBE_TEXT_CLASS: Record<GlobalGlobeLook['tone'], string> = {
+  on: 'text-teal-950 hover:text-black',
+  off: 'text-gray-500 hover:text-teal-800',
+  pending: 'text-amber-600 hover:text-amber-800',
+  removed: 'text-blue-600 hover:text-blue-800',
+  blocked: 'text-red-600',
+};
+
+interface NewsItem extends MovesbookShareFields {
   id: string;
   title: string | null;
   section: string | null;
@@ -28,7 +59,6 @@ interface NewsItem {
   originalLanguage: {
     name: string;
   } | null;
-  inGlobalNews?: boolean;
   /** Editable Options: whether the logged-in account may edit this article. */
   canEdit?: boolean;
 }
@@ -84,6 +114,7 @@ export default function NewsIndexAllPage() {
   const [filteredNews, setFilteredNews] = useState<NewsItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [page, setPage] = useState(1);
+  const [listView, setListView] = useState<NewsListView>('general');
   const [totalPages, setTotalPages] = useState(1);
   const [paginationData, setPaginationData] = useState<any>(null);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -207,6 +238,7 @@ export default function NewsIndexAllPage() {
       if (filters.language) params.append('language', filters.language);
       if (filters.method) params.append('method', filters.method);
       if (filters.categoryId) params.append('categoryId', filters.categoryId);
+      if (listView !== 'general') params.append('globalView', listView);
 
       const res = await fetch(`/api/news?${params.toString()}`, {
         headers: { 'Authorization': `Bearer ${token}` },
@@ -229,7 +261,7 @@ export default function NewsIndexAllPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [page, filters]);
+  }, [page, filters, listView]);
 
   useEffect(() => {
     const isAdmin = (user && user.userType === 'ADMIN') || (adminUser && adminUser.userType === 'ADMIN');
@@ -246,11 +278,17 @@ export default function NewsIndexAllPage() {
     if (isAdmin && !authLoading) fetchNews();
   }, [page, filters, user, adminUser, authLoading, fetchNews]);
 
-  const handleDelete = async (id: string) => {
+  const handleDelete = async (item: NewsItem) => {
+    // In "Put in Global" and "pending Global" the trash takes the article out of that archive only.
+    if (listView !== 'general') {
+      if (!item.globalSharedById && !confirm('Remove this article from Global News?')) return;
+      await handleSetGlobalNews(item, false);
+      return;
+    }
     if (!confirm('Are you sure you want to delete this news article?')) return;
     try {
       const token = localStorage.getItem('token') || localStorage.getItem('adminToken');
-      const res = await fetch(`/api/news/${id}`, {
+      const res = await fetch(`/api/news/${item.id}`, {
         method: 'DELETE',
         headers: { 'Authorization': `Bearer ${token}` },
       });
@@ -262,29 +300,43 @@ export default function NewsIndexAllPage() {
     }
   };
 
-  const handleToggleGlobalNews = async (id: string, currentlyShared: boolean) => {
+  /** Put in Global News (approve / restore), or remove from Global News or from the pending ones. */
+  const handleSetGlobalNews = async (item: NewsItem, inGlobalNews: boolean) => {
     const token = localStorage.getItem('adminToken');
     if (!token) {
       alert('Super admin login required');
       return;
     }
-    setGlobalNewsLoadingId(id);
+    if (!inGlobalNews && item.globalSharedById && !confirm(REMOVE_USER_SHARE_WARNING)) return;
+    setGlobalNewsLoadingId(item.id);
     try {
-      const res = await fetch(`/api/admin/global-news/news/${id}`, {
+      const res = await fetch(`/api/admin/global-news/news/${item.id}`, {
         method: 'PATCH',
         headers: {
           Authorization: `Bearer ${token}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ inGlobalNews: !currentlyShared }),
+        body: JSON.stringify({ inGlobalNews }),
       });
-      if (!res.ok) throw new Error('Failed to update Global News');
-      const next = !currentlyShared;
-      setNews((prev) => prev.map((n) => (n.id === id ? { ...n, inGlobalNews: next } : n)));
-      setFilteredNews((prev) => prev.map((n) => (n.id === id ? { ...n, inGlobalNews: next } : n)));
+      const data = (await res.json().catch(() => ({}))) as MovesbookShareFields & { error?: string };
+      if (!res.ok) throw new Error(data.error || 'Failed to update Global News');
+      if (listView !== 'general') {
+        // The article moved to another view. Last one of its page: go back one page.
+        if (news.length === 1 && page > 1) setPage(page - 1);
+        else await fetchNews();
+        return;
+      }
+      const applyChange = (list: NewsItem[]) =>
+        list.map((n) =>
+          n.id === item.id
+            ? { ...n, inGlobalNews, globalShareStatus: data.globalShareStatus ?? null }
+            : n,
+        );
+      setNews(applyChange);
+      setFilteredNews(applyChange);
     } catch (error) {
       console.error('Error updating global news:', error);
-      alert('Failed to update Global News');
+      alert(error instanceof Error ? error.message : 'Failed to update Global News');
     } finally {
       setGlobalNewsLoadingId(null);
     }
@@ -305,6 +357,29 @@ export default function NewsIndexAllPage() {
       <div>
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-0 mb-4 sm:mb-6">
           <h1 className="text-2xl sm:text-3xl font-bold text-gray-900">{t('news_archive')}</h1>
+          {isSuperAdmin && (
+            <div className="flex flex-wrap items-center gap-2" role="group" aria-label="News list">
+              {LIST_VIEWS.map(({ view, label, hint }) => (
+                <button
+                  key={view}
+                  type="button"
+                  onClick={() => {
+                    setListView(view);
+                    setPage(1);
+                  }}
+                  aria-pressed={listView === view}
+                  title={hint}
+                  className={`px-4 py-1.5 rounded-lg border text-sm font-medium transition-colors ${
+                    listView === view
+                      ? 'border-teal-600 bg-teal-600 text-white'
+                      : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-100'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="flex flex-col-reverse sm:flex-row sm:items-center gap-3 sm:gap-4 w-full sm:w-auto">
             <label className="inline-flex items-center gap-2 cursor-pointer select-none text-sm text-gray-700">
               <input
@@ -528,12 +603,15 @@ export default function NewsIndexAllPage() {
                 ) : filteredNews.length === 0 ? (
                   <tr>
                     <td colSpan={9} className="px-6 py-8 text-center text-gray-500">
-                      No news articles found
+                      {listView === 'pending'
+                        ? 'No news shared by the users is waiting for Global'
+                        : 'No news articles found'}
                     </td>
                   </tr>
                 ) : (
                   filteredNews.map((item) => {
                     const logoSrc = showLogo ? resolveNewsLogoSrc(item.image) : null;
+                    const globeLook = getGlobalGlobeLook(item);
                     return (
                     <tr
                       key={item.id}
@@ -588,37 +666,37 @@ export default function NewsIndexAllPage() {
                               <Edit className="w-4 h-4" />
                             </Link>
                           )}
-                          {isSuperAdmin && (
+                          {isSuperAdmin ? (
                             <button
                               type="button"
-                              onClick={() =>
-                                void handleToggleGlobalNews(item.id, item.inGlobalNews === true)
-                              }
-                              disabled={globalNewsLoadingId === item.id}
-                              className={`transition-colors disabled:opacity-50 ${
-                                item.inGlobalNews
-                                  ? 'text-teal-950 hover:text-black'
-                                  : 'text-gray-500 hover:text-teal-800'
-                              }`}
-                              title={
-                                item.inGlobalNews
-                                  ? 'Shared in Global News (click to remove)'
-                                  : 'Share in Global News'
-                              }
-                              aria-label={
-                                item.inGlobalNews ? 'Remove from Global News' : 'Share in Global News'
-                              }
+                              onClick={() => void handleSetGlobalNews(item, !item.inGlobalNews)}
+                              disabled={globalNewsLoadingId === item.id || globeLook.disabled}
+                              className={`transition-colors disabled:cursor-not-allowed ${
+                                globeLook.disabled ? '' : 'disabled:opacity-50'
+                              } ${GLOBE_TEXT_CLASS[globeLook.tone]}`}
+                              title={globeLook.title}
+                              aria-label={globeLook.title}
                             >
                               <Globe
                                 className={`w-4 h-4 ${item.inGlobalNews ? 'fill-teal-950/25' : ''}`}
                                 strokeWidth={item.inGlobalNews ? 2.5 : 2}
                               />
                             </button>
-                          )}
+                          ) : globeLook.tone === 'removed' ? (
+                            // Reminder for the rest of the staff (only the super admin can restore it).
+                            <span
+                              className="text-blue-600"
+                              title="Removed from Global News"
+                              role="img"
+                              aria-label="Removed from Global News"
+                            >
+                              <Globe className="w-4 h-4" />
+                            </span>
+                          ) : null}
                           <button
-                            onClick={() => handleDelete(item.id)}
+                            onClick={() => void handleDelete(item)}
                             className="text-red-600 hover:text-red-800 transition-colors"
-                            title="Delete"
+                            title={listView === 'general' ? 'Delete' : 'Remove from this list'}
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>

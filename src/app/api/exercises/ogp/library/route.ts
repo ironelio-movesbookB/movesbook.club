@@ -3,6 +3,8 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { getSuperAdminCreatorIds, requireAuthWithUser } from '../../auth';
 import { matchesLanguageOrSport } from '@/lib/ogpAudienceMatch';
+import type { ExerciseMediaDetails } from '@/lib/exercises/exerciseMedia';
+import { exerciseMediaFor, loadExerciseMedia } from '@/lib/exercises/exerciseMediaServer';
 
 export type ExerciseOgpLibraryScope = 'global-library' | 'mine';
 
@@ -17,6 +19,10 @@ export type ExerciseOgpLibraryItem = {
   customDescription: string | null;
   url: string;
   typology: string | null;
+  /** Type of equipment. */
+  sportEquipment: string | null;
+  languageCode: string | null;
+  exercise: ExerciseMediaDetails;
   creatorUsername: string | null;
   savedAt: string;
   createdBySuperAdmin: boolean;
@@ -182,6 +188,7 @@ export async function GET(request: NextRequest) {
       return matchesViewerAudience(a, viewer);
     });
 
+    const mediaById = await loadExerciseMedia(filtered.map((a) => a.id));
     const items: ExerciseOgpLibraryItem[] = filtered.map((a) => {
       const inGlobalNews =
         globalById.get(a.id) === true ||
@@ -200,6 +207,9 @@ export async function GET(request: NextRequest) {
         customDescription: a.customDescription,
         url: a.url,
         typology: (a as { typology?: string | null }).typology ?? null,
+        sportEquipment: (a as { sportEquipment?: string | null }).sportEquipment ?? null,
+        languageCode: a.languageCode ?? null,
+        exercise: exerciseMediaFor(mediaById, a.id),
         creatorUsername: a.user?.username ?? null,
         savedAt: a.savedAt.toISOString(),
         createdBySuperAdmin: superAdminCreatorIds.includes(a.userId),

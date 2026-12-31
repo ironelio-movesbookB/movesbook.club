@@ -60,11 +60,11 @@ export async function loadEventViewer(
   };
 }
 
-/** Same rules as OGP News for normal users (admins and the creator always see it).
- *  Users Type AND Country AND (Language OR Users Sports). */
+/** Same rules as OGP News for normal users: Users Type AND Country AND (Language OR Users Sports).
+ *  Admins and the creator skip them, but nobody sees an expired event outside the Events Archive. */
 export function isEventVisibleTo(row: EventVisibilityRow, viewer: EventViewer): boolean {
-  if (viewer.isAdmin || row.userId === viewer.userId) return true;
   if (row.expiresAt && row.expiresAt < new Date()) return false;
+  if (viewer.isAdmin || row.userId === viewer.userId) return true;
   const types = parseJsonStringArray(row.visibilityUserTypes);
   const countries = parseJsonStringArray(row.visibilityCountries);
   const languages = parseJsonStringArray(row.visibilityLanguages);
@@ -74,6 +74,18 @@ export function isEventVisibleTo(row: EventVisibilityRow, viewer: EventViewer): 
   // Language OR Users Sports (Users Type and Country above are AND).
   if (!matchesLanguageOrSport(languages, sports, viewer.language, viewer.sports)) return false;
   return true;
+}
+
+/** Global events are shown by country: the viewer's own one, or events without a country (all countries).
+ *  Viewers without a country in their profile see every event. */
+export function isEventForViewerCountry(
+  row: { userId: string; country: string | null },
+  viewer: EventViewer,
+): boolean {
+  const eventCountry = row.country?.trim().toLowerCase();
+  const viewerCountry = viewer.country?.trim().toLowerCase();
+  if (!eventCountry || !viewerCountry) return true;
+  return eventCountry === viewerCountry || viewer.isAdmin || row.userId === viewer.userId;
 }
 
 /** True when the event sport is one of the viewer's main sports (with close equivalents). */

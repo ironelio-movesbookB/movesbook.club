@@ -22,8 +22,8 @@ export type GlobalEventsFeedItem = EventDetails & {
   creatorCountry: string | null;
   expiresAt: string | null;
   deletedAt: string | null;
-  /** User feed only: event sport is one of the viewer's main sports. */
-  isMySport?: boolean;
+  /** A user shared it ("Share on Movesbook"); false = put in Global by Movesbook. */
+  sharedByUser: boolean;
 };
 
 /** Events + event groups marked for Global Events (inGlobalNews), newest first. */
@@ -72,6 +72,7 @@ export async function fetchGlobalEventsFeedItems(
       creatorCountry: a.user?.country ?? null,
       expiresAt: a.expiresAt ? a.expiresAt.toISOString() : null,
       deletedAt: a.deletedAt ? a.deletedAt.toISOString() : null,
+      sharedByUser: Boolean(a.globalSharedById),
       ...pickEventDetails(a as unknown as Record<string, unknown>),
     })),
     ...groups.map((g) => {
@@ -92,6 +93,7 @@ export async function fetchGlobalEventsFeedItems(
         creatorCountry: g.user?.country ?? null,
         expiresAt: g.expiresAt ? g.expiresAt.toISOString() : null,
         deletedAt: g.deletedAt ? g.deletedAt.toISOString() : null,
+        sharedByUser: Boolean(g.globalSharedById),
         ...pickEventDetails(first as unknown as Record<string, unknown> | null),
       };
     }),

@@ -52,6 +52,28 @@ export async function verifyClubOwnership(
   return Boolean(club);
 }
 
+export type ClubShareFlags = { inClubFeed: boolean; inClubGlobalNews: boolean };
+
+/**
+ * Where a club share is shown. The club feed (News / OGP News) and Club Global News are independent:
+ * flags missing from the request keep their current value (new share: club feed only).
+ */
+export function resolveClubShareFlags(
+  current: ClubShareFlags | null,
+  requested: { inClubFeed?: unknown; inClubGlobalNews?: unknown },
+): ClubShareFlags {
+  return {
+    inClubFeed:
+      typeof requested.inClubFeed === 'boolean'
+        ? requested.inClubFeed
+        : (current?.inClubFeed ?? true),
+    inClubGlobalNews:
+      typeof requested.inClubGlobalNews === 'boolean'
+        ? requested.inClubGlobalNews
+        : (current?.inClubGlobalNews ?? false),
+  };
+}
+
 export type { ClubOgpAudienceMode } from '@/lib/clubOgpAudience';
 export {
   CLUB_OGP_AUDIENCE_MODES,

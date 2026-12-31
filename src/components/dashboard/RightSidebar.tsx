@@ -23,6 +23,7 @@ import { useLanguage } from '@/contexts/LanguageContext';
 import { useRouter } from 'next/navigation';
 import AthleteMyPageRightSidebarExtras from '@/components/dashboard/AthleteMyPageRightSidebarExtras';
 import AthleteMyClubRightSidebar from '@/components/dashboard/AthleteMyClubRightSidebar';
+import ExternalEventsSidebarSection from '@/components/events/ExternalEventsSidebarSection';
 
 // 2026-01-22 13:30 UTC - Placeholder component for avatar images (replaces Unsplash timeout issues)
 const AvatarPlaceholder = ({ size = 'w-10 h-10', name = 'U' }: { size?: string, name?: string }) => (
@@ -53,6 +54,8 @@ interface RightSidebarProps {
   /** Active club/team id for Members app sponsors and internal events. */
   clubId?: string | null;
   orgKind?: 'club' | 'team';
+  /** Coach dashboard: show EXTERNAL EVENTS (with this coach's events under My groups trained). */
+  externalEventsCoachId?: string | null;
 }
 
 export default function RightSidebar({ 
@@ -67,6 +70,7 @@ export default function RightSidebar({
   isClubAccount = false,
   clubId = null,
   orgKind = 'club',
+  externalEventsCoachId = null,
 }: RightSidebarProps) {
   const { t } = useLanguage();
   const router = useRouter();
@@ -196,8 +200,16 @@ export default function RightSidebar({
           </div>
         )}
 
+        {externalEventsCoachId && (
+          <div className="mt-6">
+            <ExternalEventsSidebarSection
+              org={currentContext === 'my-club' ? { kind: 'coach', id: externalEventsCoachId } : null}
+            />
+          </div>
+        )}
+
         {/* Next Event Section - Only for My Page (dashboard layout; not athlete-matched CLUB My Page) */}
-        {currentContext === 'my-page' && !useAthleteMyPageLayout && (
+        {currentContext === 'my-page' && !useAthleteMyPageLayout && !externalEventsCoachId && (
           <div className="mt-6 border-t pt-4">
             <div className="bg-gray-800 text-white px-3 py-2 rounded-t-lg flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -429,7 +441,7 @@ export default function RightSidebar({
         )}
 
         {/* Next Event Section - Only for My Club/Team/Group */}
-        {currentContext === 'my-club' && (
+        {currentContext === 'my-club' && !externalEventsCoachId && (
           <div className="mt-6 border-t pt-4">
             <div className="bg-gray-800 text-white px-3 py-2 rounded-t-lg flex items-center justify-between">
               <div className="flex items-center gap-2">

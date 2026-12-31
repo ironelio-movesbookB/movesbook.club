@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import type { GlobalNewsFeedItem } from '@/lib/globalNewsAuth';
+import { REMOVE_USER_SHARE_WARNING } from '@/lib/news/movesbookShare';
 import { resolveIsSuperAdminFromStorage } from '@/lib/panelSession';
 import NewsFeedMetaLine from '@/components/news/NewsFeedMetaLine';
 import SharedNewsItemPreviewModal, {
@@ -305,6 +306,9 @@ export default function AdminGlobalNewsContent({
   const handleRemove = useCallback(async (item: GlobalNewsFeedItem) => {
     const token = localStorage.getItem('adminToken');
     if (!token) return;
+    // Movesbook items can be restored; removing a user's one is final.
+    const isUserShare = item.sharedByUser && !item.postedByMovesbook;
+    if (isUserShare && !window.confirm(REMOVE_USER_SHARE_WARNING)) return;
     const path =
       item.kind === 'news'
         ? `/api/admin/global-news/news/${item.id}`

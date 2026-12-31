@@ -1,5 +1,7 @@
+import { createReadStream } from 'fs';
 import { readFile, stat } from 'fs/promises';
 import { join, normalize, sep } from 'path';
+import { Readable } from 'stream';
 import { NextRequest, NextResponse } from 'next/server';
 import { getPublicDirCandidates } from '@/lib/serverPublicDir';
 import { verifyToken } from '@/lib/auth';
@@ -38,6 +40,15 @@ function contentTypeForPath(filePath: string): string {
 }
 
 const ALLOWED_ROOTS = ['uploads', 'img'] as const;
+
+/** Byte range of a `Range: bytes=a-b` header; null = no usable range (send the whole file). */
+function parseRange(header: string | null, size: number): { start: number; end: number } | 'invalid' | null {
+  const m = header?.trim().match(/^bytes=(\d*)-(\d*)$/);
+  if (!m || (!m[1] && !m[2])) return null;
+  const start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]));
+  const end = m[1] && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+  return start > end || start >= size ? 'invalid' : { start, end };
+}
 
 async function resolveExistingFilePath(segments: string[]): Promise<string | null> {
   if (!segments.length) return null;
@@ -138,14 +149,39 @@ export async function GET(
       return NextResponse.json({ error: 'Not found' }, { status: 404 });
     }
 
-    const body = await readFile(filePath);
     const contentType = contentTypeForPath(filePath);
+
+    // Videos: browsers ask for byte ranges to seek (Safari does not play without them).
+    const isVideo = contentType.startsWith('video/');
+    if (isVideo) {
+      const { size } = await stat(filePath);
+      const range = parseRange(request.headers.get('range'), size);
+      if (range === 'invalid') {
+        return new NextResponse(null, { status: 416, headers: { 'Content-Range': `bytes */${size}` } });
+      }
+      if (range) {
+        const stream = Readable.toWeb(createReadStream(filePath, range)) as unknown as ReadableStream;
+        return new NextResponse(stream, {
+          status: 206,
+          headers: {
+            'Content-Type': contentType,
+            'Content-Length': String(range.end - range.start + 1),
+            'Content-Range': `bytes ${range.start}-${range.end}/${size}`,
+            'Accept-Ranges': 'bytes',
+            'Cache-Control': 'public, max-age=86400, immutable',
+          },
+        });
+      }
+    }
+
+    const body = await readFile(filePath);
     const fileName = segments[segments.length - 1] || 'file';
     return new NextResponse(body, {
       status: 200,
       headers: {
         'Content-Type': contentType,
         'Content-Length': String(body.length),
+        ...(isVideo ? { 'Accept-Ranges': 'bytes' } : {}),
         // Open PDFs in the browser tab instead of forcing a download.
         'Content-Disposition': contentType === 'application/pdf' ? `inline; filename="${fileName}"` : 'inline',
         'Cache-Control': isPrivate ? 'private, no-store' : 'public, max-age=86400, immutable',

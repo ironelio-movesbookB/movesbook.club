@@ -1,3 +1,4 @@
+import { sanitizeUserHtml } from '@/utils/sanitizeUserHtml';
 import React from 'react';
 import Image from 'next/image';
 import ReactDOM from 'react-dom';
@@ -647,7 +648,7 @@ export default function SortableMoveframeRow({
             ) : isManualMode && hasManualPriority && manualContent ? (
               <div 
                 className="text-left text-sm manual-content-preview break-words"
-                dangerouslySetInnerHTML={{ __html: manualContent }}
+                dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(manualContent) }}
                 style={{
                   display: '-webkit-box',
                   WebkitLineClamp: 2,
@@ -656,7 +657,7 @@ export default function SortableMoveframeRow({
                 }}
               />
             ) : hasHtmlContent ? (
-              <div className="text-sm text-left break-words" dangerouslySetInnerHTML={{ __html: manualContent }} />
+              <div className="text-sm text-left break-words" dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(manualContent) }} />
             ) : (
               <div className="text-left break-words">
                 {(() => {
@@ -1235,7 +1236,7 @@ export default function SortableMoveframeRow({
                     : hoveredMoveframe.description;
                   
                   return content ? (
-                    <div dangerouslySetInnerHTML={{ __html: content }} />
+                    <div dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(content) }} />
                   ) : (
                     'No description'
                   );
@@ -1651,7 +1652,7 @@ export default function SortableMoveframeRow({
                     width: '100%',
                     boxSizing: 'border-box'
                   }}
-                  dangerouslySetInnerHTML={{ __html: manualPopupContent }}
+                  dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(manualPopupContent) }}
                 />
               ) : (
                 <div 

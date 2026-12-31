@@ -9,17 +9,10 @@ import { resolveIsSuperAdminFromStorage } from '@/lib/panelSession';
 import { EVENT_TYPES } from '@/constants/events.constants';
 import EventMedia from '@/components/events/EventMedia';
 import EventDetailsList from '@/components/events/EventDetailsList';
-import EventPreviewModal from '@/components/events/EventPreviewModal';
+import { REMOVE_USER_SHARE_WARNING } from '@/lib/news/movesbookShare';
+import { backdropClose } from '@/lib/ui/backdropClose';
 
 type KindFilter = 'all' | 'event' | 'event-group';
-/** User mode: Events of my sports / Event of other sport. */
-export type GlobalEventsSportScope = 'all' | 'my-sports' | 'other-sports';
-
-const SPORT_SCOPE_OPTIONS: { value: GlobalEventsSportScope; label: string }[] = [
-  { value: 'all', label: 'All sports' },
-  { value: 'my-sports', label: 'Events of my sports' },
-  { value: 'other-sports', label: 'Event of other sport' },
-];
 type SortMode = 'date-desc' | 'date-asc' | 'alpha-asc' | 'alpha-desc';
 /** Posted-by radio filter (empty = show all). */
 type PostedByFilter = '' | 'users' | 'movesbook' | 'my-country';
@@ -58,6 +51,7 @@ function itemSearchText(item: GlobalEventsFeedItem): string {
     item.description ?? '',
     item.customDescription ?? '',
     item.location ?? '',
+    item.country ?? '',
     item.eventSport ?? '',
     item.eventScope ?? '',
     item.url ?? '',
@@ -94,41 +88,16 @@ function highlightText(text: string, query: string): ReactNode {
   );
 }
 
-export interface GlobalEventsBrowserProps {
-  /**
-   * admin: super admin page (all items incl. deleted, "Remove from Global Events").
-   * user: read-only list of the Global Events visible to the logged-in user (sidebar "See All").
-   */
-  mode?: 'admin' | 'user';
-  /** Close (X) link target when `onClose` is not set. */
-  closeHref?: string;
-  /** When set, the close (X) button calls this instead of navigating (e.g. inside a modal). */
-  onClose?: () => void;
-  /** User mode: initial "Events of my sports / Event of other sport" filter. */
-  initialSportScope?: GlobalEventsSportScope;
-  /** User mode: title shown while the sport filter is still `initialSportScope` (e.g. "My friends events"). */
-  initialTitle?: string;
-}
-
-/** User-mode title for each sport filter (same names as the sidebar sections). */
-const SPORT_SCOPE_TITLES: Record<GlobalEventsSportScope, string> = {
-  all: 'EXTERNAL EVENTS',
-  'my-sports': 'Events of my sports',
-  'other-sports': 'Event of other sport',
-};
-
 /**
- * Global Events list: events and groups of events shared from the Events Archive with
- * "Share in Global Events" (same logic as News → Global News).
+ * Super admin Global Events list: Movesbook's events (put here automatically) and the users'
+ * events and groups approved in the Events Archive (same logic as News → Global News).
  */
 export default function GlobalEventsBrowser({
-  mode = 'admin',
   closeHref = '/admin/dashboard',
-  onClose,
-  initialSportScope = 'all',
-  initialTitle,
-}: GlobalEventsBrowserProps) {
-  const isAdmin = mode === 'admin';
+}: {
+  /** Close (X) link target. */
+  closeHref?: string;
+}) {
   const router = useRouter();
   const [items, setItems] = useState<GlobalEventsFeedItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -148,13 +117,6 @@ export default function GlobalEventsBrowser({
   const [showExpired, setShowExpired] = useState(false);
   const [showDeleted, setShowDeleted] = useState(false);
   const [previewItem, setPreviewItem] = useState<GlobalEventsFeedItem | null>(null);
-  const [sportScope, setSportScope] = useState<GlobalEventsSportScope>(initialSportScope);
-  /** Admin: "Global Events". Users: the sidebar section that was opened, then follows the sport filter. */
-  const sectionTitle = isAdmin
-    ? 'Global Events'
-    : initialTitle && sportScope === initialSportScope
-      ? initialTitle
-      : SPORT_SCOPE_TITLES[sportScope];
 
   const movesbookIdSet = useMemo(() => new Set(movesbookUserIds), [movesbookUserIds]);
 
@@ -168,21 +130,15 @@ export default function GlobalEventsBrowser({
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    if (!isAdmin) {
-      setAuthChecked(true);
-      return;
-    }
     if (!localStorage.getItem('superAdminUser') && !resolveIsSuperAdminFromStorage()) {
       router.replace('/admin/dashboard');
       return;
     }
     setAuthChecked(true);
-  }, [router, isAdmin]);
+  }, [router]);
 
   const loadItems = useCallback(async () => {
-    const token = isAdmin
-      ? localStorage.getItem('adminToken')
-      : localStorage.getItem('token') || localStorage.getItem('adminToken');
+    const token = localStorage.getItem('adminToken');
     if (!token) {
       setError('Not authenticated');
       setLoading(false);
@@ -191,7 +147,7 @@ export default function GlobalEventsBrowser({
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(isAdmin ? '/api/admin/global-events?includeDeleted=1' : '/api/events/global/feed', {
+      const res = await fetch('/api/admin/global-events?includeDeleted=1', {
         headers: { Authorization: `Bearer ${token}` },
         cache: 'no-store',
       });
@@ -210,7 +166,7 @@ export default function GlobalEventsBrowser({
     } finally {
       setLoading(false);
     }
-  }, [isAdmin]);
+  }, []);
 
   useEffect(() => {
     if (authChecked) void loadItems();
@@ -220,8 +176,6 @@ export default function GlobalEventsBrowser({
     let result = items;
     if (kindFilter !== 'all') result = result.filter((i) => i.kind === kindFilter);
     if (typeFilter) result = result.filter((i) => i.topic === typeFilter);
-    if (!isAdmin && sportScope === 'my-sports') result = result.filter((i) => i.isMySport === true);
-    if (!isAdmin && sportScope === 'other-sports') result = result.filter((i) => i.isMySport !== true);
 
     const q = searchQuery.trim().toLowerCase();
     if (q) result = result.filter((i) => itemSearchText(i).includes(q));
@@ -260,8 +214,6 @@ export default function GlobalEventsBrowser({
     items,
     kindFilter,
     typeFilter,
-    isAdmin,
-    sportScope,
     searchQuery,
     postedByFilter,
     currentUserCountry,
@@ -286,6 +238,10 @@ export default function GlobalEventsBrowser({
   const handleRemove = useCallback(async (item: GlobalEventsFeedItem) => {
     const token = localStorage.getItem('adminToken');
     if (!token) return;
+    // Movesbook's events can be restored; removing a user's one is final.
+    const isUserShare =
+      item.sharedByUser && !(item.posterUserId && movesbookIdSet.has(item.posterUserId));
+    if (isUserShare && !window.confirm(REMOVE_USER_SHARE_WARNING)) return;
     try {
       const res = await fetch(`/api/admin/global-events/${item.kind}/${encodeURIComponent(item.id)}`, {
         method: 'PATCH',
@@ -297,7 +253,7 @@ export default function GlobalEventsBrowser({
     } catch {
       setError('Could not remove from Global Events');
     }
-  }, []);
+  }, [movesbookIdSet]);
 
   if (!authChecked) return null;
 
@@ -377,23 +333,6 @@ export default function GlobalEventsBrowser({
             </option>
           ))}
         </select>
-        {!isAdmin ? (
-          <select
-            value={sportScope}
-            onChange={(e) => {
-              setSportScope(e.target.value as GlobalEventsSportScope);
-              setCurrentPage(1);
-            }}
-            className="rounded border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-800"
-            aria-label="Filter by sport"
-          >
-            {SPORT_SCOPE_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        ) : null}
         <button
           type="button"
           onClick={() => setCurrentPage(1)}
@@ -429,30 +368,17 @@ export default function GlobalEventsBrowser({
 
       <div className="sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b border-gray-200 bg-white px-4 py-3 shadow-sm">
         <CalendarDays className="h-5 w-5 shrink-0 text-teal-700" />
-        <h1 className="text-lg font-semibold text-gray-900">{sectionTitle}</h1>
+        <h1 className="text-lg font-semibold text-gray-900">Global Events</h1>
         <p className="hidden text-sm text-gray-500 sm:block">
-          {isAdmin
-            ? 'Events and groups of events shared from the Events Archive, sorted by event date'
-            : 'Events and groups of events, sorted by event date'}
+          Events and groups of events put in Global, sorted by event date
         </p>
-        {onClose ? (
-          <button
-            type="button"
-            onClick={onClose}
-            className="ml-auto shrink-0 rounded-lg p-1.5 text-gray-500 transition-colors hover:bg-gray-200 hover:text-gray-700"
-            aria-label="Close"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        ) : (
-          <Link
-            href={closeHref}
-            className="ml-auto shrink-0 rounded-lg p-1.5 text-gray-500 transition-colors hover:bg-gray-200 hover:text-gray-700"
-            aria-label="Close"
-          >
-            <X className="h-5 w-5" />
-          </Link>
-        )}
+        <Link
+          href={closeHref}
+          className="ml-auto shrink-0 rounded-lg p-1.5 text-gray-500 transition-colors hover:bg-gray-200 hover:text-gray-700"
+          aria-label="Close"
+        >
+          <X className="h-5 w-5" />
+        </Link>
       </div>
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-gray-700 bg-gray-800 px-4 py-2.5 text-sm">
@@ -515,7 +441,6 @@ export default function GlobalEventsBrowser({
             />
             <span className="whitespace-nowrap text-yellow-300">Show expired</span>
           </label>
-          {isAdmin ? (
           <label className="inline-flex cursor-pointer select-none items-center gap-1.5">
             <input
               type="checkbox"
@@ -529,7 +454,6 @@ export default function GlobalEventsBrowser({
             />
             <span className="whitespace-nowrap text-yellow-300">Show deleted</span>
           </label>
-          ) : null}
         </fieldset>
       </div>
 
@@ -544,18 +468,14 @@ export default function GlobalEventsBrowser({
         ) : items.length === 0 ? (
           <div className="rounded-xl border border-dashed border-gray-300 bg-white p-10 text-center">
             <CalendarDays className="mx-auto mb-3 h-10 w-10 text-gray-300" />
-            <p className="font-medium text-gray-600">
-              {isAdmin ? 'No items in Global Events yet' : 'No external events yet'}
+            <p className="font-medium text-gray-600">No items in Global Events yet</p>
+            <p className="mt-1 text-sm text-gray-500">
+              Create an event, or approve the ones shared by the users, in the{' '}
+              <Link href="/admin/events/archive" className="text-teal-700 underline">
+                Events Archive
+              </Link>
+              .
             </p>
-            {isAdmin ? (
-              <p className="mt-1 text-sm text-gray-500">
-                Use &quot;Share in Global Events&quot; on events or groups of events in the{' '}
-                <Link href="/admin/events/archive" className="text-teal-700 underline">
-                  Events Archive
-                </Link>{' '}
-                to add them here.
-              </p>
-            ) : null}
           </div>
         ) : filteredItems.length === 0 ? (
           <div className="rounded-xl border border-dashed border-gray-300 bg-white p-10 text-center">
@@ -630,15 +550,13 @@ export default function GlobalEventsBrowser({
                           <ExternalLink className="h-3.5 w-3.5" />
                         </a>
                       ) : null}
-                      {isAdmin ? (
-                        <button
-                          type="button"
-                          onClick={() => void handleRemove(item)}
-                          className="text-sm text-red-600 hover:text-red-800"
-                        >
-                          Remove from Global Events
-                        </button>
-                      ) : null}
+                      <button
+                        type="button"
+                        onClick={() => void handleRemove(item)}
+                        className="text-sm text-red-600 hover:text-red-800"
+                      >
+                        Remove from Global Events
+                      </button>
                     </div>
                   </div>
                 </li>
@@ -648,21 +566,10 @@ export default function GlobalEventsBrowser({
         )}
       </div>
 
-      {previewItem && !isAdmin && previewItem.kind === 'event' ? (
-        // Users: event popup with I like / I will be there / Participants.
-        <EventPreviewModal
-          event={{ ...previewItem, savedAt: previewItem.date }}
-          onClose={() => setPreviewItem(null)}
-          onParticipantCountChange={(id, participantCount) =>
-            setItems((prev) =>
-              prev.map((x) => (x.kind === 'event' && x.id === id ? { ...x, participantCount } : x)),
-            )
-          }
-        />
-      ) : previewItem ? (
+      {previewItem ? (
         <div
           className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4"
-          onClick={() => setPreviewItem(null)}
+          {...backdropClose(() => setPreviewItem(null))}
           role="dialog"
           aria-modal="true"
           aria-labelledby="global-event-preview-title"

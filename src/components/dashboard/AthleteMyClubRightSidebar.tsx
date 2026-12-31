@@ -212,8 +212,8 @@ export default function AthleteMyClubRightSidebar({
     <div className="flex flex-col">
       {showSponsoredBlock && membersAppPosition === 'top' ? sponsored : null}
 
-      {/* EVENTS calendar + EXTERNAL EVENTS (same as My Page) */}
-      <ExternalEventsSidebarSection />
+      {/* EVENTS calendar + EXTERNAL EVENTS (as in My Page, plus the ones of this club / team) */}
+      <ExternalEventsSidebarSection org={clubId ? { kind: orgKind, id: clubId } : null} />
 
       <InternalEventsSidebarBlock orgId={clubId} orgKind={orgKind} />
 

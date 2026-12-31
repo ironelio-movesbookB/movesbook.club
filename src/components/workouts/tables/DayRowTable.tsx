@@ -1,5 +1,6 @@
 'use client';
 
+import { sanitizeUserHtml } from '@/utils/sanitizeUserHtml';
 import React from 'react';
 import Image from 'next/image';
 import ReactDOM from 'react-dom';
@@ -472,7 +473,7 @@ export default function DayRowTable({
           {(() => {
             if (!sportSummaries[0]?.mainWork) return '—';
             const tempDiv = document.createElement('div');
-            tempDiv.innerHTML = sportSummaries[0].mainWork;
+            tempDiv.innerHTML = sanitizeUserHtml(sportSummaries[0].mainWork);
             const plainText = (tempDiv.textContent || tempDiv.innerText || '').trim();
             const lines = plainText.split('\n');
             const firstThreeLines = lines.slice(0, 3).join('\n');
@@ -530,7 +531,7 @@ export default function DayRowTable({
           {(() => {
             if (!sportSummaries[1]?.mainWork) return '—';
             const tempDiv = document.createElement('div');
-            tempDiv.innerHTML = sportSummaries[1].mainWork;
+            tempDiv.innerHTML = sanitizeUserHtml(sportSummaries[1].mainWork);
             const plainText = (tempDiv.textContent || tempDiv.innerText || '').trim();
             const lines = plainText.split('\n');
             const firstThreeLines = lines.slice(0, 3).join('\n');
@@ -588,7 +589,7 @@ export default function DayRowTable({
           {(() => {
             if (!sportSummaries[2]?.mainWork) return '—';
             const tempDiv = document.createElement('div');
-            tempDiv.innerHTML = sportSummaries[2].mainWork;
+            tempDiv.innerHTML = sanitizeUserHtml(sportSummaries[2].mainWork);
             const plainText = (tempDiv.textContent || tempDiv.innerText || '').trim();
             const lines = plainText.split('\n');
             const firstThreeLines = lines.slice(0, 3).join('\n');
@@ -646,7 +647,7 @@ export default function DayRowTable({
           {(() => {
             if (!sportSummaries[3]?.mainWork) return '—';
             const tempDiv = document.createElement('div');
-            tempDiv.innerHTML = sportSummaries[3].mainWork;
+            tempDiv.innerHTML = sanitizeUserHtml(sportSummaries[3].mainWork);
             const plainText = (tempDiv.textContent || tempDiv.innerText || '').trim();
             const lines = plainText.split('\n');
             const firstThreeLines = lines.slice(0, 3).join('\n');
@@ -910,7 +911,7 @@ export default function DayRowTable({
                     : clickedMoveframe.description;
                   
                   return content ? (
-                    <div dangerouslySetInnerHTML={{ __html: content }} />
+                    <div dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(content) }} />
                   ) : (
                     'No description'
                   );

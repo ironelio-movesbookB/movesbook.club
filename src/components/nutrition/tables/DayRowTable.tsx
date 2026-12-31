@@ -1,5 +1,6 @@
 'use client';
 
+import { sanitizeUserHtml } from '@/utils/sanitizeUserHtml';
 import React from 'react';
 import Image from 'next/image';
 import ReactDOM from 'react-dom';
@@ -575,7 +576,7 @@ export default function DayRowTable({
                     : clickedNutritionFood.description;
                   
                   return content ? (
-                    <div dangerouslySetInnerHTML={{ __html: content }} />
+                    <div dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(content) }} />
                   ) : (
                     'No description'
                   );

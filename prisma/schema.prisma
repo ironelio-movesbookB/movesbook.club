@@ -224,6 +224,11 @@ model OgpArticle {
   visibilityLanguages   String?   @db.Text // JSON array of language codes e.g. ["en","de"]
   visibilitySports      String?   @db.Text // JSON array of SportType e.g. ["RUN","SWIM"]
   inGlobalNews          Boolean   @default(false) // Super admin: shown in Global News merged feed
+  /// "Share in Movesbook for all": null | pending | removed (Movesbook content, restorable) | blocked (user content, final)
+  globalShareStatus     String?
+  /// User who asked to share it in Movesbook (null = put in Global directly by the Super Admin)
+  globalSharedById      String?
+  globalSharedAt        DateTime?
   isFeatured            Boolean   @default(false) // Super admin: promoted to featured News Card (hero)
   displayInEvidence     Boolean   @default(true) // Super admin: show/hide in featured News Card when isFeatured
   /// Times this OGP News was opened. Used for News Headlines / Top Stories ranking.
@@ -238,6 +243,7 @@ model OgpArticle {
   @@index([userId, topic])
   @@index([deletedAt])
   @@index([viewCount])
+  @@index([globalShareStatus])
   @@map("ogp_articles")
 }
 
@@ -276,6 +282,11 @@ model OgpNewsGroup {
   audienceMode          String    @default("me-and-club-members")
   /// Super admin: group included in Global News merged feed (legacy column kept for existing DBs).
   inGlobalNews          Boolean   @default(false)
+  /// "Share in Movesbook for all": null | pending | removed (Movesbook content, restorable) | blocked (user content, final)
+  globalShareStatus     String?
+  /// User who asked to share it in Movesbook (null = put in Global directly by the Super Admin)
+  globalSharedById      String?
+  globalSharedAt        DateTime?
   user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   items                 OgpNewsGroupItem[]
   likes                 OgpNewsGroupLike[]
@@ -287,6 +298,7 @@ model OgpNewsGroup {
   @@index([topic])
   @@index([deletedAt])
   @@index([inGlobalNews])
+  @@index([globalShareStatus])
   @@map("ogp_news_groups")
 }
 
@@ -418,6 +430,8 @@ model EventOgpArticle {
   eventDate             DateTime?
   /// Where the event takes place
   location              String?   @db.Text
+  /// Country of the event; users see Global events of their own country (null = all countries)
+  country               String?
   /// Sport of the event (Exercise Data Bank sport key, e.g. "RUN", "SWIM")
   eventSport            String?
   /// Type of sport event: Local | Regional | Inter-regional | National | Continental | Worldwide
@@ -437,8 +451,13 @@ model EventOgpArticle {
   visibilityCountries   String?   @db.Text
   visibilityLanguages   String?   @db.Text
   visibilitySports      String?   @db.Text
-  /// Super admin: shown in the Global Events feed
+  /// Shown in the Global Events feed (events created by Movesbook are put there automatically)
   inGlobalNews          Boolean   @default(false)
+  /// "Share on Movesbook": null | pending | removed (Movesbook content, restorable) | blocked (user content, final)
+  globalShareStatus     String?
+  /// User who asked to share it on Movesbook (null = put in Global directly by Movesbook)
+  globalSharedById      String?
+  globalSharedAt        DateTime?
   viewCount             Int       @default(0)
   user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   deletedBy             User?     @relation("EventOgpDeletedBy", fields: [deletedByUserId], references: [id], onDelete: SetNull)
@@ -450,6 +469,7 @@ model EventOgpArticle {
   @@index([userId, topic])
   @@index([deletedAt])
   @@index([inGlobalNews])
+  @@index([globalShareStatus])
   @@index([eventDate])
   @@map("event_ogp_articles")
 }
@@ -501,6 +521,11 @@ model EventOgpGroup {
   visibilitySports      String?   @db.Text
   /// Super admin: shown in the Global Events feed
   inGlobalNews          Boolean   @default(false)
+  /// "Share on Movesbook": null | pending | removed (Movesbook content, restorable) | blocked (user content, final)
+  globalShareStatus     String?
+  /// User who asked to share it on Movesbook (null = put in Global directly by Movesbook)
+  globalSharedById      String?
+  globalSharedAt        DateTime?
   user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   items                 EventOgpGroupItem[]
   likes                 EventOgpGroupLike[]
@@ -511,6 +536,7 @@ model EventOgpGroup {
   @@index([topic])
   @@index([deletedAt])
   @@index([inGlobalNews])
+  @@index([globalShareStatus])
   @@map("event_ogp_groups")
 }
 
@@ -802,8 +828,21 @@ model ExerciseOgpArticle {
   type                  String?
   /// "Single exercises" | "Playlist of exercises" (Add OGP exercise Typology).
   typology              String?
-  /// Optional main-area value (same list as Machines → Main area) from Add OGP exercise.
+  /// Type of equipment (EXERCISE_EQUIPMENT_TYPES); older rows may hold a muscle area.
   sportEquipment        String?
+  /// Video source: null / url = page in `url` | local = uploaded video | embed = iframe player
+  mediaType             String?
+  /// local: path of the uploaded video; embed: address of the iframe
+  videoUrl              String?   @db.Text
+  /// Title of the exercise in its main language (all languages: `translations`)
+  exerciseName          String?   @db.Text
+  /// JSON { [languageCode]: { title, description } }: texts in the 12 languages of Movesbook
+  translations          String?   @db.LongText
+  /// Start / end pictures animated by the "Pictures player"
+  startPicture          String?   @db.Text
+  endPicture            String?   @db.Text
+  /// "Info page" opened in a new tab
+  infoPageUrl           String?   @db.Text
   customDescription     String?   @db.Text
   topic                 String
   languageCode          String?
@@ -2054,6 +2093,10 @@ model ClubSharedOgpGroup {
   ogpNewsGroupId   String
   sharedById       String
   inClubGlobalNews Boolean      @default(false)
+  /// Shown in the club News / OGP News feed (independent from Club Global News).
+  inClubFeed        Boolean    @default(true)
+  /// Shared from Movesbook Global News: cannot be shared back in Movesbook.
+  fromMovesbookGlobal Boolean  @default(false)
   audienceMode     String       @default("me-and-club-members")
   createdAt        DateTime     @default(now())
   club             Club         @relation(fields: [clubId], references: [id], onDelete: Cascade)
@@ -2076,6 +2119,10 @@ model ClubSharedOgpArticle {
   sharedById        String
   /// Club admin: promoted into Club Global News merged feed for this club.
   inClubGlobalNews  Boolean    @default(false)
+  /// Shown in the club News / OGP News feed (independent from Club Global News).
+  inClubFeed        Boolean    @default(true)
+  /// Shared from Movesbook Global News: cannot be shared back in Movesbook.
+  fromMovesbookGlobal Boolean  @default(false)
   /// Club OGP News audience: only-me | me-and-club-members | me-club-members-and-filters
   audienceMode      String     @default("me-and-club-members")
   createdAt         DateTime   @default(now())
@@ -2099,6 +2146,10 @@ model ClubSharedNews {
   sharedById       String
   /// Club admin: promoted into Club Global News merged feed for this club.
   inClubGlobalNews Boolean  @default(false)
+  /// Shown in the club News / OGP News feed (independent from Club Global News).
+  inClubFeed        Boolean    @default(true)
+  /// Shared from Movesbook Global News: cannot be shared back in Movesbook.
+  fromMovesbookGlobal Boolean  @default(false)
   /// Club News audience: only-me | me-and-club-members | me-club-members-and-filters
   audienceMode      String   @default("me-and-club-members")
   createdAt         DateTime @default(now())
@@ -3765,6 +3816,11 @@ model News {
   writerVerified                            Boolean               @default(false)
   showWriterImage                           Boolean               @default(false) // Show writer profile image on detail page
   inGlobalNews                              Boolean               @default(false) // Super admin: shown in Global News merged feed
+  /// "Share in Movesbook for all": null | pending | removed (Movesbook content, restorable) | blocked (user content, final)
+  globalShareStatus     String?
+  /// User who asked to share it in Movesbook (null = put in Global directly by the Super Admin)
+  globalSharedById      String?
+  globalSharedAt        DateTime?
   createdAt                                DateTime              @default(now())
   updatedAt                                DateTime              @updatedAt
 
@@ -3782,6 +3838,7 @@ model News {
   @@index([userId])
   @@index([date])
   @@index([createdAt])
+  @@index([globalShareStatus])
   @@map("news")
 }
 

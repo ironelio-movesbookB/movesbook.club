@@ -2,7 +2,7 @@
 
 import { useState, useMemo, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import Image from 'next/image';
-import { Search, ArrowDownAZ, Clock, Plus, Pencil, Eye, EyeOff, Link, User, Settings, Trash2, X, Tag, ThumbsUp, Share2, List, Music2, Disc3, Heart, Globe, Megaphone, ImagePlus, Library, RotateCcw, type LucideIcon } from 'lucide-react';
+import { Search, ArrowDownAZ, Clock, Plus, Pencil, Eye, EyeOff, Link, User, Settings, PlayCircle, Trash2, X, Tag, ThumbsUp, Share2, List, Music2, Disc3, Heart, Globe, Megaphone, ImagePlus, Library, RotateCcw, type LucideIcon } from 'lucide-react';
 import { isClubAccountUserType } from '@/utils/dashboardRouting';
 import type { OGPData } from './OGPForm';
 import type { NewsTopic } from './NewsTopicBar';
@@ -12,7 +12,14 @@ import {
   ALL_MUSICAL_GENRES,
   MUSICAL_GENRES,
 } from '@/constants/musicGenres.constants';
-import { isExerciseOgpPlaylistTypology } from '@/constants/exerciseLibrary.constants';
+import {
+  EXERCISE_EQUIPMENT_TYPES,
+  isExerciseOgpPlaylistTypology,
+} from '@/constants/exerciseLibrary.constants';
+import ExerciseOgpPreviewModal from '@/components/exercises/ExerciseOgpPreviewModal';
+import { equipmentLabel } from '@/constants/exerciseEquipmentLabels';
+import type { ExerciseMediaDetails } from '@/lib/exercises/exerciseMedia';
+import { pickExerciseText } from '@/lib/exercises/exerciseTexts';
 import NewsSettingModal, { type OgpVisibilitySettings, defaultSettings } from './NewsSettingModal';
 import OgpShareModal from './OgpShareModal';
 import CreateOgpNewsGroupModal from './CreateOgpNewsGroupModal';
@@ -24,7 +31,15 @@ import OgpRichDescription, {
   ogpDescriptionPlainText,
 } from '@/components/shared/OgpRichDescription';
 import { ShareInMyClubsButtonIfClub } from '@/components/club/ShareInMyClubsButton';
-import ClubGlobalNewsToggleButton from '@/components/club/ClubGlobalNewsToggleButton';
+import type { ClubShareChange } from '@/components/club/ShareInMyClubsModal';
+import MovesbookShareButton from '@/components/club/MovesbookShareButton';
+import { backdropClose } from '@/lib/ui/backdropClose';
+import {
+  getGlobalGlobeLook,
+  GLOBAL_GLOBE_CARD_CLASS,
+  type MovesbookShareFields,
+  type MovesbookSharePatch,
+} from '@/lib/news/movesbookShare';
 import RichTextEditor from '@/components/settings/RichTextEditor';
 import FeaturedNewsCard from './FeaturedNewsCard';
 import NewsHeadlinesPanel from './NewsHeadlinesPanel';
@@ -96,7 +111,7 @@ function musicRegistrationTypeHeader(registrationType: string | null | undefined
   return null;
 }
 
-export type ArticlePasted = OGPData & {
+export type ArticlePasted = OGPData & MovesbookShareFields & {
   customDescription?: string;
   id: string;
   userId?: string;
@@ -125,14 +140,16 @@ export type ArticlePasted = OGPData & {
   registrationType?: string | null;
   /** Exercise OGP: "Single exercises" | "Playlist of exercises". */
   typology?: string | null;
-  /** Exercise OGP: optional main-area value (same list as Machines → Main area). */
+  /** Exercise OGP: type of equipment. */
   sportEquipment?: string | null;
+  /** Exercise OGP: video source, pictures, info page. */
+  exercise?: ExerciseMediaDetails | null;
   /** True when the creator saved this entry with "Put in my favourites" checked. */
   isFavourite?: boolean;
   /** When true, this card represents an OGP News group (preview = first member). */
   isOgpGroup?: boolean;
-  /** Super admin: included in the Global News merged feed. */
-  inGlobalNews?: boolean;
+  /** Club OGP News: false = shared only in Club Global News, not in the club's OGP News. */
+  inClubFeed?: boolean;
   /** Club admin creator: shared into the Movesbook exercise library. */
   sharedInMovesbookLibrary?: boolean;
   /** Super admin: promoted to the featured News Card (hero). */
@@ -162,8 +179,21 @@ export type ArticlePasted = OGPData & {
   event?: EventDetails | null;
 };
 
+/** Texts of an exercise in the given language (title and description of the post when not written). */
+function exerciseCardTexts(a: ArticlePasted, language: string): { title: string; description?: string } {
+  return {
+    title: pickExerciseText(a.exercise?.translations, 'title', language)?.text ?? (a.title || a.url),
+    description: pickExerciseText(a.exercise?.translations, 'description', language)?.text ?? a.customDescription,
+  };
+}
+
+/** Exercise with an uploaded / embedded video: it plays in the panel instead of opening a page. */
+function playsInPanel(a: ArticlePasted): boolean {
+  return a.exercise?.mediaType === 'local' || a.exercise?.mediaType === 'embed';
+}
+
 /** API/list shape for a saved OGP News group. */
-export type OgpNewsGroupCard = {
+export type OgpNewsGroupCard = MovesbookShareFields & {
   id: string;
   name: string;
   topic: string;
@@ -201,8 +231,8 @@ export type OgpNewsGroupCard = {
   sharedClubIds?: string[];
   /** Club admin: promoted into this club's Club Global News feed. */
   inClubGlobalNews?: boolean;
-  /** Super admin: included in the Global News merged feed. */
-  inGlobalNews?: boolean;
+  /** Club OGP News: false = shared only in Club Global News, not in the club's OGP News. */
+  inClubFeed?: boolean;
   sharedClubId?: string | null;
   sharedClubUsername?: string | null;
   isFromOtherClub?: boolean;
@@ -247,7 +277,7 @@ function hasAnyVisibilitySettings(a: ArticlePasted): boolean {
   return hasSelections || hasDuration;
 }
 
-function getExpiresAtMs(a: ArticlePasted): number | null {
+function getExpiresAtMs(a: Pick<ArticlePasted, 'visibility'>): number | null {
   const exp = a.visibility?.expiresAt;
   if (exp == null || String(exp).trim() === '') return null;
   try {
@@ -259,7 +289,7 @@ function getExpiresAtMs(a: ArticlePasted): number | null {
 }
 
 /** No Duration (= null/empty) means unlimited — not expired. */
-function isNotExpired(a: ArticlePasted): boolean {
+export function isNotExpired(a: Pick<ArticlePasted, 'visibility'>): boolean {
   const expMs = getExpiresAtMs(a);
   if (expMs == null) return true;
   return expMs >= Date.now();
@@ -274,9 +304,12 @@ function isPastExpired(a: ArticlePasted): boolean {
   return hasExpirationDateSet(a) && !isNotExpired(a);
 }
 
-/** Active for normal viewers: has News Settings, not deleted, and not past expiry (unlimited OK). */
-function isActiveForNormalUser(a: ArticlePasted): boolean {
-  return isNotExpired(a) && !a.deletedAt && hasAnyVisibilitySettings(a);
+/**
+ * Active for normal viewers: has News Settings, not deleted, and not past expiry (unlimited OK).
+ * Events need no settings: the API returns only the Global ones this user may see.
+ */
+function isActiveForNormalUser(a: ArticlePasted, isEvents: boolean): boolean {
+  return isNotExpired(a) && !a.deletedAt && (isEvents || hasAnyVisibilitySettings(a));
 }
 
 /** Simulated viewer profile for “visible by this user” preview (no creator bypass). */
@@ -337,7 +370,11 @@ function groupToFeedItem(g: OgpNewsGroupCard): ArticlePasted {
     clubAudienceMode: g.clubAudienceMode ?? null,
     sharedClubIds: g.sharedClubIds,
     inClubGlobalNews: g.inClubGlobalNews === true,
+    inClubFeed: g.inClubFeed,
     inGlobalNews: g.inGlobalNews === true,
+    globalShareStatus: g.globalShareStatus ?? null,
+    globalSharedById: g.globalSharedById ?? null,
+    fromMovesbookGlobal: g.fromMovesbookGlobal === true,
     sharedClubId: g.sharedClubId ?? null,
     sharedClubUsername: g.sharedClubUsername ?? null,
     isFromOtherClub: g.isFromOtherClub === true,
@@ -422,7 +459,14 @@ function formatDate(iso?: string) {
 /** Share/copy URL: group → public Movesbook group page; single → external OGP URL. */
 function getArticleShareUrl(a: ArticlePasted, kind: 'news' | 'music' = 'news'): string {
   if (a.isOgpGroup) return getOgpGroupShareUrl(a.id, undefined, kind);
-  return a.url || '';
+  const url = a.url || '';
+  // Uploaded exercise videos have a site path: other people need the full address.
+  return url.startsWith('/') && typeof window !== 'undefined' ? `${window.location.origin}${url}` : url;
+}
+
+/** URL shown as text when there is no description (never the file path of an uploaded video). */
+function urlAsText(a: ArticlePasted): string {
+  return a.url && a.url !== a.exercise?.videoUrl ? a.url : '';
 }
 
 /** Wraps case-insensitive matches of `query` in `text` with <mark>. */
@@ -532,8 +576,10 @@ interface NewsArticlesListProps {
   onToggleGlobalNews?: (id: string, inGlobalNews: boolean) => void | Promise<void>;
   /** Super admin “Put in Global” view: list only items in the global feed, as users get it. */
   globalNewsOnly?: boolean;
-  /** Without the toggle: show a read-only globe on items already in the global feed (e.g. club Events Archive). */
-  showGlobalNewsStatus?: boolean;
+  /** Super admin “OG News shared and pending Global” view: only items shared by users to approve. */
+  pendingGlobalOnly?: boolean;
+  /** Copy of the Remove confirmation, when the trash icon does not delete the item. */
+  removeConfirmCopy?: { title: string; message: string } | null;
   /** Club admin creator: toggle Share in Movesbook library on an OGP exercise. */
   onToggleSharedInMovesbookLibrary?: (
     id: string,
@@ -546,12 +592,13 @@ interface NewsArticlesListProps {
     id: string,
     patch: { isFeatured?: boolean; displayInEvidence?: boolean },
   ) => void | Promise<void>;
-  /** Club admin: show "Share in Club Global News" globe on OGP cards. */
-  showClubGlobalNewsButton?: boolean;
-  /** Club id used when toggling Club Global News. */
-  clubGlobalNewsClubId?: string | null;
-  /** Called after Club Global News toggle succeeds. */
-  onToggleClubGlobalNews?: (id: string, inClubGlobalNews: boolean) => void;
+  /** Club whose shared OGP News are listed (club OGP News); enables its audience settings. */
+  sharedFeedClubId?: string | null;
+  /** Club admin: show the "Shared in Global News" filter (items shared in Club Global News). */
+  showClubGlobalNewsFilter?: boolean;
+  /** Show "Share in Movesbook for all" on every OGP News, or only on the user's own ones. */
+  movesbookShareFor?: 'all' | 'own' | null;
+  onMovesbookShareChange?: (id: string, patch: MovesbookSharePatch) => void;
   /** Club admin: show "Share in My Clubs" on OGP News cards. */
   showShareInMyClubsButton?: boolean;
   /** Current user type (for club share button). */
@@ -560,6 +607,11 @@ interface NewsArticlesListProps {
   clubAdminUsername?: string | null;
   /** Called after share/unshare to update local sharedClubIds on an article. */
   onArticleSharedClubIdsChange?: (articleId: string, clubIds: string[]) => void;
+  /** Changes made in Share in My Clubs, by club id (called when the dialog closes). */
+  onArticleClubShareChanges?: (
+    articleId: string,
+    changes: Record<string, ClubShareChange>,
+  ) => void;
   /** Called after Club OGP audience mode is saved. */
   onArticleClubAudienceModeChange?: (
     articleId: string,
@@ -569,6 +621,8 @@ interface NewsArticlesListProps {
   hideOgpGroups?: boolean;
   /** Normal user / club member: checkbox reads "Show deleted by me" (own deleted only). */
   showDeletedByMeLabel?: boolean;
+  /** Hide the "Show deleted" checkbox (club Events Archive: users never see deleted events). */
+  hideDeletedFilter?: boolean;
   /**
    * Club OGP News: checkbox to show/hide Club Global News shares and OGPs
    * shared into the admin's other clubs (not the current one).
@@ -588,6 +642,8 @@ interface NewsArticlesListProps {
    * “Visible by user” is active. Ignored when unset.
    */
   ogpAudienceScope?: OgpAudienceScope;
+  /** OGP Exercises: language in which the exercise panel shows the name of the exercise. */
+  displayLanguage?: string;
 }
 
 export default function NewsArticlesList({
@@ -627,43 +683,51 @@ export default function NewsArticlesList({
   showGlobalNewsButton = false,
   onToggleGlobalNews,
   globalNewsOnly = false,
-  showGlobalNewsStatus = false,
+  pendingGlobalOnly = false,
+  removeConfirmCopy = null,
   onToggleSharedInMovesbookLibrary,
   showFeaturedControls = false,
   onToggleOgpFeatured,
-  showClubGlobalNewsButton = false,
-  clubGlobalNewsClubId = null,
-  onToggleClubGlobalNews,
+  sharedFeedClubId = null,
+  showClubGlobalNewsFilter = false,
+  movesbookShareFor = null,
+  onMovesbookShareChange,
   showShareInMyClubsButton = false,
   currentUserType = null,
   clubAdminUsername = null,
   onArticleSharedClubIdsChange,
+  onArticleClubShareChanges,
   onArticleClubAudienceModeChange,
   hideOgpGroups = false,
   showDeletedByMeLabel = false,
+  hideDeletedFilter = false,
   enableClubGlobalAndOtherClubsToggle = false,
   hideVisibleByThisUserControl = false,
   onVisibleByThisUserActiveChange,
   onRegisterVisibleByThisUserToggle,
   ogpAudienceScope,
+  displayLanguage,
 }: NewsArticlesListProps) {
-  const { t } = useLanguage();
+  const { t, currentLanguage } = useLanguage();
   /** Personal profile language (site language as fallback) — limits the language filter. */
   const profileLanguage = useProfileLanguage();
   const isMusic = apiBase === '/api/music';
   const isExercise = apiBase === '/api/exercises';
+  const cardTexts = (a: ArticlePasted) => exerciseCardTexts(a, displayLanguage || currentLanguage);
   const isEvents = apiBase === EVENTS_API_BASE;
   /**
-   * Music / Events / OGP News: the pencil opens the parent's full edit form
+   * Music / Events / Exercises / OGP News: the pencil opens the parent's full edit form
    * (when the parent passes `onEditPasted`; otherwise the Change topic modal).
    */
-  const usesFullEdit = isMusic || isEvents || apiBase === '/api/news';
+  const usesFullEdit = isMusic || isEvents || isExercise || apiBase === '/api/news';
   const fullEditTitle = isEvents
     ? 'Edit event (creator only)'
     : isMusic
       ? 'Edit music (creator only)'
-      : 'Edit article (creator only)';
-  const fullEditAriaLabel = isEvents ? 'Edit event' : isMusic ? 'Edit music' : 'Edit article';
+      : isExercise
+        ? 'Edit exercise (creator only)'
+        : 'Edit article (creator only)';
+  const fullEditAriaLabel = isEvents ? 'Edit event' : isMusic ? 'Edit music' : isExercise ? 'Edit exercise' : 'Edit article';
   const ogpLabel = isMusic ? 'OGP Music' : isExercise ? 'OGP Exercises' : isEvents ? 'Events' : 'OGP News';
   const singleLabel = isMusic ? 'Single Music' : isExercise ? 'Single Exercise' : isEvents ? 'Single Events' : 'Single News';
   const groupsLabel = isMusic ? 'Music Folders' : isExercise ? 'Groups of Exercises' : isEvents ? 'Groups of Events' : 'Groups of News';
@@ -803,6 +867,8 @@ export default function NewsArticlesList({
   const selectedMusicalGenre = activeMusicalGenre ?? ALL_MUSICAL_GENRES;
   const [selectedSport, setSelectedSport] = useState('');
   const [selectedLanguage, setSelectedLanguage] = useState('');
+  /** OGP Exercises: type of equipment (red toolbar). */
+  const [selectedEquipment, setSelectedEquipment] = useState('');
   /** Clear a language choice that is no longer offered (e.g. profile language changed). */
   useEffect(() => {
     if (selectedLanguage && !sortedLanguages.some((l) => l.code === selectedLanguage)) {
@@ -1254,7 +1320,7 @@ export default function NewsArticlesList({
     }
     // Only reset library nav when the selected topic changes, not when topic lists refresh.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- topicNames*/userInsertedTopics used as snapshot for the new activeTopic
-  }, [activeTopic, activeMusicalGenre, isMusic, globalNewsOnly]);
+  }, [activeTopic, activeMusicalGenre, isMusic, globalNewsOnly, pendingGlobalOnly]);
 
   /** Keep group session in sync when groups are refreshed from the API. */
   useEffect(() => {
@@ -1333,6 +1399,7 @@ export default function NewsArticlesList({
       base = pasted.filter((a) => (a.topic ?? 'News') === activeTopic);
     }
     if (globalNewsOnly) base = base.filter((a) => a.inGlobalNews === true);
+    if (pendingGlobalOnly) base = base.filter((a) => a.globalShareStatus === 'pending');
 
     const isAllOrDefaultTopic =
       !activeTopic ||
@@ -1353,6 +1420,9 @@ export default function NewsArticlesList({
         return a.createdBySuperAdmin === true || a.inGlobalNews === true;
       });
     }
+
+    // Events: the API already returns only the user's own events and the Global ones they may see.
+    if (isEvents && !adminContext) return base;
 
     // In "All" and 7 default topics:
     // - For the current creator (canEditAsCreator): always show all their own OGPs (including expired / no settings / deleted).
@@ -1379,9 +1449,11 @@ export default function NewsArticlesList({
     canDeleteOgp,
     isSuperAdmin,
     isExercise,
+    isEvents,
     viewerScopedOgpList,
     canEditAsCreator,
     globalNewsOnly,
+    pendingGlobalOnly,
   ]);
 
   /**
@@ -1466,14 +1538,14 @@ export default function NewsArticlesList({
     const applyArticleFilters = (source: ArticlePasted[]) => {
       let list = source;
       // When "Club Global & other clubs" is off, hide other clubs' OGPs only.
-      // Do NOT hide this club's own items that were also promoted to Club Global News
-      // (inClubGlobalNews) — they must stay in their topic/list position.
+      // Do NOT hide this club's own items that are also in Club Global News (inClubGlobalNews) —
+      // they must stay in their topic/list position; only-Global ones (inClubFeed false) are hidden.
       if (
         enableClubGlobalAndOtherClubsToggle &&
         !showClubGlobalAndOtherClubs &&
         postedByFilter !== 'clubGlobalNews'
       ) {
-        list = list.filter((a) => a.isFromOtherClub !== true);
+        list = list.filter((a) => a.isFromOtherClub !== true && a.inClubFeed !== false);
       }
       if (postedByFilter === 'me' && canFilterByMyOgNews) {
         list = list.filter(canEditAsCreator);
@@ -1510,7 +1582,7 @@ export default function NewsArticlesList({
               (showExpired && isPastExpired(a) && !a.deletedAt) ||
               (showDeletedTemporarily && !!a.deletedAt)
           );
-        } else if (globalNewsOnly) {
+        } else if (globalNewsOnly || pendingGlobalOnly) {
           // Users never get deleted items in the global feed.
           list = list.filter((a) => !a.deletedAt);
         }
@@ -1524,7 +1596,7 @@ export default function NewsArticlesList({
             }
             return true;
           }
-          const isActive = isActiveForNormalUser(a);
+          const isActive = isActiveForNormalUser(a, isEvents);
           const includeExpired = showExpired && isPastExpired(a) && !a.deletedAt;
           const includeDeleted =
             showDeletedTemporarily && !!a.deletedAt && !showDeletedByMeLabel;
@@ -1543,6 +1615,9 @@ export default function NewsArticlesList({
         // Music may list several languages ("en,it") — match any of them.
         list = list.filter((a) => languageCodesInclude(a.languageCode, selectedLanguage));
       }
+      if (isExercise && selectedEquipment) {
+        list = list.filter((a) => a.sportEquipment === selectedEquipment);
+      }
       if (simulationViewer) {
         list = list.filter((a) => isVisibleToSimulatedViewer(a, simulationViewer));
       }
@@ -1558,6 +1633,12 @@ export default function NewsArticlesList({
         list = list.filter(
           (a) =>
             (a.title || '').toLowerCase().includes(q) ||
+            (a.exercise?.exerciseName || '').toLowerCase().includes(q) ||
+            Object.values(a.exercise?.translations ?? {}).some(
+              (text) =>
+                text.title.toLowerCase().includes(q) ||
+                ogpDescriptionPlainText(text.description).toLowerCase().includes(q)
+            ) ||
             ogpDescriptionPlainText(null, a.description).toLowerCase().includes(q) ||
             (a.url || '').toLowerCase().includes(q) ||
             ogpDescriptionPlainText(a.customDescription).toLowerCase().includes(q) ||
@@ -1663,14 +1744,22 @@ export default function NewsArticlesList({
       if (isMusic && activeMusicalGenre != null && activeMusicalGenre.trim() !== '') {
         groups = groups.filter((a) => (a.genre ?? '').trim() === activeMusicalGenre.trim());
       }
+      if (isExercise && selectedEquipment) {
+        // A group is shown when at least one of its exercises uses the selected equipment.
+        const matching = new Set(
+          pasted.filter((a) => a.sportEquipment === selectedEquipment).map((a) => a.id)
+        );
+        groups = groups.filter((a) => a.memberIds?.some((id) => matching.has(id)));
+      }
       if (globalNewsOnly) groups = groups.filter((a) => a.inGlobalNews === true);
+      if (pendingGlobalOnly) groups = groups.filter((a) => a.globalShareStatus === 'pending');
       if (
         enableClubGlobalAndOtherClubsToggle &&
         !showClubGlobalAndOtherClubs &&
         postedByFilter !== 'clubGlobalNews'
       ) {
         // Same as articles: other-club shares only; keep promoted Club Global items.
-        groups = groups.filter((a) => a.isFromOtherClub !== true);
+        groups = groups.filter((a) => a.isFromOtherClub !== true && a.inClubFeed !== false);
       }
       if (postedByFilter === 'me' && canFilterByMyOgNews) {
         groups = groups.filter(canEditAsCreator);
@@ -1714,7 +1803,7 @@ export default function NewsArticlesList({
             }
             return true;
           }
-          const isActive = isActiveForNormalUser(a);
+          const isActive = isActiveForNormalUser(a, isEvents);
           const includeExpired = showExpired && isPastExpired(a) && !a.deletedAt;
           const includeDeleted =
             showDeletedTemporarily && !!a.deletedAt && !showDeletedByMeLabel;
@@ -1744,9 +1833,11 @@ export default function NewsArticlesList({
     byTopic,
     pasted,
     ogpNewsGroups,
+    isEvents,
     search,
     selectedSport,
     selectedLanguage,
+    selectedEquipment,
     postedByFilter,
     currentUserCountry,
     excludeExpiredAndDeleted,
@@ -1780,6 +1871,7 @@ export default function NewsArticlesList({
     ogpAudienceScope,
     isVisibleByThisUserActive,
     globalNewsOnly,
+    pendingGlobalOnly,
   ]);
 
   const sorted = useMemo(() => {
@@ -1787,7 +1879,7 @@ export default function NewsArticlesList({
     const label = (a: ArticlePasted) =>
       a.isOgpGroup
         ? a.groupName || a.title || a.url || ''
-        : a.title || a.url || '';
+        : exerciseCardTexts(a, displayLanguage || currentLanguage).title || '';
 
     list.sort((a, b) => {
       // Groups of News always before single NEWS.
@@ -1822,7 +1914,7 @@ export default function NewsArticlesList({
       return alpha;
     });
     return list;
-  }, [filtered, sortOrder, showOnlyLiked, likesMap, showExpired]);
+  }, [filtered, sortOrder, showOnlyLiked, likesMap, showExpired, displayLanguage, currentLanguage]);
 
   const featuredArticles = useMemo(() => {
     if (!isNewsOgp || viewingOgpGroup || isAddingToGroup) return [];
@@ -2098,6 +2190,59 @@ export default function NewsArticlesList({
     typeof window !== 'undefined' &&
     !!(adminContext ? localStorage.getItem('adminToken') : localStorage.getItem('token'));
 
+  /** Share in My Clubs + Share in Movesbook for all. */
+  const renderUserShareButtons = useCallback(
+    (a: ArticlePasted) => {
+      if (isMusic || isExercise) return null;
+      const clubShareKind = a.isOgpGroup ? 'ogp-group' : 'ogp';
+      const movesbookShareKind = isEvents ? (a.isOgpGroup ? 'event-group' : 'event') : clubShareKind;
+      return (
+        <>
+          {showShareInMyClubsButton ? (
+            <ShareInMyClubsButtonIfClub
+              userType={currentUserType}
+              kind={clubShareKind}
+              itemId={a.id}
+              itemTitle={
+                a.isOgpGroup
+                  ? (a.groupName ?? a.title ?? null)
+                  : (a.title ?? a.customDescription ?? null)
+              }
+              adminUsername={clubAdminUsername ?? undefined}
+              sharedClubIds={a.sharedClubIds}
+              onSharedChange={(clubIds) => onArticleSharedClubIdsChange?.(a.id, clubIds)}
+              onShareChanges={(changes) => onArticleClubShareChanges?.(a.id, changes)}
+            />
+          ) : null}
+          {movesbookShareFor === 'all' || (movesbookShareFor === 'own' && canEditAsCreator(a)) ? (
+            <MovesbookShareButton
+              kind={movesbookShareKind}
+              itemId={a.id}
+              item={a}
+              authorId={a.userId}
+              viewerId={currentUserId}
+              onChanged={(patch) => onMovesbookShareChange?.(a.id, patch)}
+            />
+          ) : null}
+        </>
+      );
+    },
+    [
+      isMusic,
+      isExercise,
+      isEvents,
+      showShareInMyClubsButton,
+      currentUserType,
+      clubAdminUsername,
+      onArticleSharedClubIdsChange,
+      onArticleClubShareChanges,
+      movesbookShareFor,
+      canEditAsCreator,
+      currentUserId,
+      onMovesbookShareChange,
+    ],
+  );
+
   const renderArticleActions = useCallback(
     (a: ArticlePasted, opts?: { dense?: boolean; singleRow?: boolean }) => {
       const canEdit = canEditAsCreator(a);
@@ -2116,7 +2261,6 @@ export default function NewsArticlesList({
           }
           globalNewsLoading={globalNewsLoadingId === a.id}
           onToggleGlobalNews={() => void handleGlobalNewsToggle(a.id, a.inGlobalNews === true)}
-          showGlobalNewsStatus={showGlobalNewsStatus}
           globalFeedLabel={globalFeedLabel}
           showShareInMovesbookLibraryButton={canShareInMovesbookLibrary(a)}
           shareInMovesbookLibraryLoading={sharedLibraryLoadingId === a.id}
@@ -2126,37 +2270,7 @@ export default function NewsArticlesList({
               a.sharedInMovesbookLibrary === true,
             )
           }
-          extraSocialButtons={
-            <>
-              {showShareInMyClubsButton && !isMusic && !isExercise ? (
-                <ShareInMyClubsButtonIfClub
-                  userType={currentUserType}
-                  kind={a.isOgpGroup ? 'ogp-group' : 'ogp'}
-                  itemId={a.id}
-                  itemTitle={
-                    a.isOgpGroup
-                      ? (a.groupName ?? a.title ?? null)
-                      : (a.title ?? a.customDescription ?? null)
-                  }
-                  adminUsername={clubAdminUsername ?? undefined}
-                  sharedClubIds={a.sharedClubIds}
-                  onSharedChange={(clubIds) => onArticleSharedClubIdsChange?.(a.id, clubIds)}
-                />
-              ) : null}
-              {showClubGlobalNewsButton &&
-              clubGlobalNewsClubId &&
-              !isMusic &&
-              !isExercise ? (
-                <ClubGlobalNewsToggleButton
-                  kind={a.isOgpGroup ? 'ogp-group' : 'ogp'}
-                  itemId={a.id}
-                  clubId={clubGlobalNewsClubId}
-                  inClubGlobalNews={a.inClubGlobalNews === true}
-                  onToggled={(next) => onToggleClubGlobalNews?.(a.id, next)}
-                />
-              ) : null}
-            </>
-          }
+          extraSocialButtons={renderUserShareButtons(a)}
           canEditAsCreator={canEdit}
           canManage={canManage}
           readOnly={superAdminReadOnlyOgpActions}
@@ -2223,22 +2337,14 @@ export default function NewsArticlesList({
       handleLikeClick,
       getHeadlineViewCount,
       showGlobalNewsButton,
-      showGlobalNewsStatus,
       isMusic,
-      isExercise,
       onToggleGlobalNews,
       globalNewsLoadingId,
       handleGlobalNewsToggle,
       canShareInMovesbookLibrary,
       sharedLibraryLoadingId,
       handleSharedInMovesbookLibraryToggle,
-      showShareInMyClubsButton,
-      currentUserType,
-      clubAdminUsername,
-      onArticleSharedClubIdsChange,
-      showClubGlobalNewsButton,
-      clubGlobalNewsClubId,
-      onToggleClubGlobalNews,
+      renderUserShareButtons,
       superAdminReadOnlyOgpActions,
       expandedArticleIds,
       toggleArticleExpanded,
@@ -2339,6 +2445,24 @@ export default function NewsArticlesList({
               </option>
             ))}
           </select>
+          {isExercise && (
+            <select
+              value={selectedEquipment}
+              onChange={(e) => {
+                setSelectedEquipment(e.target.value);
+                setCurrentPage(1);
+              }}
+              className="px-3 py-1.5 bg-white text-gray-800 rounded text-sm border border-gray-300"
+              aria-label="Type of equipments"
+            >
+              <option value="">Type of equipments</option>
+              {EXERCISE_EQUIPMENT_TYPES.map((equipment) => (
+                <option key={equipment} value={equipment}>
+                  {equipmentLabel(equipment, currentLanguage)}
+                </option>
+              ))}
+            </select>
+          )}
           <button
             type="button"
             onClick={() => setCurrentPage(1)}
@@ -2917,7 +3041,7 @@ export default function NewsArticlesList({
                 </span>
               </label>
             )}
-            {!hidePosterFiltersWhenVisibleByUser && showClubGlobalNewsButton && clubGlobalNewsClubId ? (
+            {!hidePosterFiltersWhenVisibleByUser && showClubGlobalNewsFilter && sharedFeedClubId ? (
               <label className="flex items-center gap-2 cursor-pointer select-none">
                 <input
                   type="radio"
@@ -3035,6 +3159,7 @@ export default function NewsArticlesList({
                 {isSuperAdmin ? 'Show expired' : 'Show also expired'}
               </span>
             </label>
+            {!hideDeletedFilter && (
             <label className="flex items-center gap-2 cursor-pointer select-none">
               <input
                 type="checkbox"
@@ -3050,6 +3175,7 @@ export default function NewsArticlesList({
                 {deletedFilterLabel}
               </span>
             </label>
+            )}
             {isNewsOgp && (
               <>
                 <label className="flex items-center gap-2 cursor-pointer select-none">
@@ -3172,7 +3298,9 @@ export default function NewsArticlesList({
                 : viewingOgpGroup
                 ? `No ${ogpLabel} in group "${viewingOgpGroup.name}".`
                 : globalNewsOnly
-                ? 'No OGP News put in Global here. Use the globe icon on a news item to add it.'
+                ? `No ${ogpLabel} put in Global here. Use the globe icon on an item to add it.`
+                : pendingGlobalOnly
+                ? `No ${ogpLabel} shared by the users waiting for Global here.`
                 : activeTopic === ALL_TOPICS
                 ? t('news_no_articles_all')
                 : activeTopic === ALL_USER_SECTORS
@@ -3301,6 +3429,33 @@ export default function NewsArticlesList({
                           className={`h-28 w-full rounded ${a.deletedAt ? 'opacity-75' : ''}`}
                         />
                       </a>
+                    ) : playsInPanel(a) ? (
+                      <button
+                        type="button"
+                        className="block w-full flex-shrink-0 pointer-events-auto rounded mb-2 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:ring-inset"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleRecordOgpView(a.id);
+                          setPreviewArticleId(a.id);
+                        }}
+                        aria-label={`Play video: ${a.title || a.url}`}
+                      >
+                        <span
+                          className={`relative block w-full rounded overflow-hidden bg-gray-800 ${exerciseOgpImageHeightClass(cardsPerRow)} ${a.deletedAt ? 'opacity-75' : ''}`}
+                        >
+                          {a.image ? (
+                            <Image
+                              src={a.image}
+                              alt=""
+                              fill
+                              className="object-cover"
+                              sizes={exerciseOgpImageSizes(cardsPerRow)}
+                              unoptimized
+                            />
+                          ) : null}
+                          <PlayCircle className="absolute inset-0 m-auto h-9 w-9 text-white/90 drop-shadow" aria-hidden />
+                        </span>
+                      </button>
                     ) : a.image && (
                       a.isOgpGroup ? (
                         <button
@@ -3435,8 +3590,8 @@ export default function NewsArticlesList({
                     >
                       <h4 className={`font-medium text-sm line-clamp-2 ${a.deletedAt ? 'text-gray-600' : 'text-gray-900'} group-hover/text:underline`}>
                         {highlightMatches && search.trim()
-                          ? highlightText(a.title || a.url, search)
-                          : a.title || a.url}
+                          ? highlightText(cardTexts(a).title, search)
+                          : cardTexts(a).title}
                       </h4>
                       {a.artist ? (
                         <p className="text-xs text-gray-500 mt-0.5 truncate" title={a.artist}>
@@ -3468,9 +3623,9 @@ export default function NewsArticlesList({
                         {highlightMatches && search.trim()
                           ? highlightText(
                               ogpDescriptionPlainText(
-                                a.customDescription,
+                                cardTexts(a).description,
                                 a.description,
-                                a.url
+                                urlAsText(a)
                               ),
                               search
                             )
@@ -3478,15 +3633,15 @@ export default function NewsArticlesList({
                             ? (
                               <OgpRichDescription
                                 html={
-                                  a.customDescription || a.description || a.url || ''
+                                  cardTexts(a).description || a.description || urlAsText(a)
                                 }
                                 className="text-xs text-gray-600"
                               />
                               )
                             : ogpDescriptionPlainText(
-                                a.customDescription,
+                                cardTexts(a).description,
                                 a.description,
-                                a.url
+                                urlAsText(a)
                               )}
                       </div>
                     </button>
@@ -3619,64 +3774,22 @@ export default function NewsArticlesList({
                           }}
                           disabled={
                             superAdminReadOnlyOgpActions ||
-                            globalNewsLoadingId === a.id
+                            globalNewsLoadingId === a.id ||
+                            getGlobalGlobeLook(a, globalFeedLabel).disabled
                           }
-                          className={`inline-flex items-center justify-center rounded-md border px-2 py-1 transition-colors shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${
-                            a.inGlobalNews
-                              ? 'border-teal-500 bg-teal-50 text-teal-700 hover:bg-teal-100'
-                              : 'border-gray-200 bg-gray-50 text-gray-600 hover:bg-gray-100 hover:border-gray-300'
-                          }`}
-                          title={
-                            a.inGlobalNews
-                              ? `Shared in ${globalFeedLabel} (click to remove)`
-                              : `Share in ${globalFeedLabel}`
-                          }
-                          aria-label={
-                            a.inGlobalNews
-                              ? `Remove from ${globalFeedLabel}`
-                              : `Share in ${globalFeedLabel}`
-                          }
+                          className={`inline-flex items-center justify-center rounded-md border px-2 py-1 transition-colors shrink-0 disabled:cursor-not-allowed ${
+                            getGlobalGlobeLook(a, globalFeedLabel).disabled ? '' : 'disabled:opacity-50'
+                          } ${GLOBAL_GLOBE_CARD_CLASS[getGlobalGlobeLook(a, globalFeedLabel).tone]}`}
+                          title={getGlobalGlobeLook(a, globalFeedLabel).title}
+                          aria-label={getGlobalGlobeLook(a, globalFeedLabel).title}
                         >
                           <Globe className="w-3.5 h-3.5" />
+                          {isEvents && a.globalShareStatus === 'pending' ? (
+                            <span className="ml-1 whitespace-nowrap text-[11px] font-medium">Put in Global</span>
+                          ) : null}
                         </button>
-                      ) : showGlobalNewsStatus && a.inGlobalNews ? (
-                        <span
-                          className="inline-flex items-center justify-center rounded-md border border-teal-500 bg-teal-50 text-teal-700 px-2 py-1 shrink-0"
-                          title={`Shared in ${globalFeedLabel}`}
-                          aria-label={`Shared in ${globalFeedLabel}`}
-                        >
-                          <Globe className="w-3.5 h-3.5" />
-                        </span>
                       ) : null}
-                      {showShareInMyClubsButton && !isMusic && !isExercise ? (
-                        <ShareInMyClubsButtonIfClub
-                          userType={currentUserType}
-                          kind={a.isOgpGroup ? 'ogp-group' : 'ogp'}
-                          itemId={a.id}
-                          itemTitle={
-                            a.isOgpGroup
-                              ? (a.groupName ?? a.title ?? null)
-                              : (a.title ?? a.customDescription ?? null)
-                          }
-                          adminUsername={clubAdminUsername ?? undefined}
-                          sharedClubIds={a.sharedClubIds}
-                          onSharedChange={(clubIds) =>
-                            onArticleSharedClubIdsChange?.(a.id, clubIds)
-                          }
-                        />
-                      ) : null}
-                      {showClubGlobalNewsButton &&
-                      clubGlobalNewsClubId &&
-                      !isMusic &&
-                      !isExercise ? (
-                        <ClubGlobalNewsToggleButton
-                          kind={a.isOgpGroup ? 'ogp-group' : 'ogp'}
-                          itemId={a.id}
-                          clubId={clubGlobalNewsClubId}
-                          inClubGlobalNews={a.inClubGlobalNews === true}
-                          onToggled={(next) => onToggleClubGlobalNews?.(a.id, next)}
-                        />
-                      ) : null}
+                      {renderUserShareButtons(a)}
                       {a.isOgpGroup && (
                         <span
                           className="inline-flex items-center justify-center min-w-[1.5rem] h-7 px-1.5 rounded border border-gray-300 bg-white text-gray-800 text-sm font-semibold tabular-nums"
@@ -3950,7 +4063,7 @@ export default function NewsArticlesList({
               fromPasted?.clubAudienceMode ?? fromGroup?.clubAudienceMode ?? null;
             return {
               ...visibility,
-              ...(clubGlobalNewsClubId ? { clubAudienceMode } : {}),
+              ...(sharedFeedClubId ? { clubAudienceMode } : {}),
             };
           })()}
           onSave={async (settings) => {
@@ -3965,7 +4078,7 @@ export default function NewsArticlesList({
               }
             } else {
               onUpdatePastedSettings?.(settingsArticleId, settings);
-              if (clubGlobalNewsClubId && settings.clubAudienceMode) {
+              if (sharedFeedClubId && settings.clubAudienceMode) {
                 try {
                   const token = localStorage.getItem('token');
                   await fetch(
@@ -3977,7 +4090,7 @@ export default function NewsArticlesList({
                         'Content-Type': 'application/json',
                       },
                       body: JSON.stringify({
-                        clubId: clubGlobalNewsClubId,
+                        clubId: sharedFeedClubId,
                         audienceMode: settings.clubAudienceMode,
                       }),
                     },
@@ -3997,7 +4110,7 @@ export default function NewsArticlesList({
             const isGroup = ogpNewsGroups.some((g) => g.id === settingsArticleId);
             const cleared = {
               ...defaultSettings,
-              ...(clubGlobalNewsClubId
+              ...(sharedFeedClubId
                 ? { clubAudienceMode: 'me-and-club-members' as const }
                 : {}),
             };
@@ -4016,7 +4129,7 @@ export default function NewsArticlesList({
                     ? 'Event Setting'
                     : 'OGP News Setting'
           }
-          showClubAudienceRadios={Boolean(clubGlobalNewsClubId)}
+          showClubAudienceRadios={Boolean(sharedFeedClubId)}
         />
       )}
 
@@ -4084,7 +4197,7 @@ export default function NewsArticlesList({
       {creatorModalArticleId != null && (
         <div
           className="fixed inset-0 bg-black/50 flex items-center justify-center z-[60] p-4"
-          onClick={() => setCreatorModalArticleId(null)}
+          {...backdropClose(() => setCreatorModalArticleId(null))}
           role="dialog"
           aria-modal="true"
           aria-labelledby="creator-modal-title"
@@ -4194,10 +4307,24 @@ export default function NewsArticlesList({
             return g ? groupToFeedItem(g) : null;
           })();
         if (!article) return null;
+        if (isExercise && !article.isOgpGroup) {
+          return (
+            <ExerciseOgpPreviewModal
+              key={article.id}
+              item={article}
+              muscularArea={translateTopic(article.topic ?? '')}
+              date={formatDate(article.savedAt ?? new Date().toISOString())}
+              creatorUsername={previewCreatorUsername}
+              displayLanguage={displayLanguage || currentLanguage}
+              onClose={() => setPreviewArticleId(null)}
+              onOpenLink={() => void handleRecordOgpView(article.id)}
+            />
+          );
+        }
         return (
           <div
             className="fixed inset-0 bg-black/50 flex items-center justify-center z-[60] p-4"
-            onClick={() => setPreviewArticleId(null)}
+            {...backdropClose(() => setPreviewArticleId(null))}
             role="dialog"
             aria-modal="true"
             aria-labelledby="ogp-preview-modal-title"
@@ -4314,12 +4441,16 @@ export default function NewsArticlesList({
             onClick={(e) => e.stopPropagation()}
           >
             <h2 id="remove-confirm-modal-title" className="text-lg font-semibold text-gray-900 mb-3">
-              {ogpNewsGroups.some((g) => g.id === removeConfirmArticleId)
-                ? `Remove ${ogpLabel} group`
-                : 'Remove OGP'}
+              {removeConfirmCopy
+                ? removeConfirmCopy.title
+                : ogpNewsGroups.some((g) => g.id === removeConfirmArticleId)
+                  ? `Remove ${ogpLabel} group`
+                  : 'Remove OGP'}
             </h2>
             <p className="text-sm text-gray-600 mb-4">
-              {ogpNewsGroups.some((g) => g.id === removeConfirmArticleId)
+              {removeConfirmCopy
+                ? removeConfirmCopy.message
+                : ogpNewsGroups.some((g) => g.id === removeConfirmArticleId)
                 ? `Are you sure you want to remove this group? The individual ${ogpLabel} items will not be deleted.`
                 : 'Are you sure you want to remove this article? This action cannot be undone.'}
             </p>
@@ -4402,7 +4533,7 @@ export default function NewsArticlesList({
         return (
         <div
           className="fixed inset-0 bg-black/50 flex items-center justify-center z-[60] p-4"
-          onClick={() => setEditTopicArticleId(null)}
+          {...backdropClose(() => setEditTopicArticleId(null))}
           role="dialog"
           aria-modal="true"
           aria-labelledby="edit-topic-modal-title"
