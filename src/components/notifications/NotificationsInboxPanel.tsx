@@ -1,5 +1,6 @@
 'use client';
 
+import { sanitizeUserHtml } from '@/utils/sanitizeUserHtml';
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { MapPin } from 'lucide-react';
@@ -293,7 +294,7 @@ export default function NotificationsInboxPanel({ source, clubId = null }: Props
                   ) : null}
                   <div
                     className="prose prose-sm max-w-none"
-                    dangerouslySetInnerHTML={{ __html: item.description }}
+                    dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(item.description) }}
                   />
                 </div>
               ) : null}

@@ -5,6 +5,7 @@
 
 'use client';
 
+import { sanitizeUserHtml } from '@/utils/sanitizeUserHtml';
 import { useState } from 'react';
 import { X } from 'lucide-react';
 import { SPORTS } from '@/config/nutrition.constants';
@@ -261,7 +262,7 @@ export default function EditNutritionFoodModal({
                         }
                       }, 0);
                     }}
-                    dangerouslySetInnerHTML={{ __html: editorContent }}
+                    dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(editorContent) }}
                     className="w-full min-h-[200px] max-h-[400px] px-3 py-2 focus:outline-none overflow-y-auto bg-white"
                     style={{
                       whiteSpace: 'pre-wrap',

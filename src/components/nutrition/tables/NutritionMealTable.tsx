@@ -1,5 +1,6 @@
 'use client';
 
+import { sanitizeUserHtml } from '@/utils/sanitizeUserHtml';
 import React, { useState } from 'react';
 import Image from 'next/image';
 import ReactDOM from 'react-dom';
@@ -786,7 +787,7 @@ export default function NutritionMealTable({
                     if (!sports[0].mainWork) return '';
                     // Create a temporary div to decode HTML entities and strip tags
                     const tempDiv = document.createElement('div');
-                    tempDiv.innerHTML = sports[0].mainWork;
+                    tempDiv.innerHTML = sanitizeUserHtml(sports[0].mainWork);
                     const plainText = (tempDiv.textContent || tempDiv.innerText || '').trim();
                     // Get first 3 lines only
                     const lines = plainText.split('\n');
@@ -820,7 +821,7 @@ export default function NutritionMealTable({
                   {(() => {
                     if (!sports[0].secondaryWork) return '';
                     const tempDiv = document.createElement('div');
-                    tempDiv.innerHTML = sports[0].secondaryWork;
+                    tempDiv.innerHTML = sanitizeUserHtml(sports[0].secondaryWork);
                     const plainText = (tempDiv.textContent || tempDiv.innerText || '').trim();
                     const lines = plainText.split('\n');
                     const firstThreeLines = lines.slice(0, 3).join('\n');
@@ -897,7 +898,7 @@ export default function NutritionMealTable({
                   {(() => {
                     if (!sports[1].mainWork) return '';
                     const tempDiv = document.createElement('div');
-                    tempDiv.innerHTML = sports[1].mainWork;
+                    tempDiv.innerHTML = sanitizeUserHtml(sports[1].mainWork);
                     const plainText = (tempDiv.textContent || tempDiv.innerText || '').trim();
                     const lines = plainText.split('\n');
                     const firstThreeLines = lines.slice(0, 3).join('\n');
@@ -929,7 +930,7 @@ export default function NutritionMealTable({
                   {(() => {
                     if (!sports[1].secondaryWork) return '';
                     const tempDiv = document.createElement('div');
-                    tempDiv.innerHTML = sports[1].secondaryWork;
+                    tempDiv.innerHTML = sanitizeUserHtml(sports[1].secondaryWork);
                     const plainText = (tempDiv.textContent || tempDiv.innerText || '').trim();
                     const lines = plainText.split('\n');
                     const firstThreeLines = lines.slice(0, 3).join('\n');
@@ -1006,7 +1007,7 @@ export default function NutritionMealTable({
                   {(() => {
                     if (!sports[2].mainWork) return '';
                     const tempDiv = document.createElement('div');
-                    tempDiv.innerHTML = sports[2].mainWork;
+                    tempDiv.innerHTML = sanitizeUserHtml(sports[2].mainWork);
                     const plainText = (tempDiv.textContent || tempDiv.innerText || '').trim();
                     const lines = plainText.split('\n');
                     const firstThreeLines = lines.slice(0, 3).join('\n');
@@ -1038,7 +1039,7 @@ export default function NutritionMealTable({
                   {(() => {
                     if (!sports[2].secondaryWork) return '';
                     const tempDiv = document.createElement('div');
-                    tempDiv.innerHTML = sports[2].secondaryWork;
+                    tempDiv.innerHTML = sanitizeUserHtml(sports[2].secondaryWork);
                     const plainText = (tempDiv.textContent || tempDiv.innerText || '').trim();
                     const lines = plainText.split('\n');
                     const firstThreeLines = lines.slice(0, 3).join('\n');
@@ -1115,7 +1116,7 @@ export default function NutritionMealTable({
                   {(() => {
                     if (!sports[3].mainWork) return '';
                     const tempDiv = document.createElement('div');
-                    tempDiv.innerHTML = sports[3].mainWork;
+                    tempDiv.innerHTML = sanitizeUserHtml(sports[3].mainWork);
                     const plainText = (tempDiv.textContent || tempDiv.innerText || '').trim();
                     const lines = plainText.split('\n');
                     const firstThreeLines = lines.slice(0, 3).join('\n');
@@ -1147,7 +1148,7 @@ export default function NutritionMealTable({
                   {(() => {
                     if (!sports[3].secondaryWork) return '';
                     const tempDiv = document.createElement('div');
-                    tempDiv.innerHTML = sports[3].secondaryWork;
+                    tempDiv.innerHTML = sanitizeUserHtml(sports[3].secondaryWork);
                     const plainText = (tempDiv.textContent || tempDiv.innerText || '').trim();
                     const lines = plainText.split('\n');
                     const firstThreeLines = lines.slice(0, 3).join('\n');
@@ -1227,7 +1228,7 @@ export default function NutritionMealTable({
               <div className="font-semibold text-gray-700 mb-1">Description:</div>
               <div className="text-gray-900 bg-gray-50 p-2 rounded">
                 {clickedNutritionFood.description ? (
-                  <div dangerouslySetInnerHTML={{ __html: clickedNutritionFood.description }} />
+                  <div dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(clickedNutritionFood.description) }} />
                 ) : (
                   'No description'
                 )}

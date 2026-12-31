@@ -1,5 +1,6 @@
 'use client';
 
+import { sanitizeUserHtml } from '@/utils/sanitizeUserHtml';
 import { useEffect, useRef, type ReactNode } from 'react';
 import {
   AlignCenter,
@@ -125,7 +126,7 @@ export default function RichTextEditor({
       return;
     }
     if (editorRef.current.innerHTML !== (value || '')) {
-      editorRef.current.innerHTML = value || '';
+      editorRef.current.innerHTML = sanitizeUserHtml(value || '');
     }
   }, [value]);
 

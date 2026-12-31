@@ -1,5 +1,6 @@
 ﻿'use client';
 
+import { sanitizeUserHtml } from '@/utils/sanitizeUserHtml';
 import React from 'react';
 import { X } from 'lucide-react';
 import { sanitizeNutritionHtml } from '@/utils/sanitizeNutritionHtml';
@@ -183,7 +184,7 @@ export default function ActivityOverviewPrintModal({
                     </div>
                     {notesHtml && (
                       <div className="text-sm text-gray-600 mt-2 italic">
-                        <span dangerouslySetInnerHTML={{ __html: notesHtml }} />
+                        <span dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(notesHtml) }} />
                       </div>
                     )}
                   </div>

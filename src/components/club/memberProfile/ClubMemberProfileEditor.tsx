@@ -1,5 +1,6 @@
 'use client';
 
+import { sanitizeUserHtml } from '@/utils/sanitizeUserHtml';
 import { useSportT } from '@/components/sport/useSportT';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
@@ -2265,7 +2266,7 @@ export default function ClubMemberProfileEditor({
             <div
               className="prose max-w-none rounded border border-gray-300 bg-white p-3 text-sm"
               dangerouslySetInnerHTML={{
-                __html: data.referencesHtml || '<p class="text-gray-500">No references.</p>',
+                __html: sanitizeUserHtml(data.referencesHtml) || '<p class="text-gray-500">No references.</p>',
               }}
             />
           ) : (
@@ -3950,7 +3951,7 @@ export default function ClubMemberProfileEditor({
             <div
               className="mt-3 prose max-w-none text-sm"
               dangerouslySetInnerHTML={{
-                __html: club.staffMessage.html || '<p>No document.</p>',
+                __html: sanitizeUserHtml(club.staffMessage.html) || '<p>No document.</p>',
               }}
             />
           )}

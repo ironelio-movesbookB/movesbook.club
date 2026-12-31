@@ -1,5 +1,6 @@
 'use client';
 
+import { sanitizeUserHtml } from '@/utils/sanitizeUserHtml';
 import { useState, useEffect } from 'react';
 import { FileText, ChevronLeft, ChevronRight } from 'lucide-react';
 import React, { useCallback, useMemo, useRef } from 'react';
@@ -2495,7 +2496,7 @@ export default function WorkoutSection({ onClose }: WorkoutSectionProps) {
                               return (
                                 <div 
                                   className="rich-text-preview text-gray-900 font-semibold leading-tight text-lg cursor-pointer hover:bg-blue-50 px-2 py-1 rounded transition-colors"
-                                  dangerouslySetInnerHTML={{ __html: weekNotes }}
+                                  dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(weekNotes) }}
                                   onClick={() => {
                                     setSelectedWeekNotes(weekNotes);
                                     setShowWeekNotesModal(true);
@@ -5899,7 +5900,7 @@ export default function WorkoutSection({ onClose }: WorkoutSectionProps) {
                   fontFamily: 'system-ui, -apple-system, sans-serif',
                   fontSize: '16px'
                 }}
-                dangerouslySetInnerHTML={{ __html: selectedWeekNotes }}
+                dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(selectedWeekNotes) }}
               />
             </div>
           </div>

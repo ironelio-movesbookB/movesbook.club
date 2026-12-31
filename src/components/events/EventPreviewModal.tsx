@@ -7,6 +7,7 @@ import { CalendarCheck, Loader2, ThumbsUp, User, Users, X } from 'lucide-react';
 import EventMedia from '@/components/events/EventMedia';
 import EventDetailsList from '@/components/events/EventDetailsList';
 import type { EventDetails } from '@/constants/events.constants';
+import { backdropClose } from '@/lib/ui/backdropClose';
 
 export type EventPreviewData = EventDetails & {
   id: string;
@@ -138,7 +139,7 @@ export default function EventPreviewModal({ event, onClose, onParticipantCountCh
   return createPortal(
     <div
       className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-4"
-      onClick={onClose}
+      {...backdropClose(onClose)}
       role="dialog"
       aria-modal="true"
       aria-labelledby="event-preview-title"

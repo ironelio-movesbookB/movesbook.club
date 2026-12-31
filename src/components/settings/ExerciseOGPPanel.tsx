@@ -9,12 +9,13 @@ import NewsTopicBar, {
 import NewTopicModal from '@/app/news/components/NewTopicModal';
 import NewsTopicSortModal from '@/app/news/components/NewsTopicSortModal';
 import OGPForm from '@/app/news/components/OGPForm';
-import NewsArticlesList from '@/app/news/components/NewsArticlesList';
+import NewsArticlesList, { type ArticlePasted } from '@/app/news/components/NewsArticlesList';
 import { useAuth } from '@/hooks/useAuth';
 import { useNewsData } from '@/hooks/useNewsData';
 import { getExerciseDefaultTopics } from '@/constants/exerciseLibrary.constants';
 import { X } from 'lucide-react';
 import { resolveIsSuperAdminFromStorage } from '@/lib/panelSession';
+import { backdropClose } from '@/lib/ui/backdropClose';
 
 const EXERCISE_API_BASE = '/api/exercises';
 
@@ -29,6 +30,8 @@ interface ExerciseOGPPanelProps {
    * superadmin OGP News behaviors: All defaults, user-inserted topics, see-as-user.
    */
   adminContext?: boolean;
+  /** Language in which the exercise panel shows the name of the exercise (default: site language). */
+  displayLanguage?: string;
 }
 
 export default function ExerciseOGPPanel({
@@ -37,6 +40,7 @@ export default function ExerciseOGPPanel({
   isExpanded = false,
   onExpandReduce,
   adminContext = false,
+  displayLanguage,
 }: ExerciseOGPPanelProps) {
   const { user } = useAuth();
   const defaultTopics = getExerciseDefaultTopics(category);
@@ -70,6 +74,7 @@ export default function ExerciseOGPPanel({
     removePastedArticle,
     updatePastedArticleSettings,
     updatePastedArticleTopic,
+    updatePastedArticle,
     saveOgpNewsGroup,
     removeOgpNewsGroup,
     updateOgpNewsGroup,
@@ -94,6 +99,12 @@ export default function ExerciseOGPPanel({
   const [topicModalEditing, setTopicModalEditing] = useState<string | null>(null);
   const [topicModalEditingId, setTopicModalEditingId] = useState<string | null>(null);
   const [showOgpForm, setShowOgpForm] = useState(false);
+  /** Exercise being edited (pencil); null = Add OGP exercise. */
+  const [editingArticle, setEditingArticle] = useState<ArticlePasted | null>(null);
+  const closeOgpForm = useCallback(() => {
+    setShowOgpForm(false);
+    setEditingArticle(null);
+  }, []);
   const [localExpanded, setLocalExpanded] = useState(false);
   /** Super admin: header “Visible by user” checkbox (relocated from list filter bar). */
   const [visibleByUser, setVisibleByUser] = useState(false);
@@ -190,13 +201,13 @@ export default function ExerciseOGPPanel({
       prevCategory.current = category;
       setActiveTopic(null);
       prevLoading.current = true;
-      setShowOgpForm(false);
+      closeOgpForm();
       if (adminContext) {
         setViewAsUsername(null);
         topicBeforeViewAsRef.current = null;
       }
     }
-  }, [category, adminContext]);
+  }, [category, adminContext, closeOgpForm]);
 
   useEffect(() => {
     if (prevLoading.current && !loading && topics.length > 0 && !(adminContext && viewAsUsername)) {
@@ -279,18 +290,23 @@ export default function ExerciseOGPPanel({
   const handlePastedArticle = useCallback(
     async (data: Parameters<Parameters<typeof OGPForm>[0]['onPastedArticle']>[0]) => {
       try {
+        if (editingArticle) {
+          await updatePastedArticle(editingArticle.id, data);
+          closeOgpForm();
+          return;
+        }
         const targetTopic =
           activeTopic === ALL_TOPICS || activeTopic === ALL_SUPER_ADMIN
             ? fallbackTopic
             : (activeTopic ?? fallbackTopic);
         await addPastedArticle(data, targetTopic);
-        setShowOgpForm(false);
+        closeOgpForm();
       } catch (e) {
         console.error(e);
         throw e;
       }
     },
-    [activeTopic, addPastedArticle, fallbackTopic]
+    [activeTopic, addPastedArticle, fallbackTopic, editingArticle, updatePastedArticle, closeOgpForm]
   );
 
   const handleUpdatePastedSettings = useCallback(
@@ -512,23 +528,22 @@ export default function ExerciseOGPPanel({
         {showOgpForm && !athleteCannotCreateOgp && (
           <div
             className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
-            onClick={() => setShowOgpForm(false)}
+            {...backdropClose(closeOgpForm)}
             role="dialog"
             aria-modal="true"
             aria-labelledby="exercise-ogp-modal-title"
           >
             <div
               className="bg-white rounded-xl shadow-xl max-w-5xl w-full max-h-[90vh] overflow-y-auto p-6"
-              onClick={(e) => e.stopPropagation()}
-              onKeyDown={(e) => e.key === 'Escape' && setShowOgpForm(false)}
+              onKeyDown={(e) => e.key === 'Escape' && closeOgpForm()}
             >
               <div className="flex justify-between items-center mb-4">
                 <h2 id="exercise-ogp-modal-title" className="text-lg font-semibold text-gray-900">
-                  Add OGP exercise
+                  {editingArticle ? 'Edit OGP exercise' : 'Add OGP exercise'}
                 </h2>
                 <button
                   type="button"
-                  onClick={() => setShowOgpForm(false)}
+                  onClick={closeOgpForm}
                   className="p-1 rounded-lg text-gray-500 hover:bg-gray-100 hover:text-gray-700 transition-colors"
                   aria-label="Close"
                 >
@@ -537,9 +552,34 @@ export default function ExerciseOGPPanel({
               </div>
               <OGPForm
                 variant="exercise"
+                key={editingArticle?.id ?? 'new'}
                 onPastedArticle={handlePastedArticle}
-                onSaveTyped={handleSaveTyped}
-                onCancel={() => setShowOgpForm(false)}
+                onSaveTyped={editingArticle ? undefined : handleSaveTyped}
+                onCancel={closeOgpForm}
+                adminContext={adminContext}
+                topicOptions={editingArticle ? topics : undefined}
+                initialValues={
+                  editingArticle
+                    ? {
+                        url: editingArticle.url,
+                        description: editingArticle.customDescription ?? '',
+                        languageCode: editingArticle.languageCode ?? '',
+                        typology: editingArticle.typology,
+                        sportEquipment: editingArticle.sportEquipment,
+                        exercise: editingArticle.exercise,
+                        visibility: editingArticle.visibility,
+                        topic: editingArticle.topic,
+                        og: {
+                          title: editingArticle.title,
+                          image: editingArticle.image,
+                          description: editingArticle.description,
+                          url: editingArticle.url,
+                          siteName: editingArticle.siteName,
+                          type: editingArticle.type,
+                        },
+                      }
+                    : null
+                }
               />
             </div>
           </div>
@@ -563,11 +603,21 @@ export default function ExerciseOGPPanel({
           }
           onUpdatePastedSettings={handleUpdatePastedSettings}
           onUpdatePastedTopic={handleUpdatePastedTopic}
+          onEditPasted={
+            viewingAsUser || athleteCannotCreateOgp
+              ? undefined
+              : (a) => {
+                  setEditingArticle(a);
+                  setShowOgpForm(true);
+                }
+          }
+          displayLanguage={displayLanguage}
           onAddClick={
             viewingAsUser
               ? undefined
               : () => {
                   if (athleteCannotCreateOgp) return;
+                  setEditingArticle(null);
                   setShowOgpForm((prev) => !prev);
                 }
           }

@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
+import { globalEventsWhere } from '@/lib/events/externalEvents';
 import {
-  isOgpGroupShownToPreviewedUser,
   isOgpGroupVisibleToViewer,
   loadOgpGroupViewer,
   loadOgpGroupViewerByUsername,
@@ -29,7 +28,9 @@ function mapGroupResponse(
     visibilityCountries: string | null;
     visibilityLanguages: string | null;
     visibilitySports: string | null;
-    inGlobalNews?: boolean;
+    inGlobalNews: boolean;
+    globalShareStatus: string | null;
+    globalSharedById: string | null;
     user: { username: string; name: string | null; country: string | null } | null;
     items: Array<{
       eventOgpArticleId: string;
@@ -100,7 +101,9 @@ function mapGroupResponse(
     visibilityLanguages: parseVis(g.visibilityLanguages),
     visibilitySports: parseVis(g.visibilitySports),
     expiresAt: g.expiresAt?.toISOString() ?? null,
-    inGlobalNews: g.inGlobalNews === true,
+    inGlobalNews: g.inGlobalNews,
+    globalShareStatus: g.globalShareStatus,
+    globalSharedById: g.globalSharedById,
     // Custom cover when set; otherwise preview from the 1st events in the group
     title: first?.title ?? g.name,
     image: g.coverImage ?? first?.image ?? null,
@@ -161,36 +164,24 @@ export async function GET(request: NextRequest) {
       where: topic ? { topic } : undefined,
       orderBy: { savedAt: 'desc' },
       include: groupInclude,
-    })).filter((g) =>
-      previewViewer
-        ? isOgpGroupShownToPreviewedUser(g, previewViewer)
-        : isOgpGroupVisibleToViewer(g, viewer),
-    );
+    })).filter((g) => {
+      if (viewer.isAdmin) return true;
+      // Users never see deleted groups: their own ones, plus the active ones put in Global.
+      if (g.deletedAt) return false;
+      if (g.userId === viewer.userId) return true;
+      if (!g.inGlobalNews) return false;
+      if (g.expiresAt && g.expiresAt < new Date()) return false;
+      return isOgpGroupVisibleToViewer(g, viewer);
+    });
     if (previewViewer) {
       // "Created by me" is relative to the previewed user, as in the single-post preview.
       currentUserId = previewViewer.userId;
       superAdminEffectiveUserId = null;
     }
 
-    // Enrich with inGlobalNews (column may exist before Prisma client is regenerated).
-    const globalFlags = groups.length
-      ? await prisma.$queryRaw<Array<{ id: string; inGlobalNews: number | boolean }>>`
-          SELECT id, inGlobalNews FROM event_ogp_groups
-          WHERE id IN (${Prisma.join(groups.map((g) => g.id))})
-        `
-      : [];
-    const globalById = new Map(
-      globalFlags.map((r) => [r.id, r.inGlobalNews === true || r.inGlobalNews === 1]),
-    );
-
     return NextResponse.json(
       groups.map((g) =>
-        mapGroupResponse(
-          { ...g, inGlobalNews: globalById.get(g.id) === true },
-          currentUserId,
-          superAdminEffectiveUserId,
-          superAdminCreatorIds,
-        ),
+        mapGroupResponse(g, currentUserId, superAdminEffectiveUserId, superAdminCreatorIds),
       ),
     );
   } catch (e) {
@@ -238,8 +229,12 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Select at least one event' }, { status: 400 });
     }
 
+    // Users can group their own events and the Global ones, not other users' unshared events.
     const articles = await prisma.eventOgpArticle.findMany({
-      where: { id: { in: articleIds } },
+      where: {
+        id: { in: articleIds },
+        ...(auth.isAdmin ? {} : { OR: [{ userId }, globalEventsWhere()] }),
+      },
       select: { id: true },
     });
     if (articles.length !== articleIds.length) {

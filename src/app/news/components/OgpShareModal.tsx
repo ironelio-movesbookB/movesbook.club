@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { X, Link2, MessageCircle, Send } from 'lucide-react';
+import { backdropClose } from '@/lib/ui/backdropClose';
 
 export interface OgpShareArticle {
   url: string;
@@ -64,7 +65,7 @@ export default function OgpShareModal({ isOpen, onClose, article, onCopyLink }: 
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50"
-      onClick={onClose}
+      {...backdropClose(onClose)}
       role="dialog"
       aria-modal="true"
       aria-labelledby="ogp-share-modal-title"

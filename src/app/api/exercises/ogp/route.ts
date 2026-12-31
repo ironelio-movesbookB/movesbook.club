@@ -4,6 +4,16 @@ import { prisma } from '@/lib/prisma';
 import { requireAuthWithUser, requireAuthForNews, getOrCreateUserForSuperAdmin, getSuperAdminCreatorIds } from '../auth';
 import { requireCategory } from '../category';
 import { matchesLanguageOrSport } from '@/lib/ogpAudienceMatch';
+import {
+  EMPTY_EXERCISE_MEDIA,
+  isUnsafeLink,
+  parseExerciseMediaInput,
+} from '@/lib/exercises/exerciseMedia';
+import {
+  exerciseMediaFor,
+  loadExerciseMedia,
+  saveExerciseMedia,
+} from '@/lib/exercises/exerciseMediaServer';
 
 function parseJsonArray(str: string | null | undefined): string[] {
   if (str == null || str === '') return [];
@@ -206,6 +216,7 @@ export async function GET(request: NextRequest) {
         })
       );
       const extraById = await loadExerciseOgpExtraFields(filtered.map((a) => a.id));
+      const mediaById = await loadExerciseMedia(filtered.map((a) => a.id));
       const sharedLibraryById = await loadExerciseOgpSharedLibraryFlags(filtered.map((a) => a.id));
       const articles = filtered.map((a) => ({
         id: a.id,
@@ -229,6 +240,7 @@ export async function GET(request: NextRequest) {
           extraById.get(a.id)?.sportEquipment ??
           (a as { sportEquipment?: string | null }).sportEquipment ??
           null,
+        ...exerciseMediaFor(mediaById, a.id),
         customDescription: a.customDescription,
         topic: a.topic,
         languageCode: a.languageCode ?? null,
@@ -330,6 +342,7 @@ export async function GET(request: NextRequest) {
       return true;
     });
     const extraById = await loadExerciseOgpExtraFields(filtered.map((a) => a.id));
+    const mediaById = await loadExerciseMedia(filtered.map((a) => a.id));
     const globalById = isAdmin
       ? await loadExerciseOgpGlobalFlags(filtered.map((a) => a.id))
       : globalByIdAll;
@@ -357,6 +370,7 @@ export async function GET(request: NextRequest) {
         extraById.get(a.id)?.sportEquipment ??
         (a as { sportEquipment?: string | null }).sportEquipment ??
         null,
+      ...exerciseMediaFor(mediaById, a.id),
       customDescription: a.customDescription,
       topic: a.topic,
       languageCode: a.languageCode ?? null,
@@ -422,6 +436,13 @@ export async function POST(request: NextRequest) {
     if (!url || typeof url !== 'string' || !url.trim()) {
       return NextResponse.json({ error: 'URL is required' }, { status: 400 });
     }
+    if (isUnsafeLink(url)) {
+      return NextResponse.json({ error: 'The URL is not valid' }, { status: 400 });
+    }
+    const parsedMedia = parseExerciseMediaInput(body, request.headers.get('host'));
+    if (parsedMedia && 'error' in parsedMedia) {
+      return NextResponse.json({ error: parsedMedia.error }, { status: 400 });
+    }
     const topicName = typeof topic === 'string' && topic.trim() ? topic.trim() : 'General';
     const typologyName =
       typeof typology === 'string' && typology.trim() ? typology.trim() : null;
@@ -467,6 +488,15 @@ export async function POST(request: NextRequest) {
         createErr
       );
     }
+    if (parsedMedia) {
+      try {
+        await saveExerciseMedia(created.id, parsedMedia.media);
+      } catch (e) {
+        // Do not leave an exercise without its video / pictures.
+        await prisma.exerciseOgpArticle.delete({ where: { id: created.id } });
+        throw e;
+      }
+    }
     // Ensure typology / sportEquipment are persisted even if Prisma client was generated before the columns existed.
     if (typologyName) {
       try {
@@ -498,6 +528,7 @@ export async function POST(request: NextRequest) {
       typology: (created as { typology?: string | null }).typology ?? typologyName,
       sportEquipment:
         (created as { sportEquipment?: string | null }).sportEquipment ?? sportEquipmentName,
+      ...(parsedMedia?.media ?? EMPTY_EXERCISE_MEDIA),
       customDescription: created.customDescription,
       topic: created.topic,
       languageCode: created.languageCode ?? null,

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { ImagePlus, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { backdropClose } from '@/lib/ui/backdropClose';
 import {
   SPONSOR_DELAY_MS_DEFAULT,
   SPONSOR_INTERVAL_MAX,
@@ -383,7 +384,7 @@ export default function OgpSponsorsSettingsModal({
   return (
     <div
       className="fixed inset-0 bg-black/50 flex items-center justify-center z-[70] p-4"
-      onClick={onClose}
+      {...backdropClose(onClose)}
       role="dialog"
       aria-modal="true"
       aria-labelledby="ogp-sponsors-title"

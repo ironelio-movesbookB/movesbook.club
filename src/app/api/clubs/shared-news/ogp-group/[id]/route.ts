@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import {
   requireClubAdmin,
   verifyClubAdminPassword,
+  resolveClubShareFlags,
   verifyClubOwnership,
   isClubOgpAudienceMode,
 } from '@/lib/clubNewsShareAuth';
@@ -20,17 +21,22 @@ export async function POST(request: NextRequest, context: RouteContext) {
     const body = (await request.json()) as {
       clubId?: string;
       password?: string;
+      inClubFeed?: boolean;
       inClubGlobalNews?: boolean;
+      fromMovesbookGlobal?: boolean;
     };
     const clubId = body.clubId?.trim();
     const password = body.password?.trim();
-    const hasGlobalFlag = typeof body.inClubGlobalNews === 'boolean';
+    const flags = resolveClubShareFlags(null, body);
 
     if (!clubId) {
       return NextResponse.json({ error: 'clubId is required' }, { status: 400 });
     }
     if (!password) {
       return NextResponse.json({ error: 'password is required' }, { status: 400 });
+    }
+    if (!flags.inClubFeed && !flags.inClubGlobalNews) {
+      return NextResponse.json({ error: 'Select where to share the item' }, { status: 400 });
     }
 
     const validPassword = await verifyClubAdminPassword(auth.userId, password);
@@ -45,7 +51,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
 
     const group = await prisma.ogpNewsGroup.findFirst({
       where: { id: ogpNewsGroupId, deletedAt: null },
-      select: { id: true },
+      select: { id: true, inGlobalNews: true },
     });
     if (!group) {
       return NextResponse.json({ error: 'OGP News group not found' }, { status: 404 });
@@ -57,16 +63,19 @@ export async function POST(request: NextRequest, context: RouteContext) {
         clubId,
         ogpNewsGroupId,
         sharedById: auth.userId,
-        ...(hasGlobalFlag ? { inClubGlobalNews: body.inClubGlobalNews } : {}),
+        ...flags,
+        // Origin of the share: trusted only while the item really is in Movesbook Global News.
+        fromMovesbookGlobal: body.fromMovesbookGlobal === true && group.inGlobalNews,
       },
       update: {
         sharedById: auth.userId,
-        ...(hasGlobalFlag ? { inClubGlobalNews: body.inClubGlobalNews } : {}),
+        ...flags,
       },
       select: {
         id: true,
         clubId: true,
         ogpNewsGroupId: true,
+        inClubFeed: true,
         inClubGlobalNews: true,
         createdAt: true,
       },
@@ -76,6 +85,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
       shareId: share.id,
       clubId: share.clubId,
       ogpNewsGroupId: share.ogpNewsGroupId,
+      inClubFeed: share.inClubFeed,
       inClubGlobalNews: share.inClubGlobalNews,
       sharedAt: share.createdAt.toISOString(),
     });
@@ -122,6 +132,7 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
     const { id: ogpNewsGroupId } = await context.params;
     const body = (await request.json().catch(() => ({}))) as {
       clubId?: string;
+      inClubFeed?: boolean;
       inClubGlobalNews?: boolean;
       audienceMode?: string;
     };
@@ -130,11 +141,12 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
       return NextResponse.json({ error: 'clubId is required' }, { status: 400 });
     }
 
-    const hasGlobalFlag = typeof body.inClubGlobalNews === 'boolean';
+    const hasShareFlag =
+      typeof body.inClubGlobalNews === 'boolean' || typeof body.inClubFeed === 'boolean';
     const audienceMode = isClubOgpAudienceMode(body.audienceMode) ? body.audienceMode : null;
-    if (!hasGlobalFlag && !audienceMode) {
+    if (!hasShareFlag && !audienceMode) {
       return NextResponse.json(
-        { error: 'inClubGlobalNews (boolean) and/or audienceMode is required' },
+        { error: 'inClubFeed, inClubGlobalNews (boolean) and/or audienceMode is required' },
         { status: 400 },
       );
     }
@@ -152,23 +164,35 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
       return NextResponse.json({ error: 'OGP News group not found' }, { status: 404 });
     }
 
+    const existing = await prisma.clubSharedOgpGroup.findUnique({
+      where: { clubId_ogpNewsGroupId: { clubId, ogpNewsGroupId } },
+      select: { inClubFeed: true, inClubGlobalNews: true },
+    });
+    const flags = resolveClubShareFlags(existing, body);
+    if (!flags.inClubFeed && !flags.inClubGlobalNews) {
+      // Shown nowhere anymore: the item is no longer shared in this club.
+      await prisma.clubSharedOgpGroup.deleteMany({ where: { clubId, ogpNewsGroupId } });
+      return NextResponse.json({ clubId, ogpNewsGroupId, ...flags });
+    }
+
     const updated = await prisma.clubSharedOgpGroup.upsert({
       where: { clubId_ogpNewsGroupId: { clubId, ogpNewsGroupId } },
       create: {
         clubId,
         ogpNewsGroupId,
         sharedById: auth.userId,
-        ...(hasGlobalFlag ? { inClubGlobalNews: body.inClubGlobalNews } : {}),
+        ...flags,
         ...(audienceMode ? { audienceMode } : {}),
       },
       update: {
-        ...(hasGlobalFlag ? { inClubGlobalNews: body.inClubGlobalNews } : {}),
+        ...flags,
         ...(audienceMode ? { audienceMode } : {}),
       },
       select: {
         id: true,
         clubId: true,
         ogpNewsGroupId: true,
+        inClubFeed: true,
         inClubGlobalNews: true,
         audienceMode: true,
       },

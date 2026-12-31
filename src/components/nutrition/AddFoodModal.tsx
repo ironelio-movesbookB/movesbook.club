@@ -1,5 +1,6 @@
 'use client';
 
+import { sanitizeUserHtml } from '@/utils/sanitizeUserHtml';
 import React, { useState, useEffect } from 'react';
 import { X, Star, ChevronsDown } from 'lucide-react';
 import { SPORTS_LIST, MACRO_FINAL_OPTIONS, MUSCULAR_SECTORS, getPaceLabel, shouldShowPaceField, getSportConfig, getPauseOptions, REST_TYPES, REPS_TYPES, hasRepsTypeSelection, getSportDisplayName, DISTANCE_BASED_SPORTS, sportNeedsExerciseName, AEROBIC_SPORTS, getSportFastPlanningCategory, showFastPlanningsForSport, circuitLoadOfWorkToMacroFinal, buildAerobicSportSelectRows, isAerobicSportSelectSeparatorValue } from '@/constants/nutrition-food.constants';
@@ -988,7 +989,7 @@ export default function AddEditNutritionFoodModal({
         // Use a timeout to avoid conflicts with React's rendering
         setTimeout(() => {
           if (editorRef.current) {
-            editorRef.current.innerHTML = manualContent || '';
+            editorRef.current.innerHTML = sanitizeUserHtml(manualContent || '');
           }
         }, 0);
       }

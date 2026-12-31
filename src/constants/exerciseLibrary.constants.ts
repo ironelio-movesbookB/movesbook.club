@@ -74,6 +74,33 @@ export function isExerciseOgpPlaylistTypology(typology: string | null | undefine
   return (typology ?? '').trim() === EXERCISE_OGP_TYPOLOGY_PLAYLIST;
 }
 
+/** Types of equipment for Add OGP exercise and the search toolbar (persisted in `sportEquipment`). */
+export const EXERCISE_EQUIPMENT_TYPES = [
+  'Barbell',
+  'Dumbbells',
+  'Cables',
+  'Multi-gym',
+  'Free Body',
+  'Counterweight Machine',
+  'Kettlebells',
+  'Benches',
+  'TRX',
+  'Bands',
+  'Bar',
+  'Aerobic Machines',
+  'Medicine Ball',
+  'Fitball',
+  'Bosu',
+  'Rope',
+  'Power Sled',
+  'Wall Bars',
+] as const;
+
+/** False for the muscle areas saved in `sportEquipment` before the equipment list existed. */
+export function isExerciseEquipmentType(value: string | null | undefined): boolean {
+  return (EXERCISE_EQUIPMENT_TYPES as readonly string[]).includes((value ?? '').trim());
+}
+
 const MUSCLE_DEFAULT_CATEGORY_SET = new Set<string>(EXERCISE_CATEGORIES_WITH_MUSCLE_DEFAULT_TOPICS);
 
 const EMPTY_DEFAULT_TOPICS: readonly string[] = [];

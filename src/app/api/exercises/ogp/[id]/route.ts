@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuthWithUser } from '../../auth';
 import { isClubAccountUserType } from '@/utils/dashboardRouting';
+import { isUnsafeLink, parseExerciseMediaInput } from '@/lib/exercises/exerciseMedia';
+import { saveExerciseMedia } from '@/lib/exercises/exerciseMediaServer';
 
 function parseJsonArray(value: unknown): string[] {
   if (value == null) return [];
@@ -90,7 +92,7 @@ export async function DELETE(
   }
 }
 
-/** Only super admin, admin, or the article creator can update OGP visibility settings. */
+/** Only super admin, admin, or the article creator can update an OGP exercise (content or visibility settings). */
 export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -118,8 +120,19 @@ export async function PATCH(
     }
 
     const body = await request.json().catch(() => ({}));
+    const parsedMedia = parseExerciseMediaInput(body, request.headers.get('host'));
+    if (parsedMedia && 'error' in parsedMedia) {
+      return NextResponse.json({ error: parsedMedia.error }, { status: 400 });
+    }
     const data: {
       topic?: string;
+      url?: string;
+      title?: string | null;
+      image?: string | null;
+      description?: string | null;
+      siteName?: string | null;
+      type?: string | null;
+      languageCode?: string | null;
       typology?: string | null;
       sportEquipment?: string | null;
       customDescription?: string | null;
@@ -132,6 +145,17 @@ export async function PATCH(
 
     if (body.topic !== undefined && typeof body.topic === 'string' && body.topic.trim()) {
       data.topic = body.topic.trim();
+    }
+    if (body.url !== undefined) {
+      if (typeof body.url !== 'string' || !body.url.trim() || isUnsafeLink(body.url)) {
+        return NextResponse.json({ error: 'The URL is not valid' }, { status: 400 });
+      }
+      data.url = body.url.trim();
+    }
+    for (const key of ['title', 'image', 'description', 'siteName', 'type', 'languageCode'] as const) {
+      if (body[key] !== undefined) {
+        data[key] = typeof body[key] === 'string' && body[key].trim() ? body[key].trim() : null;
+      }
     }
     if (body.typology !== undefined) {
       data.typology =
@@ -177,7 +201,7 @@ export async function PATCH(
       }
     }
 
-    if (Object.keys(data).length === 0 && !wantsSharedLibraryUpdate) {
+    if (Object.keys(data).length === 0 && !parsedMedia && !wantsSharedLibraryUpdate) {
       return NextResponse.json({ error: 'No fields to update' }, { status: 400 });
     }
 
@@ -206,6 +230,10 @@ export async function PATCH(
           throw e;
         }
       }
+    }
+
+    if (parsedMedia) {
+      await saveExerciseMedia(id, parsedMedia.media);
     }
 
     if (wantsSharedLibraryUpdate) {

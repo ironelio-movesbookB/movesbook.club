@@ -1,5 +1,6 @@
 'use client';
 
+import { sanitizeUserHtml } from '@/utils/sanitizeUserHtml';
 import React from 'react';
 import type { GymSheetModality, WorkoutPrintSettings } from '@/types/workoutPrintSettings';
 import type { GymPrintExerciseRow } from '@/lib/gymSheetPrintHelpers';
@@ -183,7 +184,7 @@ export default function GymSheetPrintContent({
   const notesBlock = notesHtml ? (
     <div className="gsp-notes-block">
       <strong>Notes:</strong>{' '}
-      <span dangerouslySetInnerHTML={{ __html: notesHtml }} />
+      <span dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(notesHtml) }} />
     </div>
   ) : null;
 

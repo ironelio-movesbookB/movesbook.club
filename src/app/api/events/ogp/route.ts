@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { requireAuthWithUser, requireAuthForNews, getOrCreateUserForSuperAdmin, getSuperAdminCreatorIds } from '@/app/api/news/auth';
-import { pickEventDetails, eventDetailsToDbData, EVENT_POSTER_USER_TYPES } from '@/constants/events.constants';
+import { pickEventDetails, eventDetailsToDbData, canPostEvents } from '@/constants/events.constants';
 import { matchesLanguageOrSport } from '@/lib/ogpAudienceMatch';
+import { globalEventsWhere } from '@/lib/events/externalEvents';
 
 /** Load viewCount even if Prisma client is stale (dev server locking generate). */
 async function loadOgpViewCounts(ids: string[]): Promise<Map<string, number>> {
@@ -116,7 +117,7 @@ export async function GET(request: NextRequest) {
       };
 
       const list = (await prisma.eventOgpArticle.findMany({
-        where: {} as any,
+        where: { OR: [{ userId: targetUser.id, deletedAt: null }, globalEventsWhere()] },
         orderBy: { savedAt: 'desc' },
         include: {
           deletedBy: { select: { name: true, username: true } },
@@ -155,6 +156,8 @@ export async function GET(request: NextRequest) {
         savedAt: a.savedAt.toISOString(),
         viewCount: viewById.get(a.id) ?? (a as { viewCount?: number }).viewCount ?? 0,
         inGlobalNews: a.inGlobalNews === true,
+        globalShareStatus: a.globalShareStatus,
+        globalSharedById: a.globalSharedById,
         visibilityUserTypes: parseJsonArray(a.visibilityUserTypes),
         visibilityCountries: parseJsonArray(a.visibilityCountries),
         visibilityLanguages: parseJsonArray(a.visibilityLanguages),
@@ -176,10 +179,10 @@ export async function GET(request: NextRequest) {
     const where = isAdmin
       ? // Admin / super admin: load all OGPs (topic filter applied below).
         ({} as any)
-      : // Normal users: load all non-deleted OGPs PLUS all OGPs they created (even if deleted),
-        // so creators can always see their own OGPs (including expired / deleted).
+      : // Normal users: their own events (even if expired) plus the Global ones. Other users' events
+        // that Movesbook has not put in Global stay private to their club / team / coach pages.
         ({
-          OR: [{ deletedAt: null }, { userId }],
+          OR: [{ userId, deletedAt: null }, globalEventsWhere()],
         } as any);
     if (topic != null && topic !== '') (where as any).topic = topic;
 
@@ -265,6 +268,8 @@ export async function GET(request: NextRequest) {
       savedAt: a.savedAt.toISOString(),
       viewCount: viewById.get(a.id) ?? (a as { viewCount?: number }).viewCount ?? 0,
       inGlobalNews: a.inGlobalNews === true,
+      globalShareStatus: a.globalShareStatus,
+      globalSharedById: a.globalSharedById,
       visibilityUserTypes: parseJsonArray(a.visibilityUserTypes),
       visibilityCountries: parseJsonArray(a.visibilityCountries),
       visibilityLanguages: parseJsonArray(a.visibilityLanguages),
@@ -287,9 +292,13 @@ export async function POST(request: NextRequest) {
   const auth = await requireAuthForNews(request);
   if (auth instanceof NextResponse) return auth;
   const { userId, isSuperAdmin } = auth;
-  // Events are posted by Movesbook admins and by club accounts ("+" in EXTERNAL EVENTS).
-  if (!isSuperAdmin && !auth.isAdmin && !EVENT_POSTER_USER_TYPES.includes(auth.userType)) {
-    return NextResponse.json({ error: 'Only club accounts can post events' }, { status: 403 });
+  // Events are posted by Movesbook and by club / team / coach accounts ("+" in EXTERNAL EVENTS).
+  const isMovesbook = isSuperAdmin || auth.isAdmin;
+  if (!isMovesbook && !canPostEvents(auth.userType)) {
+    return NextResponse.json(
+      { error: 'Only club, team and coach accounts can post events' },
+      { status: 403 },
+    );
   }
 
   try {
@@ -331,6 +340,8 @@ export async function POST(request: NextRequest) {
         customDescription: customDescription ?? null,
         topic: topicName,
         ...eventDetailsToDbData(event),
+        // Movesbook's events go straight to Global; users' ones need "Share on Movesbook" + approval.
+        inGlobalNews: isMovesbook,
         languageCode: typeof languageCode === 'string' && languageCode.trim() ? languageCode.trim() : null,
         expiresAt: expiresAt ? new Date(expiresAt) : null,
         visibilityUserTypes: Array.isArray(visibilityUserTypes) ? JSON.stringify(visibilityUserTypes) : null,
@@ -353,6 +364,7 @@ export async function POST(request: NextRequest) {
       ...pickEventDetails(created as unknown as Record<string, unknown>),
       languageCode: created.languageCode ?? null,
       savedAt: created.savedAt.toISOString(),
+      inGlobalNews: created.inGlobalNews,
       createdBySuperAdmin: isSuperAdmin,
     });
   } catch (e) {

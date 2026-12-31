@@ -15,6 +15,7 @@ import {
   toDateInputValue,
   type EventDetails,
 } from '@/constants/events.constants';
+import { ALL_COUNTRIES } from '@/constants/countries.constants';
 import type { OGPData } from '@/app/news/components/OGPForm';
 
 /** Payload produced by the event form (OGP fields + event fields). */
@@ -43,6 +44,8 @@ interface EventFormProps {
   eventTypes: string[];
   /** Preselected type of event (usually the active topic). */
   defaultEventType?: string | null;
+  /** Preselected country of a new event (the poster's own country). */
+  defaultCountry?: string | null;
   initialValues?: EventFormInitialValues | null;
   submitLabel?: string;
   onSubmit: (data: EventFormSubmit) => Promise<void> | void;
@@ -67,13 +70,14 @@ function dateInputToIso(v: string): string | null {
 
 /**
  * Events Archive — create / edit an external event.
- * Fields: Date, Location, Type of event, Sport of the event, Type of sport event, Title, Subtitle,
+ * Fields: Date, Location, Country, Type of event, Sport of the event, Type of sport event, Title, Subtitle,
  * Picture or Video embedded, URL linked to the picture or video, Number max of participants, Cost,
  * Date expiration to purchase ticket (+ the same visibility settings as OGP News).
  */
 export default function EventForm({
   eventTypes,
   defaultEventType,
+  defaultCountry,
   initialValues,
   submitLabel = 'Save',
   onSubmit,
@@ -85,6 +89,7 @@ export default function EventForm({
 
   const [eventDate, setEventDate] = useState(() => toDateInputValue(ev?.eventDate));
   const [location, setLocation] = useState(() => ev?.location ?? '');
+  const [country, setCountry] = useState(() => (iv ? ev?.country : defaultCountry) ?? '');
   const [topic, setTopic] = useState(
     () => iv?.topic || (defaultEventType && typeOptions.includes(defaultEventType) ? defaultEventType : typeOptions[0]),
   );
@@ -229,6 +234,7 @@ export default function EventForm({
         event: {
           eventDate: dateInputToIso(eventDate),
           location: location.trim() || null,
+          country: country || null,
           eventSport: eventSport || null,
           eventScope: eventScope || null,
           maxParticipants: max != null ? Math.floor(max) : null,
@@ -260,6 +266,24 @@ export default function EventForm({
             placeholder="City, venue…"
             className={inputClass}
           />
+        </div>
+      </div>
+      <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <div>
+          <label htmlFor="event-country" className={labelClass}>Country</label>
+          <select
+            id="event-country"
+            value={country}
+            onChange={(e) => setCountry(e.target.value)}
+            className={inputClass}
+            title="In Movesbook Global the event is shown to the users of this country"
+          >
+            <option value="">All countries</option>
+            {country && !ALL_COUNTRIES.includes(country) ? <option value={country}>{country}</option> : null}
+            {ALL_COUNTRIES.map((c) => (
+              <option key={c} value={c}>{c}</option>
+            ))}
+          </select>
         </div>
         <div>
           <label htmlFor="event-type" className={labelClass}>Type of event</label>

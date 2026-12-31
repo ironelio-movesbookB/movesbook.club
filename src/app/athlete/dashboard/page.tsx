@@ -100,6 +100,7 @@ import ChangeProfilePhotoModal from '@/components/athlete/ChangeProfilePhotoModa
 import { DEFAULT_HERO_BANNER_URL, getHeroBannerDisplayUrl } from '@/lib/profileBannerSequence';
 import AthleteMyPageRightSidebarExtras from '@/components/dashboard/AthleteMyPageRightSidebarExtras';
 import AthleteMyClubRightSidebar from '@/components/dashboard/AthleteMyClubRightSidebar';
+import ExternalEventsSidebarSection from '@/components/events/ExternalEventsSidebarSection';
 import MemberRegistrationInfoPanel from '@/components/member/MemberRegistrationInfoPanel';
 import MemberContactActivitiesPanel from '@/components/member/MemberContactActivitiesPanel';
 import MemberSelfProfilePanel from '@/components/profile/MemberSelfProfilePanel';
@@ -1371,7 +1372,6 @@ function AthleteDashboardContent() {
                   <ClubNewsArchivePanel
                     title="Movesbook News"
                     clubId={selectedClubId ?? myClubs[0]?.id ?? null}
-                    enableMovesbookGlobalShare
                     onClose={() => setClubMainPanel('default')}
                   />
                 </div>
@@ -1444,6 +1444,8 @@ function AthleteDashboardContent() {
                   />
                 ) : activeTab === 'my-entity' && (!asMember || memberKind === 'club') ? (
                   <AthleteMyClubRightSidebar clubId={selectedClubId ?? myClubs[0]?.id ?? null} />
+                ) : activeTab === 'my-entity' && memberKind === 'team' ? (
+                  <AthleteMyClubRightSidebar clubId={memberId} orgKind="team" />
                 ) : (
                   <div className="p-4 flex flex-col">
                     <h3 className="text-lg font-semibold text-gray-900 mb-4">{t('sidebar_quick_actions')}</h3>
@@ -1498,6 +1500,10 @@ function AthleteDashboardContent() {
 
                     {activeTab === 'my-page' ? (
                       <AthleteMyPageRightSidebarExtras />
+                    ) : memberKind === 'coaching-group' && memberId ? (
+                      <div className="mt-4">
+                        <ExternalEventsSidebarSection org={{ kind: 'coaching-group', id: memberId }} />
+                      </div>
                     ) : null}
                   </div>
                 )}

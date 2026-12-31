@@ -1,5 +1,6 @@
 'use client';
 
+import { sanitizeUserHtml } from '@/utils/sanitizeUserHtml';
 import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { getSportIcon } from '@/utils/sportIcons';
@@ -151,7 +152,7 @@ export default function SharedWorkoutPage() {
               <p className="text-sm font-semibold text-gray-700 mb-1">Notes:</p>
               <div
                 className="text-gray-800 text-sm"
-                dangerouslySetInnerHTML={{ __html: workout.notes }}
+                dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(workout.notes) }}
               />
             </div>
           )}
@@ -185,14 +186,14 @@ export default function SharedWorkoutPage() {
                     <td className="px-4 py-3 border text-sm">{mf.type || 'STANDARD'}</td>
                     <td className="px-4 py-3 border text-sm">
                       {mf.description ? (
-                        <div dangerouslySetInnerHTML={{ __html: mf.description }} />
+                        <div dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(mf.description) }} />
                       ) : (
                         '-'
                       )}
                       {mf.notes && (
                         <div className="mt-2 p-2 bg-yellow-100 border-l-2 border-yellow-500 text-xs">
                           <strong>Note:</strong>{' '}
-                          <span dangerouslySetInnerHTML={{ __html: mf.notes }} />
+                          <span dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(mf.notes) }} />
                         </div>
                       )}
                     </td>

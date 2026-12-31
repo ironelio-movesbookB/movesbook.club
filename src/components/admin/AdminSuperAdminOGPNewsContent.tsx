@@ -8,10 +8,28 @@ import NewsTopicBar, { type NewsTopic, ALL_TOPICS, ALL_USER_SECTORS, ALL_SUPER_A
 import NewTopicModal from '@/app/news/components/NewTopicModal';
 import NewsTopicSortModal from '@/app/news/components/NewsTopicSortModal';
 import OGPForm from '@/app/news/components/OGPForm';
-import NewsArticlesList, { type ArticlePasted } from '@/app/news/components/NewsArticlesList';
+import NewsArticlesList, { isNotExpired, type ArticlePasted } from '@/app/news/components/NewsArticlesList';
 import { defaultSettings } from '@/app/news/components/NewsSettingModal';
 import { ADMIN_OGP_EXPAND_EVENT } from '@/lib/adminOgpExpand';
 import { resolveIsSuperAdminFromStorage } from '@/lib/panelSession';
+import { REMOVE_USER_SHARE_WARNING } from '@/lib/news/movesbookShare';
+
+/** Super admin header buttons (which OGP News are listed). */
+type OgpListView = 'general' | 'global' | 'pending';
+
+const LIST_VIEWS: { view: OgpListView; label: string; hint: string }[] = [
+  { view: 'general', label: 'General List', hint: 'All OGP News, including those put in Global' },
+  {
+    view: 'global',
+    label: 'Put in Global',
+    hint: 'Only the OGP News put in Global and displayed to users',
+  },
+  {
+    view: 'pending',
+    label: 'OG News shared and pending Global',
+    hint: 'OGP News shared by the users: click the globe to put them in Global',
+  },
+];
 
 export interface AdminSuperAdminOGPNewsContentProps {
   /** Target for the header close (X) link — default returns to admin home without query params */
@@ -33,8 +51,7 @@ export default function AdminSuperAdminOGPNewsContent({
   const [viewAsUsername, setViewAsUsername] = useState<string | null>(null);
   const topicBeforeViewAsRef = useRef<NewsTopic | null>(null);
   const [activeTopic, setActiveTopic] = useState<NewsTopic | null>(null);
-  /** Super admin header buttons: every OGP News, or only those put in Global (what users get). */
-  const [listView, setListView] = useState<'general' | 'global'>('general');
+  const [listView, setListView] = useState<OgpListView>('general');
 
   const {
     topics,
@@ -91,12 +108,19 @@ export default function AdminSuperAdminOGPNewsContent({
   );
 
   // On reload (and whenever data finishes loading): select the first topic so the OGP area shows its OGPs.
+  // Not in "Put in Global" / "pending Global" (opened while loading): they start from all topics.
   useEffect(() => {
-    if (prevLoading.current && !loading && topics.length > 0 && !viewAsUsername) {
+    if (
+      prevLoading.current &&
+      !loading &&
+      topics.length > 0 &&
+      !viewAsUsername &&
+      listView === 'general'
+    ) {
       setActiveTopic(topics[0]);
     }
     prevLoading.current = loading;
-  }, [loading, topics, viewAsUsername]);
+  }, [loading, topics, viewAsUsername, listView]);
 
   const handleSuperAdminViewAsUser = useCallback(
     (username: string) => {
@@ -313,11 +337,49 @@ export default function AdminSuperAdminOGPNewsContent({
     [saveOgpNewsGroup]
   );
 
-  /** Both views start from all topics; the topic bar can then narrow them. */
-  const handleSelectListView = useCallback((view: 'general' | 'global') => {
+  /** Every view starts from all topics; the topic bar can then narrow them. */
+  const handleSelectListView = useCallback((view: OgpListView) => {
     setListView(view);
     setActiveTopic(ALL_TOPICS);
   }, []);
+
+  /** Items the pending view lists by default (expired ones need "Show expired"). */
+  const pendingCount = useMemo(
+    () =>
+      [...pastedArticles, ...ogpNewsGroups].filter(
+        (x) => x.globalShareStatus === 'pending' && !x.deletedAt && isNotExpired(x),
+      ).length,
+    [pastedArticles, ogpNewsGroups]
+  );
+
+  const handleToggleGlobalNews = useCallback(
+    async (id: string, inGlobalNews: boolean) => {
+      try {
+        await toggleOgpGlobalNews(id, inGlobalNews);
+      } catch (e) {
+        alert(e instanceof Error ? e.message : 'Failed to update Global News');
+      }
+    },
+    [toggleOgpGlobalNews]
+  );
+
+  /** Globe: removing a user's item is final, so ask first. */
+  const handleGlobeClick = useCallback(
+    async (id: string, inGlobalNews: boolean) => {
+      const item = pastedArticles.find((a) => a.id === id) ?? ogpNewsGroups.find((g) => g.id === id);
+      const isUserShare = Boolean(item?.globalSharedById) && item?.createdBySuperAdmin !== true;
+      if (!inGlobalNews && isUserShare && !window.confirm(REMOVE_USER_SHARE_WARNING)) return;
+      await handleToggleGlobalNews(id, inGlobalNews);
+    },
+    [pastedArticles, ogpNewsGroups, handleToggleGlobalNews]
+  );
+
+  /** In "Put in Global" and "pending Global" the trash takes the item out of that archive only. */
+  const handleRemoveFromGlobalArchive = useCallback(
+    (id: string) => handleToggleGlobalNews(id, false),
+    [handleToggleGlobalNews]
+  );
+  const isGlobalArchiveView = isSuperAdmin && !viewAsUsername && listView !== 'general';
 
   const handleSaveTyped = useCallback(
     async (description: string) => {
@@ -356,13 +418,12 @@ export default function AdminSuperAdminOGPNewsContent({
             <>
               <h1 className="text-lg font-semibold text-gray-900 flex-1 min-w-0">OGP News</h1>
               {isSuperAdmin && (
-                <div className="flex items-center gap-2 shrink-0" role="group" aria-label="OGP News list">
-                  {(
-                    [
-                      ['general', 'General List', 'All OGP News, including those put in Global'],
-                      ['global', 'Put in Global', 'Only the OGP News put in Global and displayed to users'],
-                    ] as const
-                  ).map(([view, label, hint]) => (
+                <div
+                  className="flex flex-wrap items-center gap-2 shrink-0"
+                  role="group"
+                  aria-label="OGP News list"
+                >
+                  {LIST_VIEWS.map(({ view, label, hint }) => (
                     <button
                       key={view}
                       type="button"
@@ -376,6 +437,7 @@ export default function AdminSuperAdminOGPNewsContent({
                       }`}
                     >
                       {label}
+                      {view === 'pending' && pendingCount > 0 ? ` (${pendingCount})` : ''}
                     </button>
                   ))}
                 </div>
@@ -513,7 +575,19 @@ export default function AdminSuperAdminOGPNewsContent({
             typed={typedArticles}
             activeTopic={activeTopic}
             topics={topics}
-            onRemovePasted={handleRemovePasted}
+            onRemovePasted={isGlobalArchiveView ? handleRemoveFromGlobalArchive : handleRemovePasted}
+            removeConfirmCopy={
+              isGlobalArchiveView
+                ? {
+                    title:
+                      listView === 'pending'
+                        ? 'Remove from pending Global'
+                        : 'Remove from Global News',
+                    message:
+                      "The item stays in the General List. If it was shared by a user, its author won't be able to share it in Movesbook again.",
+                  }
+                : null
+            }
             onRemoveTyped={handleRemoveTyped}
             canDeleteOgp={true}
             currentUserId={viewAsUsername && viewAsUserId ? viewAsUserId : adminUser.id}
@@ -543,14 +617,21 @@ export default function AdminSuperAdminOGPNewsContent({
             ogpNewsGroups={ogpNewsGroups}
             onSaveOgpNewsGroup={viewAsUsername ? undefined : handleSaveOgpNewsGroup}
             onCreateTopic={viewAsUsername ? undefined : addTopic}
-            onRemoveOgpNewsGroup={viewAsUsername ? undefined : removeOgpNewsGroup}
+            onRemoveOgpNewsGroup={
+              viewAsUsername
+                ? undefined
+                : isGlobalArchiveView
+                  ? handleRemoveFromGlobalArchive
+                  : removeOgpNewsGroup
+            }
             onUpdateOgpNewsGroup={viewAsUsername ? undefined : updateOgpNewsGroup}
             onUpdateOgpNewsGroupSettings={viewAsUsername ? undefined : updateOgpNewsGroupSettings}
             superAdminReadOnlyOgpActions={!!viewAsUsername}
             onOgpRestored={viewAsUsername ? undefined : () => void refresh()}
             showGlobalNewsButton={isSuperAdmin && !viewAsUsername}
-            onToggleGlobalNews={isSuperAdmin && !viewAsUsername ? toggleOgpGlobalNews : undefined}
-            globalNewsOnly={isSuperAdmin && !viewAsUsername && listView === 'global'}
+            onToggleGlobalNews={isSuperAdmin && !viewAsUsername ? handleGlobeClick : undefined}
+            globalNewsOnly={isGlobalArchiveView && listView === 'global'}
+            pendingGlobalOnly={isGlobalArchiveView && listView === 'pending'}
             showFeaturedControls={isSuperAdmin && !viewAsUsername}
             onToggleOgpFeatured={isSuperAdmin && !viewAsUsername ? toggleOgpFeatured : undefined}
           />

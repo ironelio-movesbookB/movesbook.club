@@ -554,7 +554,6 @@ function ClubDashboardContent() {
           <ClubNewsArchivePanel
             title="Movesbook News"
             clubId={selectedClubId ?? activeClub?.id ?? null}
-            enableMovesbookGlobalShare
             onClose={() => setClubMainPanel('default')}
           />
         </div>

@@ -1,3 +1,4 @@
+import { sanitizeUserHtml } from '@/utils/sanitizeUserHtml';
 import React from 'react';
 import { X } from 'lucide-react';
 import { getSportIcon, isImageIcon } from '@/utils/sportIcons';
@@ -849,7 +850,7 @@ export default function WeekTotalsModal({ isOpen, week, weeks, isMultiWeekView =
                     .trim();
                   // Then strip HTML
                   const tempDiv = document.createElement('div');
-                  tempDiv.innerHTML = cleanNotes;
+                  tempDiv.innerHTML = sanitizeUserHtml(cleanNotes);
                   const strippedNotes = tempDiv.textContent || tempDiv.innerText || '';
                   notes = strippedNotes.length > 30 ? strippedNotes.substring(0, 30) + '...' : strippedNotes;
                 }
@@ -907,7 +908,7 @@ export default function WeekTotalsModal({ isOpen, week, weeks, isMultiWeekView =
         </style>
       </head>
       <body>
-        ${htmlContent}
+        ${sanitizeUserHtml(htmlContent)}
       </body>
       </html>
     `);
@@ -1168,7 +1169,7 @@ export default function WeekTotalsModal({ isOpen, week, weeks, isMultiWeekView =
               </div>
               <div 
                 className="text-sm text-gray-800 bg-white border border-amber-200 rounded-lg p-3 whitespace-pre-wrap"
-                dangerouslySetInnerHTML={{ __html: displayWeekNotesHtml }}
+                dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(displayWeekNotesHtml) }}
               />
             </div>
           )}
@@ -1316,7 +1317,7 @@ export default function WeekTotalsModal({ isOpen, week, weeks, isMultiWeekView =
               <h2 className="text-base font-bold text-gray-900 mb-2">Note of the week</h2>
               <div 
                 className="text-sm text-gray-800"
-                dangerouslySetInnerHTML={{ __html: displayWeekNotesHtml }}
+                dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(displayWeekNotesHtml) }}
               />
             </div>
           )}
@@ -1373,7 +1374,7 @@ export default function WeekTotalsModal({ isOpen, week, weeks, isMultiWeekView =
                             <div className="px-3 py-2 bg-blue-50 border-b border-blue-200">
                               <div className="text-xs text-gray-700 italic">
                                 <strong>Note:</strong>{' '}
-                                <span dangerouslySetInnerHTML={{ __html: sanitizeNutritionHtml(workout.notes) }} />
+                                <span dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(sanitizeNutritionHtml(workout.notes)) }} />
                               </div>
                             </div>
                           )}
@@ -1421,7 +1422,7 @@ export default function WeekTotalsModal({ isOpen, week, weeks, isMultiWeekView =
                                         <td className="border border-gray-300 px-1 py-2 text-xs">
                                           {(() => {
                                             const html = sanitizeNutritionHtml(mf.description);
-                                            return html ? <div dangerouslySetInnerHTML={{ __html: html }} /> : '—';
+                                            return html ? <div dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(html) }} /> : '—';
                                           })()}
                                         </td>
                                         <td className="border border-gray-300 px-1 py-2 text-center font-semibold text-xs">
@@ -1520,7 +1521,7 @@ export default function WeekTotalsModal({ isOpen, week, weeks, isMultiWeekView =
               <div>
                 <p className="font-semibold text-gray-700">Notes:</p>
                 {!showAggregatedTotals && displayWeekNotesHtml ? (
-                  <div dangerouslySetInnerHTML={{ __html: displayWeekNotesHtml }} />
+                  <div dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(displayWeekNotesHtml) }} />
                 ) : (
                   <p>{showAggregatedTotals ? 'Aggregated summary of all displayed weeks' : 'No notes for this week'}</p>
                 )}

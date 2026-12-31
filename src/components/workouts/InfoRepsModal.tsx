@@ -1,5 +1,6 @@
 'use client';
 
+import { sanitizeUserHtml } from '@/utils/sanitizeUserHtml';
 import React, { useEffect, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import {
@@ -71,7 +72,7 @@ export function InfoRepsModal({ open, onClose, uiLanguage }: InfoRepsModalProps)
           ) : (
             <div
               className="long-text-display space-y-3 leading-relaxed [&_p]:mb-2 [&_p:last-child]:mb-0 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5"
-              dangerouslySetInnerHTML={{ __html: bodyHtml }}
+              dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(bodyHtml) }}
             />
           )}
         </div>

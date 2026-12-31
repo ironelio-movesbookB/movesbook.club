@@ -125,12 +125,6 @@ export async function PATCH(
         ? new Date(body.expiresAt)
         : null;
     }
-    if (body.inGlobalNews !== undefined && typeof body.inGlobalNews === 'boolean') {
-      if (!isAdmin) {
-        return NextResponse.json({ error: 'Only admins can change Global Events' }, { status: 403 });
-      }
-      (data as { inGlobalNews?: boolean }).inGlobalNews = body.inGlobalNews;
-    }
 
     // Full edit (pencil → Edit event): title / media / URL / subtitle + event fields.
     const full = data as Record<string, unknown>;
@@ -151,7 +145,7 @@ export async function PATCH(
     if (body.languageCode !== undefined) {
       full.languageCode = typeof body.languageCode === 'string' && body.languageCode.trim() ? body.languageCode.trim() : null;
     }
-    const EVENT_KEYS = ['eventDate', 'location', 'eventSport', 'eventScope', 'maxParticipants', 'cost', 'ticketExpiresAt'] as const;
+    const EVENT_KEYS = ['eventDate', 'location', 'country', 'eventSport', 'eventScope', 'maxParticipants', 'cost', 'ticketExpiresAt'] as const;
     if (EVENT_KEYS.some((k) => body[k] !== undefined)) {
       const merged = { ...pickEventDetails(existing as unknown as Record<string, unknown>) };
       const incoming = pickEventDetails(body);

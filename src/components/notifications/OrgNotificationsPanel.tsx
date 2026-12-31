@@ -1,5 +1,6 @@
 'use client';
 
+import { sanitizeUserHtml } from '@/utils/sanitizeUserHtml';
 import dynamic from 'next/dynamic';
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
@@ -303,7 +304,7 @@ export default function OrgNotificationsPanel({ kind, entityId }: Props) {
               {expandedId === item.id ? (
                 <div
                   className="border-t px-3 py-2 prose prose-sm max-w-none"
-                  dangerouslySetInnerHTML={{ __html: item.description }}
+                  dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(item.description) }}
                 />
               ) : null}
             </li>

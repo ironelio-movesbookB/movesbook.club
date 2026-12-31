@@ -1,3 +1,4 @@
+import { escapeHtmlText } from '@/utils/sanitizeUserHtml';
 import { formatMoveframeType } from '@/constants/moveframe.constants';
 import { formatCircuitMovelapLabel } from '@/utils/circuitMovelapLabel';
 import { formatDurationSeconds } from '@/utils/formatWorkoutDuration';
@@ -582,7 +583,7 @@ export function openWorkoutPrintWindow(
   const printWindow = window.open('', '_blank', 'width=900,height=700');
   if (!printWindow) return;
   printWindow.document.write(`<!DOCTYPE html>
-<html><head><meta charset="utf-8"/><title>${title}</title>
+<html><head><meta charset="utf-8"/><title>${escapeHtmlText(title)}</title>
 <style>${WORKOUT_PRINT_CSS}${extraCss}</style></head>
 <body>${contentHtml}</body></html>`);
   printWindow.document.close();

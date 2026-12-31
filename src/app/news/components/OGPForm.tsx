@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { Settings } from 'lucide-react';
 import NewsSettingModal, {
   type OgpVisibilitySettings,
@@ -16,8 +16,28 @@ import {
 import {
   EXERCISE_OGP_TYPOLOGIES,
   EXERCISE_OGP_TYPOLOGY_SINGLE,
+  isExerciseOgpPlaylistTypology,
 } from '@/constants/exerciseLibrary.constants';
-import { SECTION_EXERCISE_MUSCLE_GROUPS } from '@/constants/sectionExercise.constants';
+import {
+  embedPageUrl,
+  embedThumbnail,
+  isUnsafeLink,
+  normalizeWebUrl,
+  type ExerciseMediaDetails,
+} from '@/lib/exercises/exerciseMedia';
+import {
+  ExercisePicturesFields,
+  ExerciseSourceRadios,
+  ExerciseVideoFields,
+  exerciseEmbedUrl,
+  exerciseMediaFromForm,
+  initialExerciseFormState,
+  initialExerciseUrl,
+  mergeExerciseTexts,
+  type ExerciseFormState,
+} from '@/components/exercises/ExerciseOgpFormFields';
+import ExerciseLanguageFields from '@/components/exercises/ExerciseLanguageFields';
+import { pickExerciseText } from '@/lib/exercises/exerciseTexts';
 import RichTextEditor from '@/components/settings/RichTextEditor';
 import { hasRichTextContent } from '@/utils/richTextTranslation';
 
@@ -53,8 +73,10 @@ export type OGPFormInitialValues = {
   musicalGenre?: string | null;
   registrationType?: string | null;
   typology?: string | null;
-  /** Exercise OGP: optional main-area value (Machines → Main area list). */
+  /** Exercise OGP: type of equipment. */
   sportEquipment?: string | null;
+  /** Exercise OGP: video source, pictures, info page. */
+  exercise?: ExerciseMediaDetails | null;
   visibility?: OgpVisibilitySettings;
   /** OGP News edit: current topic (shown in the Topic select when `topicOptions` is set). */
   topic?: string | null;
@@ -75,10 +97,12 @@ interface OGPFormProps {
       typology?: string | null;
       sportEquipment?: string | null;
       isFavourite?: boolean;
+      /** Exercise variant only. */
+      exercise?: ExerciseMediaDetails | null;
       /** Set only when `topicOptions` is given (edit mode with Topic select). */
       topic?: string;
     }
-  ) => void;
+  ) => void | Promise<void>;
   onSaveTyped?: (
     description: string,
     musicalGenre?: string | null,
@@ -101,6 +125,8 @@ interface OGPFormProps {
    * and the chosen topic is passed to `onPastedArticle`.
    */
   topicOptions?: string[];
+  /** Admin panel: uploads use the admin session. */
+  adminContext?: boolean;
 }
 
 function defaultVisibility(showClubAudienceRadios: boolean): OgpVisibilitySettings {
@@ -118,10 +144,15 @@ export default function OGPForm({
   initialValues = null,
   showClubAudienceRadios = false,
   topicOptions,
+  adminContext = false,
 }: OGPFormProps) {
   const isMusic = variant === 'music';
   const isExercise = variant === 'exercise';
-  const [url, setUrl] = useState(() => initialValues?.url ?? '');
+  const [url, setUrl] = useState(() =>
+    isExercise
+      ? initialExerciseUrl(initialValues?.url ?? '', initialValues?.exercise)
+      : (initialValues?.url ?? '')
+  );
   const [description, setDescription] = useState(() => initialValues?.description ?? '');
   const showTopicSelect = Array.isArray(topicOptions) && topicOptions.length > 0;
   const [topic, setTopic] = useState(
@@ -159,6 +190,32 @@ export default function OGPForm({
     }
     return null;
   });
+  const [exercise, setExercise] = useState<ExerciseFormState>(() =>
+    initialExerciseFormState(
+      initialValues?.exercise,
+      initialValues?.og?.image,
+      initialValues?.description,
+      initialValues?.languageCode
+    )
+  );
+  const patchExercise = useCallback(
+    (patch: Partial<ExerciseFormState> | ((state: ExerciseFormState) => Partial<ExerciseFormState>)) =>
+      setExercise((prev) => ({ ...prev, ...(typeof patch === 'function' ? patch(prev) : patch) })),
+    []
+  );
+  /** Title / image / description of the page of the embedded video. */
+  const [embedOg, setEmbedOg] = useState<OGPData | null>(() =>
+    initialValues?.exercise?.mediaType === 'embed' ? (initialValues.og ?? null) : null
+  );
+  const embedOgFor = useRef<string | null>(
+    initialValues?.exercise?.mediaType === 'embed' ? initialValues.exercise.videoUrl : null
+  );
+  const [embedLoading, setEmbedLoading] = useState(false);
+  const [uploads, setUploads] = useState(0);
+  const handleUploading = useCallback((delta: 1 | -1) => setUploads((n) => n + delta), []);
+  const [translating, setTranslating] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [visibility, setVisibility] = useState<OgpVisibilitySettings>(
     () => initialValues?.visibility ?? defaultVisibility(showClubAudienceRadios)
@@ -229,6 +286,45 @@ export default function OGPForm({
     }
   }, []);
 
+  // Exercise "Embed video": preview of the video page (title, picture, description).
+  const embedUrl = isExercise ? exerciseEmbedUrl(exercise) : null;
+  useEffect(() => {
+    if (!embedUrl || embedOgFor.current === embedUrl) return;
+    let active = true;
+    const page = embedPageUrl(embedUrl);
+    embedOgFor.current = null;
+    setEmbedOg(null);
+    setEmbedLoading(true);
+    const timer = setTimeout(async () => {
+      let data: Partial<OGPData> = {};
+      try {
+        const token = localStorage.getItem('token') || localStorage.getItem('adminToken');
+        const res = await fetch(`/api/ogp?url=${encodeURIComponent(page)}`, {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        });
+        if (res.ok) data = await res.json();
+      } catch {
+        // No preview: the video still plays; the name typed by the user is used as title.
+      }
+      if (!active) return;
+      embedOgFor.current = embedUrl;
+      setEmbedOg({
+        title: data.title ?? null,
+        image: data.image ?? embedThumbnail(embedUrl),
+        description: data.description ?? null,
+        url: page,
+        siteName: data.siteName ?? null,
+        type: data.type ?? null,
+      });
+      setEmbedLoading(false);
+    }, 400);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      setEmbedLoading(false);
+    };
+  }, [embedUrl]);
+
   const handleUrlBlur = () => {
     if (url.trim()) fetchOGP(url);
   };
@@ -241,12 +337,82 @@ export default function OGPForm({
     setMusicFieldErrors({});
   };
 
-  const resetExerciseFields = () => {
-    setTypology(EXERCISE_OGP_TYPOLOGY_SINGLE);
-    setSportEquipment('');
+  const handleSaveExercise = async () => {
+    setSaveError(null);
+    const result = exerciseMediaFromForm(exercise);
+    if ('error' in result) {
+      setSaveError(result.error);
+      return;
+    }
+    const { media } = result;
+    // Main description (lists, groups, search): English, otherwise the first language written.
+    const text = pickExerciseText(media.translations, 'description', 'en')?.text ?? '';
+    const typedUrl = url.trim() ? normalizeWebUrl(url) : null;
+    if (url.trim() && !typedUrl) {
+      setSaveError('The URL is not valid.');
+      return;
+    }
+
+    let og: OGPData;
+    if (media.mediaType === 'url') {
+      if (!typedUrl) {
+        // Only a description: goes to the "Typed" column, as before.
+        const onlyText = !media.exerciseName && !media.startPicture && !media.endPicture && !media.infoPageUrl;
+        if (text && onlyText && onSaveTyped) onSaveTyped(text, null, { typology, sportEquipment });
+        else setSaveError('Paste the URL, load a local video or embed a video.');
+        return;
+      }
+      if (!fetchedOg && !media.exerciseName) {
+        setSaveError('No preview found for this URL. Type the title to save it anyway.');
+        return;
+      }
+      og = fetchedOg ?? { title: media.exerciseName, image: null, description: null, url: typedUrl };
+      if (isUnsafeLink(og.url)) og = { ...og, url: typedUrl };
+    } else {
+      const page = typedUrl ? fetchedOg : null;
+      const isLocal = media.mediaType === 'local';
+      const video = isLocal ? null : embedOg;
+      const title = isLocal ? media.exerciseName : (video?.title ?? media.exerciseName ?? page?.title);
+      if (!title) {
+        setSaveError('Type the title.');
+        return;
+      }
+      og = {
+        title,
+        image: (isLocal ? exercise.localCover : video?.image) ?? media.startPicture ?? page?.image ?? null,
+        description: video?.description ?? page?.description ?? null,
+        // "Page linked": the URL typed by the user, otherwise the video itself.
+        url: typedUrl ?? (isLocal ? media.videoUrl! : embedPageUrl(media.videoUrl!)),
+        siteName: video?.siteName ?? page?.siteName ?? null,
+        type: video?.type ?? page?.type ?? null,
+      };
+    }
+
+    setSaving(true);
+    try {
+      await onPastedArticle({
+        ...og,
+        image: og.image ?? media.startPicture,
+        customDescription: text || undefined,
+        visibility,
+        languageCode: languageCode || undefined,
+        typology: typology.trim() || EXERCISE_OGP_TYPOLOGY_SINGLE,
+        sportEquipment: sportEquipment.trim() || null,
+        exercise: media,
+        ...(showTopicSelect && topic.trim() ? { topic: topic.trim() } : {}),
+      });
+    } catch (e) {
+      setSaveError(e instanceof Error ? e.message : 'Failed to save the exercise');
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleSave = () => {
+    if (isExercise) {
+      void handleSaveExercise();
+      return;
+    }
     if (isMusic) {
       const missing = {
         genre: !musicalGenre.trim(),
@@ -265,10 +431,6 @@ export default function OGPForm({
     const musicTitleToSave = isMusic && musicTitle.trim() ? musicTitle.trim() : null;
     const registrationTypeToSave =
       isMusic && registrationType.trim() ? registrationType.trim() : null;
-    const typologyToSave = isExercise
-      ? typology.trim() || EXERCISE_OGP_TYPOLOGY_SINGLE
-      : null;
-    const sportEquipmentToSave = isExercise && sportEquipment.trim() ? sportEquipment.trim() : null;
     const descriptionToSave = hasRichTextContent(description) ? description.trim() : '';
     if (fetchedOg) {
       onPastedArticle({
@@ -280,8 +442,6 @@ export default function OGPForm({
         artist: artistToSave,
         musicTitle: musicTitleToSave,
         registrationType: registrationTypeToSave,
-        typology: typologyToSave,
-        sportEquipment: sportEquipmentToSave,
         isFavourite: isMusic ? isFavourite : undefined,
         ...(showTopicSelect && topic.trim() ? { topic: topic.trim() } : {}),
       });
@@ -292,20 +452,16 @@ export default function OGPForm({
       setError(null);
       setVisibility(defaultVisibility(showClubAudienceRadios));
       if (isMusic) resetMusicFields();
-      if (isExercise) resetExerciseFields();
     } else if (descriptionToSave && onSaveTyped) {
       onSaveTyped(descriptionToSave, genreToSave, {
         artist: artistToSave,
         musicTitle: musicTitleToSave,
         musicalGenre: genreToSave,
         registrationType: registrationTypeToSave,
-        typology: typologyToSave,
-        sportEquipment: sportEquipmentToSave,
         isFavourite: isMusic ? isFavourite : undefined,
       });
       setDescription('');
       if (isMusic) resetMusicFields();
-      if (isExercise) resetExerciseFields();
     }
   };
 
@@ -315,7 +471,6 @@ export default function OGPForm({
     setFetchedOg(null);
     setError(null);
     if (isMusic) resetMusicFields();
-    if (isExercise) resetExerciseFields();
     onCancel?.();
   };
 
@@ -361,10 +516,35 @@ export default function OGPForm({
         </div>
       )}
 
+      {isExercise && (
+        <ExerciseLanguageFields
+          language={exercise.language}
+          onLanguage={(language) => patchExercise({ language })}
+          translations={exercise.translations}
+          onTexts={(patch) => patchExercise(mergeExerciseTexts(patch))}
+          equipment={sportEquipment}
+          onEquipment={setSportEquipment}
+          titleLabel={isExerciseOgpPlaylistTypology(typology) ? 'Title of the group of exercises' : 'Title'}
+          titleHint={
+            isExerciseOgpPlaylistTypology(typology)
+              ? 'Title for the group of exercises'
+              : exercise.mediaType === 'local'
+                ? 'Name of the exercise'
+                : 'Name of the exercise (blank = title of the page)'
+          }
+          onTranslating={setTranslating}
+        />
+      )}
+
+      {isExercise && <ExerciseSourceRadios state={exercise} onChange={patchExercise} />}
+
       {/* URL input */}
       <div className="mb-4">
         <label className="block text-sm font-medium text-gray-700 mb-1">
           Paste here your URL
+          {isExercise && exercise.mediaType !== 'url' ? (
+            <span className="font-normal text-gray-500"> (optional: page linked to the video)</span>
+          ) : null}
         </label>
         <input
           type="url"
@@ -405,6 +585,37 @@ export default function OGPForm({
       </div>
 
       {isExercise && (
+        <>
+          <ExerciseVideoFields
+            state={exercise}
+            onChange={patchExercise}
+            adminContext={adminContext}
+            onUploading={handleUploading}
+            preview={
+              embedLoading ? (
+                <p className="mt-1 text-sm text-gray-500">Fetching video preview...</p>
+              ) : embedUrl && embedOg?.title ? (
+                <div className="mt-2 rounded-lg border border-gray-200 bg-white p-3">
+                  <p className="mb-2 truncate text-sm font-bold text-gray-900">{embedOg.title}</p>
+                  <div className="flex items-start gap-3">
+                    {embedOg.image && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={embedOg.image}
+                        alt=""
+                        className="h-16 w-20 shrink-0 rounded border border-gray-200 object-cover"
+                      />
+                    )}
+                    <p className="line-clamp-3 min-w-0 flex-1 text-xs text-gray-600">{embedOg.description}</p>
+                  </div>
+                </div>
+              ) : null
+            }
+          />
+        </>
+      )}
+
+      {isExercise && (
         <div className="mb-4 rounded-xl bg-gray-100 border border-gray-200 p-4">
           <div className="flex items-center gap-3">
             <label
@@ -428,6 +639,17 @@ export default function OGPForm({
             </select>
           </div>
         </div>
+      )}
+
+      {isExercise && (
+        <>
+          <ExercisePicturesFields
+            state={exercise}
+            onChange={patchExercise}
+            adminContext={adminContext}
+            onUploading={handleUploading}
+          />
+        </>
       )}
 
       {isMusic && (
@@ -542,46 +764,17 @@ export default function OGPForm({
         </>
       )}
 
-      {/* Description */}
-      <div className="mb-4">
-        <label className="block text-sm font-medium text-gray-700 mb-2">
-          Type here a brief description...
-        </label>
-        <RichTextEditor
-          value={description}
-          onChange={setDescription}
-          placeholder="Brief description..."
-          minHeight="120px"
-          resizable
-        />
-      </div>
-
-      {isExercise && (
-        <div className="mb-4 rounded-xl bg-gray-100 border border-gray-200 p-4">
-          <label
-            htmlFor="exercise-sport-equipment"
-            className="block text-sm font-medium text-gray-700 mb-1.5"
-          >
-            Select sport equipment or leave blank
-          </label>
-          <select
-            id="exercise-sport-equipment"
-            value={sportEquipment}
-            onChange={(e) => setSportEquipment(e.target.value)}
-            className={fieldSelectClass}
-            aria-label="Select sport equipment or leave blank"
-          >
-            <option value=""></option>
-            {sportEquipment &&
-              !(SECTION_EXERCISE_MUSCLE_GROUPS as readonly string[]).includes(sportEquipment) && (
-                <option value={sportEquipment}>{sportEquipment} (legacy)</option>
-              )}
-            {SECTION_EXERCISE_MUSCLE_GROUPS.map((group) => (
-              <option key={group} value={group}>
-                {group}
-              </option>
-            ))}
-          </select>
+      {/* Description (exercises: inside the language toolbar) */}
+      {!isExercise && (
+        <div className="mb-4">
+          <label className="block text-sm font-medium text-gray-700 mb-2">Type here a brief description...</label>
+          <RichTextEditor
+            value={description}
+            onChange={setDescription}
+            placeholder="Brief description..."
+            minHeight="120px"
+            resizable
+          />
         </div>
       )}
 
@@ -631,14 +824,21 @@ export default function OGPForm({
         </div>
       </div>
 
+      {saveError && (
+        <p className="text-center text-sm text-red-600" role="alert">
+          {saveError}
+        </p>
+      )}
+
       {/* Actions: Save, Cancel */}
       <div className="flex gap-6 mt-6 justify-center items-center">
         <button
           type="button"
           onClick={handleSave}
-          className="px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-700 text-white font-medium transition-colors"
+          disabled={isExercise && (saving || translating || uploads > 0 || loading || embedLoading)}
+          className="px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-700 text-white font-medium transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
         >
-          Save
+          {saving ? 'Saving…' : 'Save'}
         </button>
         <button
           type="button"

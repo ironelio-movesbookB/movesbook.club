@@ -1,5 +1,6 @@
 'use client';
 
+import { sanitizeUserHtml } from '@/utils/sanitizeUserHtml';
 import { X } from 'lucide-react';
 import { SPORT_OPTIONS } from '@/constants/nutrition.constants';
 import { isSeriesBasedSport, shouldShowDistance, getDistanceUnit } from '@/constants/nutrition-food.constants';
@@ -302,7 +303,7 @@ export default function DayInfoModal({
                     wordWrap: 'break-word',
                     lineHeight: '1.6'
                   }}
-                  dangerouslySetInnerHTML={{ __html: dayNotes }}
+                  dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(dayNotes) }}
                 />
               ) : (
                 <div className="w-full px-3 py-2.5 border border-amber-300 rounded-lg text-sm bg-white min-h-[100px] text-gray-400 italic">

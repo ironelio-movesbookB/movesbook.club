@@ -5,6 +5,7 @@ import { requireAuthWithUser, requireAuthForNews, getOrCreateUserForSuperAdmin, 
 import { verifyClubOwnership } from '@/lib/clubNewsShareAuth';
 import { isClubOgpAudienceMode } from '@/lib/clubOgpAudience';
 import { matchesLanguageOrSport } from '@/lib/ogpAudienceMatch';
+import { parseGlobalShareStatus } from '@/lib/news/movesbookShare';
 
 /** Load viewCount even if Prisma client is stale (dev server locking generate). */
 async function loadOgpViewCounts(ids: string[]): Promise<Map<string, number>> {
@@ -261,6 +262,8 @@ export async function GET(request: NextRequest) {
       savedAt: a.savedAt.toISOString(),
       viewCount: viewById.get(a.id) ?? (a as { viewCount?: number }).viewCount ?? 0,
       inGlobalNews: a.inGlobalNews === true,
+      globalShareStatus: parseGlobalShareStatus(a.globalShareStatus),
+      globalSharedById: a.globalSharedById,
       isFeatured: a.isFeatured === true,
       displayInEvidence: a.displayInEvidence !== false,
       visibilityUserTypes: parseJsonArray(a.visibilityUserTypes),

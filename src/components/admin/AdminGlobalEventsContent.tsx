@@ -7,5 +7,5 @@ import GlobalEventsBrowser from '@/components/events/GlobalEventsBrowser';
  * Events Archive with "Share in Global Events" (same logic as News → Global News).
  */
 export default function AdminGlobalEventsContent({ closeHref = '/admin/dashboard' }: { closeHref?: string }) {
-  return <GlobalEventsBrowser mode="admin" closeHref={closeHref} />;
+  return <GlobalEventsBrowser closeHref={closeHref} />;
 }

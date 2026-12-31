@@ -1,5 +1,6 @@
 ﻿'use client';
 
+import { sanitizeUserHtml } from '@/utils/sanitizeUserHtml';
 import React, { useState, useEffect, useRef } from 'react';
 import { X, Bold, Italic, Underline, Strikethrough, AlignLeft, AlignCenter, AlignRight, AlignJustify, List, ListOrdered, Link as LinkIcon, Image as ImageIcon, Code, Undo, Redo } from 'lucide-react';
 
@@ -55,7 +56,7 @@ export default function WeeklyInfoModal({
   // Initialize content when modal opens
   useEffect(() => {
     if (isOpen && editorRef.current) {
-      editorRef.current.innerHTML = initialNotes || '';
+      editorRef.current.innerHTML = sanitizeUserHtml(initialNotes || '');
       setPeriodId(initialPeriodId);
       
       // Enable rich text editing and ensure contentEditable is active

@@ -569,6 +569,7 @@ function CoachDashboardContent() {
                 context="my-club" 
                 activeTab={activeTab}
                 onAddMember={() => setShowAddMemberModal(true)}
+                externalEventsCoachId={user?.id}
               />
             ))}
           

@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { Settings } from 'lucide-react';
+import { backdropClose } from '@/lib/ui/backdropClose';
 import {
   DndContext,
   closestCenter,
@@ -604,7 +605,7 @@ export default function NewsTopicSortModal({
   return (
     <div
       className="fixed inset-0 bg-black/50 flex items-center justify-center z-[60] p-4"
-      onClick={onClose}
+      {...backdropClose(onClose)}
       role="dialog"
       aria-modal="true"
       aria-labelledby="topic-sort-modal-title"

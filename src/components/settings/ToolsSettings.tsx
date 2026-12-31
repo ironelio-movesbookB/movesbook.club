@@ -2486,7 +2486,11 @@ export default function ToolsSettings({
 
       {activeTab === 'myLibrary' && (
         <div className="mt-2">
-          <ExerciseOGPPanel category={myLibraryCategory} adminContext={isAdmin} />
+          <ExerciseOGPPanel
+            category={myLibraryCategory}
+            adminContext={isAdmin}
+            displayLanguage={isAdmin ? selectedLanguage : currentLanguage}
+          />
         </div>
       )}
 

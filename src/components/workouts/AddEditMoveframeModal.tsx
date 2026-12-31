@@ -1,5 +1,6 @@
 'use client';
 
+import { sanitizeUserHtml } from '@/utils/sanitizeUserHtml';
 import React, { useState, useEffect } from 'react';
 import { X, Star, ChevronsDown, ChevronUp } from 'lucide-react';
 import { SPORTS_LIST, MACRO_FINAL_OPTIONS, MUSCULAR_SECTORS, getPaceLabel, shouldShowPaceField, getSportConfig, getPauseOptions, getSectionBPauseOptions, getSetTimePauseOptions, coerceSetTimePauseValue, formatSectionBTime, REST_TYPES, REPS_TYPES, hasRepsTypeSelection, getSportDisplayName, DISTANCE_BASED_SPORTS, sportNeedsExerciseName, AEROBIC_SPORTS, isCircuitFeatureSport, getSportFastPlanningCategory, showFastPlanningsForSport, circuitLoadOfWorkToMacroFinal, isOfficialIndoorToolsLayoutSport, isSportSectionB, isSportSectionC, getStandardMoveframeSectionTitle, PAUSE_PACE_BY_MODE, FAST_PLANNER_REST_PAUSE_OPTIONS, buildAerobicSportSelectRows, isAerobicSportSelectSeparatorValue, getSportRestTypes, getPauseModeOptions, coercePauseModeForRestType, isSetMetersRestType, getDefaultPauseMode } from '@/constants/moveframe.constants';
@@ -1160,7 +1161,7 @@ export default function AddEditMoveframeModal({
         // Use a timeout to avoid conflicts with React's rendering
         setTimeout(() => {
           if (editorRef.current) {
-            editorRef.current.innerHTML = manualContent || '';
+            editorRef.current.innerHTML = sanitizeUserHtml(manualContent || '');
           }
         }, 0);
       }

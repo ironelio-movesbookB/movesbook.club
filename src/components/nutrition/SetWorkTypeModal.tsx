@@ -1,5 +1,6 @@
 ﻿'use client';
 
+import { sanitizeUserHtml } from '@/utils/sanitizeUserHtml';
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { stripInternalWorkoutTags } from '@/utils/sanitizeNutritionHtml';
@@ -69,7 +70,7 @@ export default function SetWorkTypeModal({ nutritionFood, onClose, onSave }: Set
             Description: {(() => {
               const cleanDescription = stripCircuitTags(nutritionFood.description);
               return cleanDescription && cleanDescription.includes('<') ? (
-                <div className="font-semibold inline-block" dangerouslySetInnerHTML={{ __html: cleanDescription }} />
+                <div className="font-semibold inline-block" dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(cleanDescription) }} />
               ) : (
                 <span className="font-semibold">{cleanDescription || 'No description'}</span>
               );

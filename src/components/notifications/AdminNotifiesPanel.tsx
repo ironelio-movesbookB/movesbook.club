@@ -1,5 +1,6 @@
 'use client';
 
+import { sanitizeUserHtml } from '@/utils/sanitizeUserHtml';
 import dynamic from 'next/dynamic';
 import { useCallback, useEffect, useState } from 'react';
 import { Eye, EyeOff, MapPin, Pencil, Plus, Trash2, X } from 'lucide-react';
@@ -354,7 +355,7 @@ export default function AdminNotifiesPanel() {
                   ) : null}
                   <div
                     className="prose prose-sm max-w-none max-h-40 overflow-auto border p-2"
-                    dangerouslySetInnerHTML={{ __html: item.description }}
+                    dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(item.description) }}
                   />
                 </div>
               ) : null}

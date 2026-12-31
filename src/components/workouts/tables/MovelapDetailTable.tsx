@@ -1,3 +1,4 @@
+import { sanitizeUserHtml } from '@/utils/sanitizeUserHtml';
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import Image from 'next/image';
 import ReactDOM from 'react-dom';
@@ -43,7 +44,7 @@ const stripHtmlTags = (html: string): string => {
   if (!html) return '';
   if (typeof window === 'undefined') return html; // SSR safety
   const tempDiv = document.createElement('div');
-  tempDiv.innerHTML = html;
+  tempDiv.innerHTML = sanitizeUserHtml(html);
   return tempDiv.textContent || tempDiv.innerText || '';
 };
 
@@ -4074,7 +4075,7 @@ export default function MovelapDetailTable({
                     whiteSpace: 'pre-wrap'
                   }}
                   dangerouslySetInnerHTML={{ 
-                    __html: moveframe.movelaps?.[0]?.notes || 'No summary' 
+                    __html: sanitizeUserHtml(moveframe.movelaps?.[0]?.notes || 'No summary')
                   }}
                 />
               </td>
@@ -4095,7 +4096,7 @@ export default function MovelapDetailTable({
                     fontFamily: 'system-ui, -apple-system, sans-serif',
                     fontSize: '12px'
                   }}
-                  dangerouslySetInnerHTML={{ __html: manualContent }}
+                  dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(manualContent) }}
                 />
               </td>
               
@@ -4191,7 +4192,7 @@ export default function MovelapDetailTable({
                     fontFamily: 'system-ui, -apple-system, sans-serif',
                     fontSize: '16px'
                   }}
-                  dangerouslySetInnerHTML={{ __html: manualContent }}
+                  dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(manualContent) }}
                 />
               )}
             </div>

@@ -1,5 +1,6 @@
 'use client';
 
+import { sanitizeUserHtml } from '@/utils/sanitizeUserHtml';
 import React, { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { stripInternalWorkoutTags } from '@/utils/sanitizeWorkoutHtml';
@@ -84,7 +85,7 @@ export default function CalendarMoveframePopup({
       <div className="text-xs text-gray-800 bg-gray-50 border border-gray-200 rounded p-2 mb-3 max-h-28 overflow-y-auto">
         {descriptionHtml ? (
           <div
-            dangerouslySetInnerHTML={{ __html: descriptionHtml }}
+            dangerouslySetInnerHTML={{ __html: sanitizeUserHtml(descriptionHtml) }}
             className="prose prose-sm max-w-none"
           />
         ) : (

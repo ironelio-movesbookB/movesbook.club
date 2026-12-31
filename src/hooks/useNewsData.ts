@@ -6,7 +6,11 @@ import type { ArticlePasted, ArticleTyped, OgpNewsGroupCard } from '@/app/news/c
 import type { OGPData, OgpVisibilitySettingsExport } from '@/app/news/components/OGPForm';
 import { NEWS_TOPICS } from '@/app/news/components/NewsTopicBar';
 import { resolveIsSuperAdminFromStorage } from '@/lib/panelSession';
+import type { GlobalShareStatus, MovesbookSharePatch } from '@/lib/news/movesbookShare';
 import { EVENTS_API_BASE, pickEventDetails, type EventDetails } from '@/constants/events.constants';
+import { pickExerciseMedia, type ExerciseMediaDetails } from '@/lib/exercises/exerciseMedia';
+
+const EXERCISES_API_BASE = '/api/exercises';
 
 function getAuthHeaders(adminContext?: boolean): HeadersInit {
   if (typeof window === 'undefined') return {};
@@ -72,6 +76,8 @@ export interface UseNewsDataResult {
       isFavourite?: boolean;
       /** Events Archive: event-specific fields. */
       event?: EventDetails | null;
+      /** OGP Exercises: video source, pictures, info page. */
+      exercise?: ExerciseMediaDetails | null;
     },
     topic: string,
     options?: { shareToClubId?: string | null }
@@ -95,6 +101,8 @@ export interface UseNewsDataResult {
       isFavourite?: boolean;
       /** Events Archive: event-specific fields. */
       event?: EventDetails | null;
+      /** OGP Exercises: video source, pictures, info page. */
+      exercise?: ExerciseMediaDetails | null;
       /** OGP News full edit: move to another topic. */
       topic?: string;
     }
@@ -133,6 +141,8 @@ export interface UseNewsDataResult {
   removeTypedArticle: (id: string) => Promise<void>;
   /** Super admin: toggle OGP article/group in Global News (or Global Exercises when apiBase is `/api/exercises`). */
   toggleOgpGlobalNews: (id: string, inGlobalNews: boolean) => Promise<void>;
+  /** Apply new Global News / "Share in Movesbook" values to a loaded OGP article or group. */
+  patchOgpMovesbookShare: (id: string, patch: MovesbookSharePatch) => void;
   /** Club admin creator: share / unshare an OGP exercise in the Movesbook library. */
   toggleSharedInMovesbookLibrary: (
     id: string,
@@ -210,6 +220,8 @@ function mapGroupFromApi(g: any): OgpNewsGroupCard {
     customDescription: g.customDescription,
     deletedAt: g.deletedAt ?? null,
     inGlobalNews: g.inGlobalNews === true,
+    globalShareStatus: g.globalShareStatus ?? null,
+    globalSharedById: g.globalSharedById ?? null,
     visibility: {
       userTypes: g.visibilityUserTypes ?? g.visibility?.userTypes ?? [],
       countries: g.visibilityCountries ?? g.visibility?.countries ?? [],
@@ -396,7 +408,10 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
           savedAt: a.savedAt,
           viewCount: typeof a.viewCount === 'number' ? a.viewCount : Number(a.viewCount) || 0,
           inGlobalNews: a.inGlobalNews === true,
+          globalShareStatus: a.globalShareStatus ?? null,
+          globalSharedById: a.globalSharedById ?? null,
           ...(apiBase === EVENTS_API_BASE ? { event: pickEventDetails(a) } : {}),
+          ...(apiBase === EXERCISES_API_BASE ? { exercise: pickExerciseMedia(a) } : {}),
           sharedInMovesbookLibrary: a.sharedInMovesbookLibrary === true,
           isFeatured: a.isFeatured === true,
           displayInEvidence: a.displayInEvidence !== false,
@@ -552,6 +567,8 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
         sportEquipment?: string | null;
         isFavourite?: boolean;
         event?: EventDetails | null;
+        /** OGP Exercises: video source, pictures, info page. */
+        exercise?: ExerciseMediaDetails | null;
       },
       topic: string,
       options?: { shareToClubId?: string | null }
@@ -586,6 +603,7 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
           visibilityLanguages: vis?.languages ?? [],
           visibilitySports: vis?.sports ?? [],
           ...(data.event ?? {}),
+          ...(data.exercise ?? {}),
           ...(category ? { category } : {}),
           ...(shareToClubId
             ? {
@@ -637,8 +655,10 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
           languageCode: created.languageCode ?? undefined,
           savedAt: created.savedAt,
           viewCount: typeof created.viewCount === 'number' ? created.viewCount : 0,
+          inGlobalNews: created.inGlobalNews === true,
           sharedClubIds,
           ...(data.event ? { event: pickEventDetails(created) } : {}),
+          ...(data.exercise ? { exercise: pickExerciseMedia(created) } : {}),
           visibility: {
             userTypes: vis?.userTypes ?? [],
             countries: vis?.countries ?? [],
@@ -762,6 +782,8 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
         sportEquipment?: string | null;
         isFavourite?: boolean;
         event?: EventDetails | null;
+        /** OGP Exercises: video source, pictures, info page. */
+        exercise?: ExerciseMediaDetails | null;
         topic?: string;
       }
     ) => {
@@ -798,6 +820,7 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
           visibilitySports: vis?.sports ?? [],
           ...(data.topic?.trim() ? { topic: data.topic.trim() } : {}),
           ...(data.event ?? {}),
+          ...(data.exercise ?? {}),
         }),
       });
       if (!res.ok) {
@@ -826,6 +849,7 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
                 languageCode: data.languageCode ?? undefined,
                 ...(data.topic?.trim() ? { topic: data.topic.trim() } : {}),
                 ...(data.event ? { event: data.event } : {}),
+                ...(data.exercise ? { exercise: data.exercise } : {}),
                 visibility: {
                   userTypes: vis?.userTypes ?? [],
                   countries: vis?.countries ?? [],
@@ -1081,6 +1105,11 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
     [effectiveUserId, getHeaders, apiBase, scopeUrl]
   );
 
+  const patchOgpMovesbookShare = useCallback((id: string, patch: MovesbookSharePatch) => {
+    setOgpNewsGroups((prev) => prev.map((g) => (g.id === id ? { ...g, ...patch } : g)));
+    setPastedArticles((prev) => prev.map((a) => (a.id === id ? { ...a, ...patch } : a)));
+  }, []);
+
   const toggleOgpGlobalNews = useCallback(
     async (id: string, inGlobalNews: boolean) => {
       const token = typeof window !== 'undefined' ? localStorage.getItem('adminToken') : null;
@@ -1107,26 +1136,23 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
         },
         body: JSON.stringify({ inGlobalNews }),
       });
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        globalShareStatus?: GlobalShareStatus | null;
+      };
       if (!res.ok) {
         throw new Error(
-          isEvents
-            ? 'Failed to update Global Events'
-            : isExercise
-              ? 'Failed to update Global Exercises'
-              : 'Failed to update Global News',
+          data.error ||
+            (isEvents
+              ? 'Failed to update Global Events'
+              : isExercise
+                ? 'Failed to update Global Exercises'
+                : 'Failed to update Global News'),
         );
       }
-      if (isGroup) {
-        setOgpNewsGroups((prev) =>
-          prev.map((g) => (g.id === id ? { ...g, inGlobalNews } : g)),
-        );
-      } else {
-        setPastedArticles((prev) =>
-          prev.map((a) => (a.id === id ? { ...a, inGlobalNews } : a)),
-        );
-      }
+      patchOgpMovesbookShare(id, { inGlobalNews, globalShareStatus: data.globalShareStatus ?? null });
     },
-    [ogpNewsGroups, apiBase],
+    [ogpNewsGroups, apiBase, patchOgpMovesbookShare],
   );
 
   const toggleSharedInMovesbookLibrary = useCallback(
@@ -1221,6 +1247,7 @@ export function useNewsData(options?: UseNewsDataOptions): UseNewsDataResult {
     addTypedArticle,
     removeTypedArticle,
     toggleOgpGlobalNews,
+    patchOgpMovesbookShare,
     toggleSharedInMovesbookLibrary,
     toggleOgpFeatured,
   };

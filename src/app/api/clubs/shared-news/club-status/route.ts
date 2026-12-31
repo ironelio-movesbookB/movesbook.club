@@ -8,6 +8,8 @@ type ClubShareStatus = {
   clubId: string;
   /** Id of the item actually shared to the club (an OGP copy with the same URL may differ from the requested id). */
   sharedItemId: string;
+  /** Shown in the club's News / OGP News feed. */
+  inClubFeed: boolean;
   inClubGlobalNews: boolean;
 };
 
@@ -40,18 +42,24 @@ export async function GET(request: NextRequest) {
     if (kind === 'news') {
       const shares = await prisma.clubSharedNews.findMany({
         where: { newsId: id, clubId: { in: clubIds } },
-        select: { clubId: true, newsId: true, inClubGlobalNews: true },
+        select: { clubId: true, newsId: true, inClubFeed: true, inClubGlobalNews: true },
       });
-      rows = shares.map((s) => ({ clubId: s.clubId, sharedItemId: s.newsId, inClubGlobalNews: s.inClubGlobalNews === true }));
+      rows = shares.map((s) => ({
+        clubId: s.clubId,
+        sharedItemId: s.newsId,
+        inClubFeed: s.inClubFeed,
+        inClubGlobalNews: s.inClubGlobalNews,
+      }));
     } else if (kind === 'ogp-group') {
       const shares = await prisma.clubSharedOgpGroup.findMany({
         where: { ogpNewsGroupId: id, clubId: { in: clubIds } },
-        select: { clubId: true, ogpNewsGroupId: true, inClubGlobalNews: true },
+        select: { clubId: true, ogpNewsGroupId: true, inClubFeed: true, inClubGlobalNews: true },
       });
       rows = shares.map((s) => ({
         clubId: s.clubId,
         sharedItemId: s.ogpNewsGroupId,
-        inClubGlobalNews: s.inClubGlobalNews === true,
+        inClubFeed: s.inClubFeed,
+        inClubGlobalNews: s.inClubGlobalNews,
       }));
     } else {
       const article = await prisma.ogpArticle.findUnique({ where: { id }, select: { url: true } });
@@ -67,12 +75,17 @@ export async function GET(request: NextRequest) {
       const articleIds = Array.from(new Set([id, ...sameArticleIds]));
       const shares = await prisma.clubSharedOgpArticle.findMany({
         where: { ogpArticleId: { in: articleIds }, clubId: { in: clubIds } },
-        select: { clubId: true, ogpArticleId: true, inClubGlobalNews: true },
+        select: { clubId: true, ogpArticleId: true, inClubFeed: true, inClubGlobalNews: true },
       });
       // One row per club; prefer the exact item, then a copy promoted to Global News.
       const byClub = new Map<string, ClubShareStatus>();
       for (const s of shares) {
-        const row = { clubId: s.clubId, sharedItemId: s.ogpArticleId, inClubGlobalNews: s.inClubGlobalNews === true };
+        const row = {
+          clubId: s.clubId,
+          sharedItemId: s.ogpArticleId,
+          inClubFeed: s.inClubFeed,
+          inClubGlobalNews: s.inClubGlobalNews,
+        };
         const prev = byClub.get(s.clubId);
         const better =
           !prev ||

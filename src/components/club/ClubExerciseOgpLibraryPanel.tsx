@@ -3,10 +3,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { BookMarked, Dumbbell, ExternalLink, Globe2, Loader2, X } from 'lucide-react';
 import NewsFeedMetaLine from '@/components/news/NewsFeedMetaLine';
-import SharedNewsItemPreviewModal, {
-  previewPayloadFromFeedItem,
-  type SharedNewsPreviewPayload,
-} from '@/components/news/SharedNewsItemPreviewModal';
+import ExerciseOgpPreviewModal from '@/components/exercises/ExerciseOgpPreviewModal';
+import { useLanguage } from '@/contexts/LanguageContext';
 import type { ExerciseOgpLibraryItem } from '@/app/api/exercises/ogp/library/route';
 
 export type ClubExerciseOgpLibraryMode = 'global-library' | 'mine';
@@ -60,10 +58,11 @@ export default function ClubExerciseOgpLibraryPanel({
       : 'OGP exercises you created, sorted by date';
   const HeaderIcon = mode === 'global-library' ? Globe2 : BookMarked;
 
+  const { currentLanguage } = useLanguage();
   const [items, setItems] = useState<ExerciseOgpLibraryItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [preview, setPreview] = useState<SharedNewsPreviewPayload | null>(null);
+  const [preview, setPreview] = useState<ExerciseOgpLibraryItem | null>(null);
 
   const loadItems = useCallback(async () => {
     const token = localStorage.getItem('token');
@@ -96,23 +95,6 @@ export default function ClubExerciseOgpLibraryPanel({
   useEffect(() => {
     void loadItems();
   }, [loadItems]);
-
-  const openPreview = useCallback((item: ExerciseOgpLibraryItem) => {
-    setPreview(
-      previewPayloadFromFeedItem({
-        kind: 'ogp',
-        id: item.id,
-        title: item.title,
-        date: item.savedAt,
-        image: item.image,
-        topic: item.topic,
-        creatorUsername: item.creatorUsername,
-        url: item.url,
-        description: item.description,
-        customDescription: item.customDescription,
-      })
-    );
-  }, []);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
@@ -170,7 +152,7 @@ export default function ClubExerciseOgpLibraryPanel({
                   <div className="relative flex w-full gap-4 rounded-xl border border-gray-200 bg-white p-4 text-left shadow-sm transition-shadow hover:shadow-md">
                     <button
                       type="button"
-                      onClick={() => openPreview(item)}
+                      onClick={() => setPreview(item)}
                       className="absolute inset-0 z-0 rounded-xl"
                       aria-label={`Preview ${titleText}`}
                     />
@@ -226,7 +208,7 @@ export default function ClubExerciseOgpLibraryPanel({
                       <div className="pointer-events-auto mt-3 flex flex-wrap items-center gap-3">
                         <button
                           type="button"
-                          onClick={() => openPreview(item)}
+                          onClick={() => setPreview(item)}
                           className="inline-flex items-center gap-1.5 text-sm font-medium text-teal-700 hover:text-teal-900"
                         >
                           Open link
@@ -242,7 +224,17 @@ export default function ClubExerciseOgpLibraryPanel({
         )}
       </div>
 
-      <SharedNewsItemPreviewModal item={preview} onClose={() => setPreview(null)} />
+      {preview ? (
+        <ExerciseOgpPreviewModal
+          key={preview.id}
+          item={preview}
+          muscularArea={preview.topic}
+          date={formatDate(preview.savedAt)}
+          creatorUsername={preview.creatorUsername}
+          displayLanguage={currentLanguage}
+          onClose={() => setPreview(null)}
+        />
+      ) : null}
     </div>
   );
 }

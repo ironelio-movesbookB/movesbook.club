@@ -5,6 +5,7 @@
 
 'use client';
 
+import { sanitizeUserHtml } from '@/utils/sanitizeUserHtml';
 import { useState, useRef, useEffect } from 'react';
 import { X } from 'lucide-react';
 import { FEELING_STATUS_OPTIONS } from '@/config/workout.constants';
@@ -38,7 +39,7 @@ export default function EditDayModal({
   // Initialize content when modal opens (like WeeklyInfoModal)
   useEffect(() => {
     if (editorRef.current) {
-      editorRef.current.innerHTML = day.notes || '';
+      editorRef.current.innerHTML = sanitizeUserHtml(day.notes || '');
       setNotesContent(day.notes || '');
     }
   }, [day.id, day.notes]); // Re-initialize when day changes

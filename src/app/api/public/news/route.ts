@@ -7,6 +7,7 @@ import { verifyToken } from '@/lib/auth';
 import { SPORTS_LIST } from '@/constants/moveframe.constants';
 import { COUNTRIES_WITH_CODES } from '@/lib/news/countries';
 import { getSuperAdminCreatorIds } from '@/app/api/news/auth';
+import { parseGlobalShareStatus } from '@/lib/news/movesbookShare';
 
 export const dynamic = 'force-dynamic';
 
@@ -322,7 +323,10 @@ export async function GET(request: NextRequest) {
         internetLinkEditor: item.internetLinkEditor || null,
         inLastNews:         item.inLastNews  || 'N',
         feturedNews:        item.feturedNews || 'N',
-        inGlobalNews:       (item as { inGlobalNews?: boolean }).inGlobalNews === true,
+        inGlobalNews:       item.inGlobalNews,
+        globalShareStatus:  parseGlobalShareStatus(item.globalShareStatus),
+        globalSharedById:   item.globalSharedById,
+        authorId:           item.userId,
         author:             item.author         || null,
         originalAuthor:     item.originalAuthor  || null,
         searchingKeywords:  item.searchingKeywords || null,

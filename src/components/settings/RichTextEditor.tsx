@@ -6,8 +6,11 @@ import {
   List, ListOrdered, Link, Image as ImageIcon, Code, Quote, Undo, Redo, Type,
   ChevronsUpDown
 } from 'lucide-react';
+import { sanitizeUserHtml } from '@/utils/sanitizeUserHtml';
 
 interface RichTextEditorProps {
+  /** Right-to-left text (Arabic). */
+  rtl?: boolean;
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
@@ -41,6 +44,7 @@ export default function RichTextEditor({
   language = 'English',
   revision = 0,
   resizable = false,
+  rtl = false,
 }: RichTextEditorProps) {
   const editorRef = useRef<HTMLDivElement>(null);
   const [isFocused, setIsFocused] = useState(false);
@@ -115,7 +119,7 @@ export default function RichTextEditor({
       lastAppliedValueRef.current = next;
       return;
     }
-    editorRef.current.innerHTML = next;
+    editorRef.current.innerHTML = sanitizeUserHtml(next);
     lastAppliedValueRef.current = next;
     lastAppliedRevisionRef.current = revision;
     requestAnimationFrame(() => adjustHeight());
@@ -317,6 +321,7 @@ export default function RichTextEditor({
         <div
           ref={editorRef}
           contentEditable
+          dir={rtl ? 'rtl' : undefined}
           onInput={handleInput}
           onFocus={() => setIsFocused(true)}
           onBlur={() => {
